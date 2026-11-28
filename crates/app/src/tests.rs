@@ -241,7 +241,7 @@ fn history_reads_what_each_view_needs() {
     let (from, to) = (ts("2026-11-15T00:00:00Z"), ts("2026-11-16T00:00:00Z"));
     let full = query(from, to, Detail::Full).unwrap();
     assert_eq!(
-        (full.hours.len(), full.zone_hours.len(), full.events.len()),
+        (full.hours.len(), full.device_hours.len(), full.events.len()),
         (1, 1, 1)
     );
     assert_eq!(
@@ -315,11 +315,11 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     assert!(month.contains("November 2026"), "{month}");
     let metrics = http_get(http_port, "/metrics").await;
     assert!(
-        metrics.contains("energybrain_zone_writes_total{zone=\"bathroom\"} 1"),
+        metrics.contains("energybrain_zone_writes_total{device=\"bathroom\"} 1"),
         "{metrics}"
     );
     assert!(
-        metrics.contains("energybrain_zone_would_write_total{zone=\"bathroom\"} 1"),
+        metrics.contains("energybrain_zone_would_write_total{device=\"bathroom\"} 1"),
         "{metrics}"
     );
 

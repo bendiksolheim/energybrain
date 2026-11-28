@@ -26,7 +26,9 @@ use tokio::sync::watch;
 
 use energybrain_view::day::DayPage;
 use energybrain_view::history;
-pub use energybrain_view::history::{Detail, History, HistoryQuery, MAX_DAY_EVENTS, Site};
+pub use energybrain_view::history::{
+    Detail, DeviceKind, History, HistoryQuery, MAX_DAY_EVENTS, Site, SiteDevice,
+};
 use energybrain_view::month::MonthPage;
 pub use metrics::Metrics;
 

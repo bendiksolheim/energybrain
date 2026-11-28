@@ -68,9 +68,9 @@ The HTTP endpoints are on `127.0.0.1:8082`. All their timestamps are simulated t
 
 ```sh
 curl -s localhost:8082/api/state | jq '{mode, guard, used, projected, limit, tier}'
-curl -s localhost:8082/api/state | jq '.zones[] | {id, base, decision, shed, reasons}'
+curl -s localhost:8082/api/state | jq '.devices[] | select(.kind == "floor") | {id, base, decision, shed, reasons}'
 curl -s 'localhost:8082/api/events?limit=20' \
-  | jq -r '.[] | [.at, .kind.type, (.kind.event.type // ""), (.kind.event.zone // .kind.zone // "")] | @tsv'
+  | jq -r '.[] | [.at, .kind.type, (.kind.event.type // ""), (.kind.event.device // .kind.device // "")] | @tsv'
 ```
 
 On MQTT:
@@ -86,7 +86,7 @@ just dev-sub '#'             # everything, including binary HAN frames on `tibbe
 energybrain measures every duration with the simulated clock, so all of them speed up. At
 the default `factor = 6`:
 
-| Setting (config/dev.toml) | Simulated | Real |
+| Setting (config/dev.toml; floors' defaults) | Simulated | Real |
 |---|---|---|
 | one hour (the capacity tariff's unit) | 60 min | 10 min |
 | `settle_secs` | 90 s | 15 s |
@@ -108,7 +108,7 @@ minute long. Above about 60×, MQTT's real round trip starts to show in simulate
 | `just sim load 2.5` | 2.5 kW of extra load (sauna, heater, …); `just sim load 0` removes it |
 | `just sim meter pause` | the meter goes silent (`resume` brings it back) |
 | `just sim outdoor -20` | outdoor temperature: more heat pump, floors lose heat faster |
-| `just sim zone/bathroom/setpoint 28` | someone turns the Bathroom thermostat to 28 °C on its panel |
+| `just sim floor/bathroom/setpoint 28` | someone turns the Bathroom thermostat to 28 °C on its panel |
 
 `just dev-pub <topic> <value>` publishes anything else, for example energybrain's own
 control topics.
@@ -121,29 +121,32 @@ control topics.
 - **The EV charger.** `just sim ev 7.4`: the car plugs in and, 20 s later, draws what the
   charger offers (the app's 16 A limit in `sim.toml`, 3.7 kW). energybrain polls it through
   the simulator's fake Easee every 30 simulated seconds and lowers its current *before* any
-  floor (`charger_limit` events, `energybrain/ev/limited`). Only if 6 A plus the floors is
+  floor (`charger_limit` events, `energybrain/device/car/shed`). Only if 6 A plus the floors is
   still too much is a floor lowered too. The daily session at 22:00 in `sim.toml` does the same.
 - **The app's temporary limit.** While the charger is limited, `just sim charger 12`:
   energybrain sees a limit it didn't write, logs a `charger_override` and leaves the charger
   alone for `override_minutes`, shedding floors instead.
 - **An unreachable limit.** Set `charger_limit_a = 32` in `sim.toml`, or switch charger
-  limiting off (`just dev-pub energybrain/ev/shed_allowed/set 0`), with `just sim ev 7.4`:
+  limiting off (`just dev-pub energybrain/device/car/shed_allowed/set 0`), with `just sim ev 7.4`:
   shedding every floor can't keep the hour under the limit, and energybrain reports
   `limit_unreachable` once.
 - **A stale meter.** `just sim meter pause` while floors are lowered. After
   `stale_after_secs`, about 20 s real, every floor is restored, one at a time, and
   `/healthz` turns 503. `just sim meter resume` brings the guard back.
-- **A user override.** While `bathroom` is lowered, `just sim zone/bathroom/setpoint 28`. energybrain
+- **A user override.** While `bathroom` is lowered, `just sim floor/bathroom/setpoint 28`. energybrain
   sees a setpoint above its cap, treats it as an override and leaves `bathroom` alone for
   `override_minutes`.
 - **Observe mode.** `initial_mode = "observe"` in `sim.toml`, or live with
   `just dev-pub energybrain/mode/set observe`. The same `shed` and `release` events appear,
   with `"mode": "observe"`, and the log shows the setpoints energybrain would have
   written. No setpoint is actually changed.
-- **Protecting a zone.** `just dev-pub energybrain/zone/bathroom/shed_allowed/set 0`, and the
+- **Protecting a floor.** `just dev-pub energybrain/device/bathroom/shed_allowed/set 0`, and the
   next floor in priority order is lowered instead.
-- **Tuning the guard.** Change the margins, `min_shed_minutes` or `restore_stagger_minutes`
-  in `config/dev.toml` and run the same evening again. With the same `seed`, the house makes
+- **The car later in the order.** Give the `car` device `priority = 4` in `config/dev.toml`:
+  bathroom and hallway are lowered before its current is touched, and when the hour has room
+  again the car comes back (step by step) before them (PLAN.md §11).
+- **Tuning the guard.** Change `[guard]`'s margins or `restore_stagger_minutes`, or a floor's
+  own `min_shed_minutes` or `settle_secs`, in `config/dev.toml` and run the same evening again. With the same `seed`, the house makes
   the same random choices (noise, appliance starts), so the evenings are comparable.
 
 ## How the house is modelled
@@ -159,7 +162,7 @@ control topics.
 - **The EV charger.** A car takes up to its own power, capped by what the charger offers
   (the app limit, or a lower dynamic current) at 230 V per amp, nothing below 6 A, and follows
   a change 20 s later. energybrain's limits expire after their TTL in simulated time. The
-  simulator serves a fake Easee API on a free local port and points `[ev] api_url` in
+  simulator serves a fake Easee API on a free local port and points the `car` device's `easee.api_url` in
   `config/dev.toml` at it, so energybrain's real Easee adapter runs unchanged.
 - **The meter.** Power every 2.5 s, details every 10 s, and the hourly register at hh:00:10
   holding the value from the hour shift, all in the Kaifa frame format.

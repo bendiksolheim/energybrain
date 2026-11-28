@@ -112,8 +112,9 @@ limit 32 1
 
 ## Enabling the charger in energybrain
 
-Once the checks above look right, uncomment the `[ev]` section in your config (see
-`config/example.toml`) and set the serial. Give the account through the environment rather
+Once the checks above look right, uncomment the `ev_charger` device in your config (see
+`config/example.toml`: a `[[device]]` with `kind = "ev_charger"`, a `priority`, and its
+`[device.easee]` table) and set the serial. Give the account through the environment rather
 than the file:
 
 ```sh

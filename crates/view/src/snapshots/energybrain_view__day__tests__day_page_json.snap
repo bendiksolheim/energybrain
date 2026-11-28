@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/day.rs
-assertion_line: 475
+assertion_line: 528
 expression: "serde_json::to_string_pretty(&page).unwrap()"
 ---
 {
@@ -467,10 +467,11 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
       null
     ]
   },
-  "ev": null,
-  "zones": [
+  "devices": [
     {
+      "id": "bathroom",
       "name": "Bathroom",
+      "kind": "floor",
       "reported": [
         26.5,
         22.5,
@@ -515,7 +516,9 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
       ]
     },
     {
+      "id": "basement",
       "name": "Basement",
+      "kind": "floor",
       "reported": [
         null,
         null,
@@ -571,14 +574,14 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
           "at": 1794762330,
           "time": "18:05",
           "what": "event",
-          "zone": "–",
+          "device": "–",
           "detail": "null"
         },
         {
           "at": 1794762300,
           "time": "18:05",
           "what": "event",
-          "zone": "–",
+          "device": "–",
           "detail": "null"
         }
       ]
@@ -593,7 +596,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
           "at": 1794761940,
           "time": "17:59",
           "what": "event",
-          "zone": "–",
+          "device": "–",
           "detail": "null"
         }
       ]
@@ -608,7 +611,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
           "at": 1794756600,
           "time": "16:30",
           "what": "event",
-          "zone": "–",
+          "device": "–",
           "detail": "null"
         }
       ]

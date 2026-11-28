@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/status.rs
-assertion_line: 389
+assertion_line: 472
 expression: "serde_json::to_string_pretty(&bar).unwrap()"
 ---
 {
@@ -48,41 +48,71 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
       "tone": "normal"
     }
   ],
-  "zones": [
+  "devices": [
     {
       "id": "bathroom",
       "name": "bathroom",
+      "kind": "floor",
       "state": "shed",
+      "label": "shed",
       "setpoint": "22.5 °C",
       "base": "base 26.5 °C",
-      "power": "1.40 kW",
+      "power": "–",
       "excluded": false
     },
     {
       "id": "laundry",
       "name": "laundry",
-      "state": "heating",
+      "kind": "floor",
+      "state": "drawing",
+      "label": "heating",
       "setpoint": "26.5 °C",
       "base": null,
-      "power": "0.60 kW",
+      "power": "–",
       "excluded": true
     },
     {
       "id": "hallway",
       "name": "hallway",
+      "kind": "floor",
       "state": "overridden",
+      "label": "override",
       "setpoint": "26.5 °C",
       "base": null,
-      "power": "0.01 kW",
+      "power": "–",
       "excluded": false
     },
     {
       "id": "basement",
       "name": "basement",
+      "kind": "floor",
       "state": "idle",
+      "label": "idle",
       "setpoint": "26.5 °C",
       "base": null,
-      "power": "0.01 kW",
+      "power": "–",
+      "excluded": false
+    },
+    {
+      "id": "car",
+      "name": "car",
+      "kind": "ev_charger",
+      "state": "shed",
+      "label": "limit 10 A",
+      "setpoint": null,
+      "base": null,
+      "power": "–",
+      "excluded": false
+    },
+    {
+      "id": "heat_pump",
+      "name": "heat_pump",
+      "kind": "monitor",
+      "state": "drawing",
+      "label": "running",
+      "setpoint": null,
+      "base": null,
+      "power": "0.90 kW",
       "excluded": false
     }
   ]

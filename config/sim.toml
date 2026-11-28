@@ -73,36 +73,36 @@ from = "22:00"
 kwh = 15
 kw = 7.4
 
-# Floor physics per zone (zones come from config/dev.toml). Heater sizes are guesses,
+# Floor physics per floor device (the floors come from config/dev.toml). Heater sizes are guesses,
 # except Laundry's measured ~575 W; energybrain learns them from the power reports.
 [[floor]]
-zone = "bathroom"
+device = "bathroom"
 heater_kw = 1.5
 setpoint = 26
 
 [[floor]]
-zone = "laundry"
+device = "laundry"
 heater_kw = 0.6
 setpoint = 25
 
 [[floor]]
-zone = "hallway"
+device = "hallway"
 heater_kw = 1.0
 setpoint = 22
 
 [[floor]]
-zone = "guest_1"
+device = "guest_1"
 heater_kw = 0.8
 setpoint = 18
 
 [[floor]]
-zone = "guest_2"
+device = "guest_2"
 heater_kw = 0.8
 setpoint = 18
 
 # The basement is kept at 15 °C and loses heat to cold ground, not to the house.
 [[floor]]
-zone = "basement"
+device = "basement"
 heater_kw = 1.0
 setpoint = 15
 ambient_c = 8

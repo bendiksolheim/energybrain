@@ -212,7 +212,7 @@ impl House {
             .map(|f| format!("{}/set", f.spec().topics.setpoint))
             .collect();
         subs.push("sim/+/set".to_owned());
-        subs.push("sim/zone/+/setpoint/set".to_owned());
+        subs.push("sim/floor/+/setpoint/set".to_owned());
         subs
     }
 
@@ -274,12 +274,12 @@ impl House {
                 }
             }
             ["outdoor"] => self.loads.set_outdoor(Celsius::new(number(text)?)),
-            ["zone", id, "setpoint"] => {
+            ["floor", id, "setpoint"] => {
                 let i = self
                     .floors
                     .iter()
                     .position(|f| f.spec().topics.device.as_str() == *id)
-                    .ok_or_else(|| format!("unknown zone {id:?}"))?;
+                    .ok_or_else(|| format!("unknown floor {id:?}"))?;
                 self.floors[i].set_setpoint(Celsius::new(number(text)?));
                 out.push(self.setpoint_report(i));
             }
@@ -470,7 +470,7 @@ impl House {
             .iter()
             .map(|f| {
                 json!({
-                    "zone": f.spec().topics.device.as_str(),
+                    "device": f.spec().topics.device.as_str(),
                     "temperature": Celsius::new(round(f.temperature().value(), 2)),
                     "setpoint": f.setpoint(),
                     "heating": f.heating(),
@@ -602,7 +602,7 @@ mod tests {
         assert_eq!(h.floors().len(), 6);
         let subs = h.subscriptions();
         assert_eq!(subs[0], format!("{BATHROOM_SETPOINT}/set"));
-        assert_eq!(&subs[6..], ["sim/+/set", "sim/zone/+/setpoint/set"]);
+        assert_eq!(&subs[6..], ["sim/+/set", "sim/floor/+/setpoint/set"]);
     }
 
     #[test]
@@ -695,7 +695,7 @@ mod tests {
     #[test]
     fn heater_switching_is_reported_at_once_and_otherwise_every_90_seconds() {
         let (mut h, _) = house(
-            "[[floor]]\nzone = \"bathroom\"\nsetpoint = 26\n[[floor]]\nzone = \"hallway\"\nsetpoint = 26",
+            "[[floor]]\ndevice = \"bathroom\"\nsetpoint = 26\n[[floor]]\ndevice = \"hallway\"\nsetpoint = 26",
         );
         let out = h.step(h.now() + SignedDuration::from_mins(10));
         let reports = on(&out, BATHROOM_POWER).len();
@@ -793,7 +793,7 @@ mod tests {
             Err("not a number: \"cold\"".into())
         );
         let out = h
-            .on_message("sim/zone/hallway/setpoint/set", b"24")
+            .on_message("sim/floor/hallway/setpoint/set", b"24")
             .unwrap();
         assert_eq!(
             on(&out, "zwave/Hallway/Floor_hallway/67/1/setpoint/1"),
@@ -801,11 +801,11 @@ mod tests {
         );
         assert_eq!(state(&out)["floors"][2]["setpoint"]["value"], 24.0);
         assert_eq!(
-            h.on_message("sim/zone/attic/setpoint/set", b"24"),
-            Err("unknown zone \"attic\"".into())
+            h.on_message("sim/floor/attic/setpoint/set", b"24"),
+            Err("unknown floor \"attic\"".into())
         );
         assert_eq!(
-            h.on_message("sim/zone/hallway/setpoint/set", b"x"),
+            h.on_message("sim/floor/hallway/setpoint/set", b"x"),
             Err("not a number: \"x\"".into())
         );
         assert_eq!(
@@ -820,7 +820,7 @@ mod tests {
     fn summary_line() {
         let (mut h, _) = house("");
         h.on_message("sim/ev/set", b"7.4").unwrap();
-        h.on_message("sim/zone/bathroom/setpoint/set", b"40")
+        h.on_message("sim/floor/bathroom/setpoint/set", b"40")
             .unwrap();
         h.step(h.now() + secs(21));
         let line = h.summary();
@@ -833,7 +833,7 @@ mod tests {
         for i in 0..6 {
             h.on_message(
                 &format!(
-                    "sim/zone/{}/setpoint/set",
+                    "sim/floor/{}/setpoint/set",
                     h.floors()[i].spec().topics.device.as_str()
                 ),
                 b"5",
@@ -903,7 +903,7 @@ mod tests {
                 .unwrap()
                 .iter()
                 .filter(|f| f["heating"] == true)
-                .map(|f| f["zone"].as_str().unwrap())
+                .map(|f| f["device"].as_str().unwrap())
                 .collect();
             writeln!(
                 summary,

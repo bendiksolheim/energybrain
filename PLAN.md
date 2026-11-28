@@ -110,6 +110,9 @@ about all the others.
 
 ### Core concepts (energybrain-core)
 
+> **Superseded in part by §11 (devices):** zones are now `floor` devices keyed by `DeviceId` in one `[[device]]` list with the EV charger and monitors; inputs, outputs and events carry `device`; floor tuning (`echo_tolerance`, `override_minutes`, `min_shed_minutes`, `settle`, deadband, `min_interval`) sits on each floor; the guard sheds every kind in one priority order over a common ladder view (releases in reverse priority order, not reverse shed order). Names below are the phase-1 ones.
+
+
 **Units (newtypes, no raw f64 across module boundaries):**
 `Kw`, `Kwh`, `Celsius`, `CelsiusDelta`, `Kr` (for tier prices). Implement only the
 arithmetic that makes physical sense (e.g. `Kw * Duration -> Kwh`, `Kwh / Duration -> Kw`,
@@ -296,8 +299,8 @@ sane, topics non-empty. Errors are typed and point at the offending key.
     For HomeKit, also `energybrain/active` + `/set` as an on/off switch meaning
     `active` vs `observe`.
   - `energybrain/peakguard/active` — `1/0` (contact sensor)
-  - `energybrain/zone/<id>/shed_allowed` + `/set` — `1/0` (switch)
-  - `energybrain/zone/<id>/shed` — `1/0` (state)
+  - `energybrain/device/<id>/shed_allowed` + `/set` — `1/0` (switch; was `zone/<id>/…`, §11)
+  - `energybrain/device/<id>/shed` — `1/0` (state; every sheddable device, §11)
   - `energybrain/status` — JSON snapshot (for debugging and maybe later use)
 - Reconnect is rumqttc's event loop. The adapter resubscribes on `ConnAck` and
   republishes retained status.
@@ -483,6 +486,8 @@ switch the HomeKit switch to active.
 ---
 
 ## 6. Extending later (design must keep these one-module changes)
+
+> **Superseded in part by §11 (devices):** new loads are new device kinds or drivers (one interface per kind, one driver per adapter); "sheddable before floors" is now just a priority order.
 
 | Future feature | How it plugs in |
 |---|---|
@@ -848,7 +853,7 @@ Only the cloud API exists (no local interface on the Charge Lite). Base URL
   itself like every other limit, and `resume_charging` isn't needed. Pausing is off by
   default (`pause_allowed = false`) until the I-Pace has been seen to resume reliably
   (E0). Without it, 6 A is the floor.
-- **Shed order:** charger first, step by step down to `min_current` (6 A), then pause if
+- **Shed order** (superseded by §11: the charger's `priority` places it anywhere in one order across kinds; priority 0 gives the behaviour below): charger first, step by step down to `min_current` (6 A), then pause if
   allowed, then floors by priority. This matches the "sheddable before floors" in §6.
   Raising works like a zone release: only when the projection *with the extra amps back*
   stays below `limit − release_margin`, and never more than `max_raise_step` (default 4 A)
@@ -895,7 +900,7 @@ Only the cloud API exists (no local interface on the Charge Lite). Base URL
   go on to shed every floor while the car charges. Events `WouldLimitCharger { amps,
   reasons }` show how often the car would have been adjusted or paused, which is the input
   for deciding `pause_allowed` and the intervals.
-- **HomeKit:** `energybrain/ev/shed_allowed` + `/set` (switch, persisted, wins over
+- **HomeKit** (superseded by §11: `energybrain/device/<id>/shed_allowed` and `…/shed`): `energybrain/ev/shed_allowed` + `/set` (switch, persisted, wins over
   config) and `energybrain/ev/limited` (state), like zones.
 - **New dependency:** `reqwest` (`default-features = false`, `rustls-tls`, `json`) for the
   HTTPS client, recorded in the CLAUDE.md decision log when added. This is the first TLS in
@@ -1292,27 +1297,33 @@ guard sheds them in **one priority order**. Decided with the user on 2026-11-28.
 ### Milestones
 Each ends with `just check` green and a commit.
 
-**D1 — Core device model.** `DeviceId`, `Device` enum, `Floor` (today's `Zone`), `Charger`
+**D1 — Core device model. ✅** `DeviceId`, `Device` enum, `Floor` (today's `Zone`), `Charger`
 keyed by id, per-floor settings on `FloorConfig`, `Status::devices` with the
 measured/estimated flag, inputs/outputs keyed by device. Engine config takes a device list.
 Config still parses the old format and maps it (temporary). Snapshots updated.
 
-**D2 — The ladder.** Guard rewritten over the ladder view, one priority order across kinds,
+**D2 — The ladder. ✅** Guard rewritten over the ladder view, one priority order across kinds,
 no mixing, reverse-order release. Scenario tests for: charger first (today's behaviour), two
 floors then the car, car last, a partially shed car restored before lower priorities. The
 proptest carries over.
 
-**D3 — `[[device]]` config.** Kinds with driver sub-tables, the old sections removed, every
+**D3 — `[[device]]` config. ✅** Kinds with driver sub-tables, the old sections removed, every
 key documented in `example.toml`, `dev.toml`/`sim.toml` and the sim's dev-config test
 updated, one-easee-charger validation.
 
-**D4 — Adapters and store.** MQTT translator routes by driver (`zwave_thermostat` topics) and
+**D4 — Adapters and store. ✅** MQTT translator routes by driver (`zwave_thermostat` topics) and
 publishes `device/<id>/…`; the Easee link takes the device id; store migration 4 plus the
 charger adoption step, tested against a database built with migration 3.
 
-**D5 — `monitor` kind.** `mqtt` driver (power topic in W, energy topic in kWh, plain
+**D5 — `monitor` kind. ✅** `mqtt` driver (power topic in W, energy topic in kWh, plain
 numbers); readings in status, samples and hourly energy; the breakdown counts them.
 
-**D6 — Presentation and docs.** View/web: one device list on the day page (floors, charger,
+**D6 — Presentation and docs. ✅** View/web: one device list on the day page (floors, charger,
 monitors), metrics labels, the simulator's config, `system.d2`/`engine.d2` (`just arch`),
 `docs/`, the CLAUDE.md decision log, and §2/§6/§9 marked where §11 supersedes them.
+
+**As built (D1–D6).** Decisions taken while building are in the CLAUDE.md decision log
+(D1–D6 entries): per-floor `FloorSettings`, a generic `SetShedAllowed { device }`, holds as
+`Hold::{Floor, Charger}` behind `core::ladder::Lever`, release order by priority, store
+migration 4 with `SqliteStore::adopt_charger`, `TopicConfig::sheddable`, the monitor's
+`mqtt` driver, and the web app's device list (floors, chargers, monitors).

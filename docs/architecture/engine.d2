@@ -13,9 +13,10 @@ classes: {
 inputs: Input {
   class: msg
   meter_in: "MeterPower\nMeterCumulative" {class: msg}
-  zone_in: "ThermostatSetpoint\nZonePower · ZoneEnergy" {class: msg}
-  charger_in: "Charger (Easee poll)\nSetChargerShedAllowed" {class: msg}
-  user_in: "SetMode\nSetShedAllowed" {class: msg}
+  floor_in: "ThermostatSetpoint\nFloorPower · FloorEnergy" {class: msg}
+  charger_in: "Charger { device, reading }\n(Easee poll)" {class: msg}
+  monitor_in: "MonitorPower\nMonitorEnergy" {class: msg}
+  user_in: "SetMode\nSetShedAllowed { device }" {class: msg}
   tick: "Tick" {class: msg}
 }
 
@@ -23,50 +24,54 @@ engine: "Engine (single owner of all state)" {
   class: pure
 
   meter: "Meter\npower integral + register\n→ hour energy" {class: pure}
-  zones: "Zones\nbase setpoint, echo detection,\nlearned heating power" {class: pure}
+  devices: "Devices (one list, enum Device)" {
+    class: pure
+    floors: "Floor\nbase setpoint, echo detection,\nlearned heating power" {class: pure}
+    chargers: "Charger\nreading, override detection,\nTTL writes / refresh / retry" {class: pure}
+    monitors: "Monitor\npower, hourly energy\n(never shed)" {class: pure}
+  }
   mode: "Mode\nActive · Observe · Off" {class: pure}
-  charger: "Charger (optional)\nreading, override detection,\nTTL writes / refresh / retry" {class: pure}
 
   pipeline: "on Tick" {
     class: pure
     peaks: "Peaks + tariff\nhour limit" {class: pure}
-    guard: "Guard\nprojection vs limit\n→ limit charger first,\nthen shed / release zones" {class: pure}
+    guard: "Guard over the ladder\none priority order across kinds:\neach device all the way down\nbefore the next; restore in reverse" {class: pure}
     policies: "Policies\nbase · guard caps\n· manual override" {class: pure}
-    arbiter: "Arbiter\none decision per zone" {class: pure}
+    arbiter: "Arbiter\none decision per floor" {class: pure}
     actuator: "Actuator\ndeadband, min_interval,\nmode decides write" {class: pure}
 
     peaks -> guard: limit
-    guard -> policies: shed set
+    guard -> policies: "floor holds"
     policies -> arbiter: proposals
     arbiter -> actuator: "decision + reasons"
   }
 
   meter -> pipeline.peaks: "hour energy\nprojection"
-  zones -> pipeline.guard: "power, shed_allowed"
-  zones -> pipeline.policies: "base, override"
+  devices -> pipeline.guard: "Lever: load, credit,\nnext step down / up"
+  devices.floors -> pipeline.policies: "base, override"
   mode -> pipeline.actuator
-  charger -> pipeline.guard: "draw, ceiling, override"
-  pipeline.guard -> charger: "target (A / pause)"
+  pipeline.guard -> devices.chargers: "hold: target (A / pause)"
 }
 
 outputs: Output {
   class: msg
-  write: "WriteSetpoint (Active)\nWouldWrite (Observe)" {class: out}
+  write: "WriteSetpoint (Active)\nWouldWriteSetpoint (Observe)" {class: out}
   charger_write: "WriteCharger (Active)\nWouldWriteCharger (Observe)" {class: out}
-  status: "PublishStatus" {class: out}
-  persist: "Persist*\nhour · zone · mode · event · charger" {class: out}
+  status: "PublishStatus\ndevices: kind · priority · load" {class: out}
+  persist: "Persist*\nhour · device · mode · event" {class: out}
 }
 
 inputs.meter_in -> engine.meter
-inputs.zone_in -> engine.zones
-inputs.charger_in -> engine.charger
+inputs.floor_in -> engine.devices.floors
+inputs.charger_in -> engine.devices.chargers
+inputs.monitor_in -> engine.devices.monitors
 inputs.user_in -> engine.mode
-inputs.user_in -> engine.zones: shed_allowed
+inputs.user_in -> engine.devices: shed_allowed
 inputs.tick -> engine.pipeline.peaks
 
 engine.pipeline.actuator -> outputs.write
-engine.charger -> outputs.charger_write
+engine.devices.chargers -> outputs.charger_write
 engine.pipeline -> outputs.status
 engine.pipeline.guard -> outputs.persist: events
 engine.meter -> outputs.persist: hours
-engine.zones -> outputs.persist: "learned base, power"
+engine.devices -> outputs.persist: "learned base, power,\nhourly energy, writes"

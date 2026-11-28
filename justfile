@@ -83,7 +83,7 @@ dev-down:
     -{{runtime}} stop energybrain-mqtt
     -{{runtime}} {{runtime_rm}} energybrain-mqtt
 
-# Change the simulated house live: `just sim ev 7.4`, `just sim meter pause`, `just sim zone/bathroom/setpoint 28`
+# Change the simulated house live: `just sim ev 7.4`, `just sim meter pause`, `just sim floor/bathroom/setpoint 28`
 sim control value:
     {{runtime}} exec energybrain-mqtt mosquitto_pub -t "sim/{{control}}/set" -m "{{value}}"
 

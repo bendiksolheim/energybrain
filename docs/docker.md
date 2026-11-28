@@ -36,7 +36,7 @@ curl -fsSLo energybrain.toml \
 cat > .env <<'ENV'
 ENERGYBRAIN_MQTT_USERNAME=...
 ENERGYBRAIN_MQTT_PASSWORD=...
-# Only with an [ev] section (the EV charger, see docs/easee.md):
+# Only with an ev_charger device (the EV charger, see docs/easee.md):
 # ENERGYBRAIN_EASEE_USERNAME=...
 # ENERGYBRAIN_EASEE_PASSWORD=...
 ENV
@@ -59,7 +59,7 @@ place to look if the container keeps restarting.
 
 ```sh
 curl -s http://localhost:8080/healthz              # 200, or 503 with the reasons
-curl -s http://localhost:8080/api/state | jq .     # mode, this hour, limit, zones
+curl -s http://localhost:8080/api/state | jq .     # mode, this hour, limit, devices
 ```
 
 The web app is at `http://<host>:8080/`. Its minute graphs fill in from the first start

@@ -1,6 +1,7 @@
 //! Prometheus text exposition, rendered from the latest status plus write counters.
 //!
-//! Metric names are fixed by PLAN.md so a dashboard can be built against them later.
+//! Metric names are fixed by PLAN.md so a dashboard can be built against them later; per-device
+//! metrics carry a `device` label (PLAN.md §11).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -98,16 +99,30 @@ impl Metrics {
                     if let Some(v) = v {
                         out.gauge(
                             "energybrain_zone_setpoint_celsius",
-                            &[("zone", id), ("kind", kind)],
+                            &[("device", id), ("kind", kind)],
                             v.value(),
                         );
                     }
                 }
                 out.gauge(
                     "energybrain_zone_shed",
-                    &[("zone", id)],
+                    &[("device", id)],
                     f64::from(u8::from(z.shed)),
                 );
+            }
+            for d in &s.devices {
+                if let Some(load) = d.load {
+                    let source = if load.estimated {
+                        "estimated"
+                    } else {
+                        "measured"
+                    };
+                    out.gauge(
+                        "energybrain_device_load_kw",
+                        &[("device", d.id.as_str()), ("source", source)],
+                        load.power.value(),
+                    );
+                }
             }
             if let Some((_, c)) = s.chargers().next() {
                 self.charger(&mut out, c);
@@ -117,9 +132,9 @@ impl Metrics {
             ("energybrain_zone_writes_total", &self.writes),
             ("energybrain_zone_would_write_total", &self.would_writes),
         ] {
-            for (zone, n) in counts {
+            for (device, n) in counts {
                 #[allow(clippy::cast_precision_loss)] // counts stay far below 2^53
-                out.counter(name, &[("zone", zone.as_str())], *n as f64);
+                out.counter(name, &[("device", device.as_str())], *n as f64);
             }
         }
         out.0
@@ -319,6 +334,11 @@ pub(crate) mod tests {
                 override_until: None,
             },
         );
+        s.devices.push(fixtures::monitor("heat_pump", Some(0.9)));
+        s.devices[0].load = Some(energybrain_core::io::Load {
+            power: Kw::new(1.5),
+            estimated: true,
+        });
         insta::assert_snapshot!(m.render(Some(&s), true));
         // Without a reading or a limit, only availability and the counters.
         set_charger(

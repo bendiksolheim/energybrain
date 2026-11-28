@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::fmt::{LocalClock, num, qty};
-use crate::history::{DayView, Series, Site};
+use crate::history::{DayView, DeviceSeries, Series, Site};
 
 /// A guard state worth shading in the hour-budget chart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,12 +71,12 @@ pub struct Samples {
     pub band: Vec<Option<Band>>,
 }
 
-/// The EV charger's samples.
+/// An EV charger's samples.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvSamples {
     /// The charger's power, kW.
     pub power: Vec<Option<f64>>,
-    /// Floors + charger, kW (for stacking).
+    /// Floors and monitors + charger, kW (for stacking).
     pub stacked: Vec<Option<f64>>,
     /// Offered current, A.
     pub offered: Vec<Option<f64>>,
@@ -88,11 +88,56 @@ pub struct EvSamples {
     pub overridden: Vec<bool>,
 }
 
-/// One zone's samples.
+/// One device's samples: `{"id", "name", "kind", …kind's samples}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ZoneSamples {
+pub struct DeviceSamples {
+    /// Device id.
+    pub id: String,
     /// Display name.
     pub name: String,
+    /// Its kind's samples.
+    #[serde(flatten)]
+    pub detail: KindSamples,
+}
+
+/// A device kind's samples.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KindSamples {
+    /// A floor.
+    Floor(FloorSamples),
+    /// An EV charger.
+    EvCharger(EvSamples),
+    /// A monitor.
+    Monitor {
+        /// Its power, kW.
+        power: Vec<Option<f64>>,
+        /// Drawing power.
+        drawing: Vec<bool>,
+    },
+}
+
+impl KindSamples {
+    /// A floor's samples, if this is one.
+    pub fn as_floor(&self) -> Option<&FloorSamples> {
+        match self {
+            Self::Floor(f) => Some(f),
+            Self::EvCharger(_) | Self::Monitor { .. } => None,
+        }
+    }
+
+    /// An EV charger's samples, if this is one.
+    pub fn as_ev_charger(&self) -> Option<&EvSamples> {
+        match self {
+            Self::EvCharger(e) => Some(e),
+            Self::Floor(_) | Self::Monitor { .. } => None,
+        }
+    }
+}
+
+/// A floor's samples.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorSamples {
     /// What the thermostat reported, °C.
     pub reported: Vec<Option<f64>>,
     /// What the engine wanted, °C.
@@ -116,8 +161,8 @@ pub struct EventRow {
     pub time: String,
     /// "Would shed".
     pub what: String,
-    /// Zone, "EV", or "–".
-    pub zone: String,
+    /// The device's id, or "–".
+    pub device: String,
     /// The numbers behind it.
     pub detail: String,
 }
@@ -162,10 +207,9 @@ pub struct DayPage {
     pub hours: Vec<HourBar>,
     /// The sample log.
     pub samples: Samples,
-    /// The charger, on days it was sampled.
-    pub ev: Option<EvSamples>,
-    /// Per zone, in configuration order.
-    pub zones: Vec<ZoneSamples>,
+    /// Every floor, and chargers and monitors on days they were sampled, in configuration
+    /// order.
+    pub devices: Vec<DeviceSamples>,
     /// Events by hour, newest hour first.
     pub events: Vec<EventGroup>,
 }
@@ -231,30 +275,40 @@ pub fn day_page(site: &Site, view: &DayView) -> DayPage {
             })
             .collect(),
     };
-    let ev = s.ev.as_ref().map(|e| EvSamples {
-        power: values(&e.power),
-        stacked: values(&e.stacked),
-        offered: values(&e.offered),
-        max: values(&e.max),
-        limit: values(&e.limit),
-        overridden: flags(&e.overridden),
-    });
-    let zones = s
-        .zones
+    let drawing = |p: &Series| -> Vec<bool> {
+        p.values
+            .iter()
+            .map(|p| p.is_some_and(crate::status::heating))
+            .collect()
+    };
+    let devices = s
+        .devices
         .iter()
-        .map(|z| ZoneSamples {
-            name: z.name.clone(),
-            reported: values(&z.reported),
-            decision: values(&z.decision),
-            base: values(&z.base),
-            power: values(&z.power),
-            shed: flags(&z.shed),
-            heating: z
-                .power
-                .values
-                .iter()
-                .map(|p| p.is_some_and(crate::status::heating))
-                .collect(),
+        .map(|d| DeviceSamples {
+            id: d.id.to_string(),
+            name: d.name.clone(),
+            detail: match &d.series {
+                DeviceSeries::Floor(z) => KindSamples::Floor(FloorSamples {
+                    reported: values(&z.reported),
+                    decision: values(&z.decision),
+                    base: values(&z.base),
+                    power: values(&z.power),
+                    shed: flags(&z.shed),
+                    heating: drawing(&z.power),
+                }),
+                DeviceSeries::EvCharger(e) => KindSamples::EvCharger(EvSamples {
+                    power: values(&e.power),
+                    stacked: values(&e.stacked),
+                    offered: values(&e.offered),
+                    max: values(&e.max),
+                    limit: values(&e.limit),
+                    overridden: flags(&e.overridden),
+                }),
+                DeviceSeries::Monitor { power } => KindSamples::Monitor {
+                    power: values(power),
+                    drawing: drawing(power),
+                },
+            },
         })
         .collect();
     let events = view
@@ -290,8 +344,7 @@ pub fn day_page(site: &Site, view: &DayView) -> DayPage {
         clock,
         hours,
         samples,
-        ev,
-        zones,
+        devices,
         events,
     }
 }
@@ -342,7 +395,7 @@ fn dash() -> String {
     crate::fmt::DASH.to_owned()
 }
 
-/// `(what, zone, detail)` of a guard decision.
+/// `(what, device, detail)` of a guard decision.
 fn guard_event(g: &Value, would: bool) -> (String, String, String) {
     let w = |would_text: &str, did: &str| if would { would_text } else { did }.to_owned();
     let budget = |extra: &str, key: &str| {
@@ -374,11 +427,11 @@ fn guard_event(g: &Value, would: bool) -> (String, String, String) {
                     quantity(&g["current"], 0)
                 )
             };
-            (what, "EV".to_owned(), budget("saves", "saving"))
+            (what, name(&g["device"]), budget("saves", "saving"))
         }
         Some("charger_release") => (
             w("Would release EV", "Released EV"),
-            "EV".to_owned(),
+            name(&g["device"]),
             release_reason(&g["reason"]),
         ),
         Some("limit_unreachable") => (
@@ -401,7 +454,7 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
         .and_then(|s| s.parse::<Timestamp>().ok())
         .map_or(0, Timestamp::as_second);
     let k = &e["kind"];
-    let (what, zone, detail) = match k["type"].as_str() {
+    let (what, device, detail) = match k["type"].as_str() {
         Some("guard") => guard_event(&k["event"], e["mode"].as_str() != Some("active")),
         Some("override") => (
             "Override".to_owned(),
@@ -419,7 +472,7 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
         ),
         Some("charger_override") => (
             "Temporary limit".to_owned(),
-            "EV".to_owned(),
+            name(&k["device"]),
             format!(
                 "{} from the app, guard leaves the charger alone until {}",
                 quantity(&k["current"], 0),
@@ -441,7 +494,7 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
         at,
         time: clock.hm(at),
         what,
-        zone,
+        device,
         detail,
     }
 }
@@ -492,8 +545,9 @@ mod tests {
         history.samples[1].devices[0] = bathroom(Some(0.05));
         history.samples[2].devices[0] = bathroom(None);
         let page = page_of(date(2026, 11, 15), history);
-        let zone = &page.zones[0];
-        assert_eq!(zone.name, "Bathroom");
+        assert_eq!(page.devices[0].name, "Bathroom");
+        assert_eq!(page.devices[0].detail.as_ev_charger(), None);
+        let zone = page.devices[0].detail.as_floor().unwrap();
         // The fourth point is the gap while the service was down.
         assert_eq!(zone.heating, [true, false, false, false, true]);
     }
@@ -544,7 +598,23 @@ mod tests {
                 overridden: true,
             },
         ));
-        let ev = page_of(date(2026, 11, 15), h).ev.unwrap();
+        h.samples[0]
+            .devices
+            .push(energybrain_core::io::DeviceSample {
+                id: DeviceId::new("heat_pump").unwrap(),
+                detail: energybrain_core::io::SampleDetail::Monitor(Some(Kw::new(0.9))),
+            });
+        let page = page_of(date(2026, 11, 15), h);
+        assert_eq!(page.devices[2].detail.as_floor(), None);
+        assert_eq!(page.devices[3].detail.as_ev_charger(), None);
+        assert_eq!(
+            page.devices[3].detail,
+            KindSamples::Monitor {
+                power: vec![Some(0.9), None, None, None, None],
+                drawing: vec![true, false, false, false, false],
+            }
+        );
+        let ev = page.devices[2].detail.as_ev_charger().unwrap();
         assert_eq!(ev.offered[0], Some(10.0));
         assert_eq!(ev.overridden, [true, false, false, false, false]);
     }
@@ -560,7 +630,7 @@ mod tests {
     }
 
     fn text(r: &EventRow) -> String {
-        format!("{} | {} | {} | {}", r.time, r.what, r.zone, r.detail)
+        format!("{} | {} | {} | {}", r.time, r.what, r.device, r.detail)
     }
 
     #[test]

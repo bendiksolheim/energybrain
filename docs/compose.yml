@@ -14,7 +14,7 @@ services:
     environment:
       ENERGYBRAIN_MQTT_USERNAME: ${ENERGYBRAIN_MQTT_USERNAME:?set in .env}
       ENERGYBRAIN_MQTT_PASSWORD: ${ENERGYBRAIN_MQTT_PASSWORD:?set in .env}
-      # Easee account, only needed with an [ev] section (PLAN.md §9).
+      # Easee account, only needed with an ev_charger device (PLAN.md §9, §11).
       ENERGYBRAIN_EASEE_USERNAME: ${ENERGYBRAIN_EASEE_USERNAME:-}
       ENERGYBRAIN_EASEE_PASSWORD: ${ENERGYBRAIN_EASEE_PASSWORD:-}
       RUST_LOG: info
@@ -22,7 +22,7 @@ services:
       # ENERGYBRAIN_LOG_FORMAT: text
     volumes:
       - ./energybrain.toml:/config/energybrain.toml:ro
-      # SQLite database: hourly energy, learned zone state, mode and the event log.
+      # SQLite database: hourly energy, learned device state, mode and the event log.
       - energybrain-data:/data
     ports:
       # /healthz, /api/state, /api/events, /metrics. Must match [http] listen in the config.

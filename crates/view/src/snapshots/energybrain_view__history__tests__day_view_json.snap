@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/history.rs
-assertion_line: 832
+assertion_line: 936
 expression: json(&view)
 ---
 {
@@ -149,7 +149,7 @@ expression: json(&view)
         null
       ]
     },
-    "zones": [
+    "devices": [
       {
         "id": "bathroom",
         "name": "Bathroom",
@@ -186,6 +186,39 @@ expression: json(&view)
       {
         "id": "basement",
         "name": "Basement",
+        "energy": {
+          "unit": "kWh",
+          "values": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "id": "heat_pump",
+        "name": "Heat pump",
         "energy": {
           "unit": "kWh",
           "values": [
@@ -320,10 +353,11 @@ expression: json(&view)
         4.7
       ]
     },
-    "zones": [
+    "devices": [
       {
         "id": "bathroom",
         "name": "Bathroom",
+        "kind": "floor",
         "base": {
           "unit": "°C",
           "values": [
@@ -382,6 +416,7 @@ expression: json(&view)
       {
         "id": "basement",
         "name": "Basement",
+        "kind": "floor",
         "base": {
           "unit": "°C",
           "values": [
@@ -437,8 +472,7 @@ expression: json(&view)
           null
         ]
       }
-    ],
-    "ev": null
+    ]
   },
   "event_hours": [
     {

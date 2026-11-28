@@ -78,7 +78,7 @@ pub struct SimConfig {
     pub ev: Vec<EvSession>,
     /// The charger's limit set in the Easee app ("Charger limit").
     pub charger_limit: Ampere,
-    /// One per energybrain zone, in its order.
+    /// One per energybrain floor, in its order.
     pub floors: Vec<FloorSpec>,
     /// The meter topic.
     pub meter_topic: String,
@@ -231,7 +231,7 @@ struct RawEv {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFloor {
-    zone: String,
+    device: String,
     heater_kw: Option<f64>,
     #[serde(default = "default_setpoint")]
     setpoint: f64,
@@ -390,7 +390,7 @@ impl RawEv {
     }
 }
 
-/// One spec per energybrain zone, in its order; zones not listed get defaults.
+/// One spec per energybrain floor, in its order; floors not listed get defaults.
 fn floors(raw: Vec<RawFloor>, eb: &Config) -> Result<Vec<FloorSpec>, SimConfigError> {
     let mut given = BTreeMap::new();
     for (i, f) in raw.into_iter().enumerate() {
@@ -398,20 +398,20 @@ fn floors(raw: Vec<RawFloor>, eb: &Config) -> Result<Vec<FloorSpec>, SimConfigEr
             .topics
             .thermostats
             .iter()
-            .any(|z| z.device.as_str() == f.zone)
+            .any(|z| z.device.as_str() == f.device)
         {
             return Err(invalid(
-                format!("floor[{i}].zone"),
-                format!("{:?} is not a zone in the energybrain config", f.zone),
+                format!("floor[{i}].device"),
+                format!("{:?} is not a floor in the energybrain config", f.device),
             ));
         }
-        if given.contains_key(&f.zone) {
+        if given.contains_key(&f.device) {
             return Err(invalid(
-                format!("floor[{i}].zone"),
-                format!("{:?} is listed twice", f.zone),
+                format!("floor[{i}].device"),
+                format!("{:?} is listed twice", f.device),
             ));
         }
-        given.insert(f.zone.clone(), (i, f));
+        given.insert(f.device.clone(), (i, f));
     }
     eb.topics
         .thermostats
@@ -456,9 +456,9 @@ fn floors(raw: Vec<RawFloor>, eb: &Config) -> Result<Vec<FloorSpec>, SimConfigEr
 }
 
 impl RawFloor {
-    fn defaults(zone: &str) -> Self {
+    fn defaults(device: &str) -> Self {
         Self {
-            zone: zone.to_owned(),
+            device: device.to_owned(),
             heater_kw: None,
             setpoint: default_setpoint(),
             capacity_kwh_per_k: default_capacity(),
@@ -557,7 +557,7 @@ pub(crate) mod tests {
             kwh = 20
             kw = 7.4
             [[floor]]
-            zone = "basement"
+            device = "basement"
             heater_kw = 0.8
             setpoint = 15
             capacity_kwh_per_k = 0.7
@@ -706,14 +706,14 @@ pub(crate) mod tests {
     #[test]
     fn rejects_bad_floors() {
         assert_eq!(
-            err_with("[[floor]]\nzone = \"attic\""),
-            "floor[0].zone: \"attic\" is not a zone in the energybrain config"
+            err_with("[[floor]]\ndevice = \"attic\""),
+            "floor[0].device: \"attic\" is not a floor in the energybrain config"
         );
         assert_eq!(
-            err_with("[[floor]]\nzone = \"bathroom\"\n[[floor]]\nzone = \"bathroom\""),
-            "floor[1].zone: \"bathroom\" is listed twice"
+            err_with("[[floor]]\ndevice = \"bathroom\"\n[[floor]]\ndevice = \"bathroom\""),
+            "floor[1].device: \"bathroom\" is listed twice"
         );
-        let floor = |field: &str| err_with(&format!("[[floor]]\nzone = \"hallway\"\n{field}"));
+        let floor = |field: &str| err_with(&format!("[[floor]]\ndevice = \"hallway\"\n{field}"));
         assert_eq!(
             floor("setpoint = 41"),
             "floor[0].setpoint: 41 is outside 5 °C–40 °C"

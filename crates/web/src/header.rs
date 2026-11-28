@@ -1,6 +1,6 @@
 //! The live header: the running hour against its limit, the status tiles and the zones.
 
-use energybrain_view::status::{HourBudget, StatusBar, Tile, Tone, ZoneChip, ZoneState};
+use energybrain_view::status::{DeviceChip, DeviceState, HourBudget, StatusBar, Tile, Tone};
 use leptos::prelude::*;
 
 use crate::api::latest_status;
@@ -79,12 +79,15 @@ fn Brand(status: Option<StatusBar>) -> impl IntoView {
 #[component]
 fn Status(status: StatusBar) -> impl IntoView {
     let StatusBar {
-        hour, tiles, zones, ..
+        hour,
+        tiles,
+        devices,
+        ..
     } = status;
     view! {
         <Budget hour/>
         <div class="tiles">{tiles.into_iter().map(|t| view! { <TileView tile=t/> }).collect_view()}</div>
-        <ul class="zones">{zones.into_iter().map(|z| view! { <Zone zone=z/> }).collect_view()}</ul>
+        <ul class="zones">{devices.into_iter().map(|d| view! { <Device chip=d/> }).collect_view()}</ul>
     }
 }
 
@@ -124,33 +127,24 @@ pub fn TileView(tile: Tile) -> impl IntoView {
     }
 }
 
-fn state_class(s: ZoneState) -> &'static str {
+fn state_class(s: DeviceState) -> &'static str {
     match s {
-        ZoneState::Idle => "idle",
-        ZoneState::Heating => "heating",
-        ZoneState::Shed => "shed",
-        ZoneState::Overridden => "overridden",
-    }
-}
-
-fn state_text(s: ZoneState) -> &'static str {
-    match s {
-        ZoneState::Idle => "idle",
-        ZoneState::Heating => "heating",
-        ZoneState::Shed => "shed",
-        ZoneState::Overridden => "override",
+        DeviceState::Idle => "idle",
+        DeviceState::Drawing => "heating",
+        DeviceState::Shed => "shed",
+        DeviceState::Overridden => "overridden",
     }
 }
 
 #[component]
-fn Zone(zone: ZoneChip) -> impl IntoView {
+fn Device(chip: DeviceChip) -> impl IntoView {
     view! {
-        <li class=format!("zone {}", state_class(zone.state))>
+        <li class=format!("zone {} {}", state_class(chip.state), chip.kind)>
             <span class="dot" aria-hidden="true"></span>
-            <span class="name">{zone.name}</span>
-            <span class="state">{state_text(zone.state)}{zone.excluded.then_some(" · not shed")}</span>
-            <span class="setpoint">{zone.setpoint}{zone.base.map(|b| view! { <small>{b}</small> })}</span>
-            <span class="power">{zone.power}</span>
+            <span class="name">{chip.name}</span>
+            <span class="state">{chip.label}{chip.excluded.then_some(" · not shed")}</span>
+            <span class="setpoint">{chip.setpoint}{chip.base.map(|b| view! { <small>{b}</small> })}</span>
+            <span class="power">{chip.power}</span>
         </li>
     }
 }

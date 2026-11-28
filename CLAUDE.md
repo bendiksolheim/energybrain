@@ -370,3 +370,12 @@ keep it up to date if a decision changes.
   Hourly energy goes through the shared `energy::HourlyCounter` (floors use it too) into
   `device_hourly_energy`. The day view's breakdown: `monitors` (their power together) and
   `measured` (floors + monitors); the EV is stacked on `measured`.
+- D6: the web app shows one device list. `StatusBar::devices` (`DeviceChip` with `kind`,
+  `DeviceState::{Idle, Drawing, Shed, Overridden}` and a kind-worded `label`) replaces zone
+  chips; the day page's `DayPage::devices` (`KindSamples::{Floor, EvCharger, Monitor}`) replaces
+  `zones`/`ev`: every configured floor, and chargers and monitors on days they were sampled
+  (one EV card per charger, a Monitors card). `Site::devices` carries each device's
+  `DeviceKind`. Event rows name the device id (charger events too, no more "EV"). `/metrics`
+  per-device labels are `device=` (names unchanged), plus `energybrain_device_load_kw{device,
+  source="measured|estimated"}`. Simulator: `[[floor]] device = …` in `sim.toml`, control topic
+  `sim/floor/<id>/setpoint/set`, `sim/state` floors carry `device`.

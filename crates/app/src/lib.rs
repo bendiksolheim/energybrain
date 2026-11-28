@@ -16,7 +16,8 @@ use energybrain_core::clock::Clock;
 use energybrain_core::engine::Engine;
 use energybrain_core::io::{Input, Output, Status};
 use energybrain_http::{
-    AppState, Detail, EventQuery, History, HistoryQuery, MAX_DAY_EVENTS, Metrics, Site,
+    AppState, Detail, DeviceKind, EventQuery, History, HistoryQuery, MAX_DAY_EVENTS, Metrics, Site,
+    SiteDevice,
 };
 use energybrain_mqtt::{Decoded, Link, Publisher, Translator, TransportEvent, connect};
 use energybrain_store::{SqliteStore, Store, StoreError};
@@ -77,7 +78,7 @@ fn read_history(
         Detail::Full => History {
             hours,
             samples: store.samples(from, to)?,
-            zone_hours: store.device_hours(from, to)?,
+            device_hours: store.device_hours(from, to)?,
             events: store.events_between(from, to, MAX_DAY_EVENTS)?,
         },
     })
@@ -90,11 +91,14 @@ fn site(config: &Config) -> Site {
         calendar: e.calendar.clone(),
         tariff: e.tariff.clone(),
         target: e.target,
-        zones: e
+        devices: e
             .devices
             .iter()
-            .filter_map(energybrain_core::device::DeviceConfig::as_floor)
-            .map(|z| (z.id.clone(), z.name.clone()))
+            .map(|d| SiteDevice {
+                id: d.id().clone(),
+                name: d.name().to_owned(),
+                kind: DeviceKind::of(d),
+            })
             .collect(),
     }
 }

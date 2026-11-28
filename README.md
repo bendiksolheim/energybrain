@@ -67,26 +67,49 @@ docker compose logs -f
 | `tariff.safety_margin_kwh` | 0.3 | Headroom below the allowed hour |
 | `meter.power_window_secs` | 60 | Averaging window for the projection |
 | `meter.stale_after_secs` | 120 | No power for this long ⇒ restore everything |
-| `guard.min_shed_minutes` | 5 | Minimum time a floor stays lowered |
 | `guard.restore_stagger_minutes` | 2 | Minimum time between two restores |
-| `zones.override_minutes` | 120 | How long raising a lowered floor keeps it out of shedding |
-| `[[zone]] priority` | – | Shed order, **lower first** |
-| `[[zone]] shed_delta` | 4.0 | How far a floor is lowered (°C), never below `min_setpoint` |
-| `[[zone]] shed_allowed` | true | Default; HomeKit can switch it per zone at runtime |
-| `[[zone]] nominal_kw` | 1.0 | Load guess until the floor's heating power has been learned |
-| `[ev]` | (absent) | The EV charger (Easee); see below |
+| `[[device]] id` / `kind` | – | One entry per device: `floor`, `ev_charger` or `monitor` |
+| `[[device]] priority` | – | Shed order across all kinds, **lower first** (not on monitors) |
+| `[device.<driver>]` | – | How it is reached: `zwave_thermostat`, `easee` or `mqtt` |
+| floor `shed_delta` | 4.0 | How far a floor is lowered (°C), never below `min_setpoint` |
+| floor `shed_allowed` | true | Default; HomeKit can switch it per device at runtime |
+| floor `nominal_kw` | 1.0 | Load guess until the floor's heating power has been learned |
+| floor `min_shed_minutes` | 5 | Minimum time a floor stays lowered |
+| floor `override_minutes` | 120 | How long raising a lowered floor keeps it out of shedding |
 | `ENERGYBRAIN_EASEE_USERNAME` / `_PASSWORD` | – | Easee account (env vars override the file) |
-| `ev.pause_allowed` | false | Whether the guard may pause charging; otherwise 6 A is its floor |
+| charger `pause_allowed` | false | Whether the guard may pause charging; otherwise 6 A is its floor |
 
-Each zone's heater power is learned from its thermostat's power reports and remembered. Its
-kWh counter is logged per hour.
+Devices are one `[[device]]` list (PLAN.md §11). Each has a **kind**, whose settings sit on the
+device, and a **driver** in a sub-table named after it:
 
-**EV charger.** With an `[ev]` section, energybrain polls the Easee charger through Easee's
-cloud API every 30 s and lowers its current *before* it lowers any floor (down to 6 A, or a
-pause if allowed). Every limit expires by itself after 10 minutes unless renewed, so a stopped
-energybrain hands the charger back to the app. The app's "Charger limit" stays the ceiling, and
-a "Temporary charging limit" set in the app keeps energybrain away from the charger for two
-hours, until you clear it, or until the car is unplugged. See [docs/easee.md](docs/easee.md) and PLAN.md §9.
+```toml
+[[device]]
+id = "bathroom"
+kind = "floor"
+priority = 1
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
+power_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
+```
+
+The guard sheds in **one priority order** across kinds: a device goes all the way down its own
+ladder (a floor to its shed setpoint; the charger amp by amp to 6 A, then a pause if allowed)
+before the next priority is touched, and it is fully restored before anything earlier in the
+order comes back. Each floor's heater power is learned from its thermostat's power reports and
+remembered; its kWh counter is logged per hour, like a monitor's.
+
+**EV charger.** A `kind = "ev_charger"` device with the `easee` driver is polled through Easee's
+cloud API every 30 s; with priority 0 its current is lowered *before* any floor (down to 6 A,
+or a pause if allowed). Every limit expires by itself after 10 minutes unless renewed, so a
+stopped energybrain hands the charger back to the app. The app's "Charger limit" stays the
+ceiling, and a "Temporary charging limit" set in the app keeps energybrain away from the charger
+for two hours, until you clear it, or until the car is unplugged. One charger for now. See
+[docs/easee.md](docs/easee.md) and PLAN.md §9.
+
+**Monitors.** A `kind = "monitor"` device (driver `mqtt`: power in W and/or an energy counter
+in kWh, plain numbers) is only measured: it shows in the status, the history and the power
+breakdown, and is never shed.
 
 ## MQTT topics
 
@@ -96,13 +119,12 @@ hours, until you clear it, or until the car is unplugged. See [docs/easee.md](do
 | `zwave/<Room>/<Device>/67/1/setpoint/1` | in | Reported setpoint, °C |
 | `…/67/1/setpoint/1/set` | **out** | Setpoint we write (active mode only) |
 | `…/50/1/value/66049` / `…/50/1/value/65537` | in | Power (W) / energy counter (kWh) |
+| a monitor's `power_topic` / `energy_topic` | in | Power (W) / energy counter (kWh) |
 | `energybrain/mode` · `/set` | out · in | `off` \| `observe` \| `active` (retained) |
 | `energybrain/active` · `/set` | out · in | `1` = active, `0` = observe (for a HomeKit switch) |
 | `energybrain/peakguard/active` | out | `1` while the guard is shedding |
-| `energybrain/zone/<id>/shed` | out | `1` while that floor is lowered |
-| `energybrain/zone/<id>/shed_allowed` · `/set` | out · in | `1`/`0`, persisted |
-| `energybrain/ev/limited` | out | `1` while the charger's current is limited (with `[ev]`) |
-| `energybrain/ev/shed_allowed` · `/set` | out · in | `1`/`0`, persisted (with `[ev]`) |
+| `energybrain/device/<id>/shed` | out | `1` while that device is shed (a floor lowered, the charger limited) |
+| `energybrain/device/<id>/shed_allowed` · `/set` | out · in | `1`/`0`, persisted; every floor and charger |
 | `energybrain/status` | out | Full status as JSON (same as `/api/state`) |
 
 `/set` topics accept `1`/`0`, `true`/`false` or `on`/`off`. Status topics are retained and are
@@ -129,8 +151,8 @@ docs don't include a complete `config.json` example.
 },
 {
   "info": { "name": "Bathroom: shed allowed", "type": "Switch" },
-  "topicGetOn": "energybrain/zone/bathroom/shed_allowed",
-  "topicSetOn": "energybrain/zone/bathroom/shed_allowed/set",
+  "topicGetOn": "energybrain/device/bathroom/shed_allowed",
+  "topicSetOn": "energybrain/device/bathroom/shed_allowed/set",
   "valueOn": "1",
   "valueOff": "0"
 }
@@ -138,17 +160,18 @@ docs don't include a complete `config.json` example.
 
 - **The contact sensor** reads "closed" normally and "open" while floors are lowered, so you
   can attach a HomeKit notification to it.
-- **Per-zone switches.** Add one `shed_allowed` switch per zone, and one for
-  `energybrain/ev/shed_allowed` if you have a charger configured.
+- **Per-device switches.** Add one `shed_allowed` switch per floor, and one for the charger
+  (`energybrain/device/car/shed_allowed` if its id is `car`).
 - **Broker settings.** Each accessory's `mqtt` block needs your broker settings, as for your
   other Easy MQTT accessories.
 
 ## HTTP
 
 Open `http://server:8080/` in a browser (a phone works well) for the **web app**: a live header
-(this hour against its limit, mode, guard, power, EV, month, and every zone), then graphs of a
-day (energy per hour against the limit, power, the hour budget, the EV charger's current and
-limits, each floor's setpoints and sheds, and the events; tap an hour to zoom, tap a graph to
+(this hour against its limit, mode, guard, power, EV, month, and every device), then graphs of a
+day (energy per hour against the limit, power with the floors, monitors and EV, the hour budget,
+the EV charger's current and limits, each floor's setpoints and sheds, each monitor's power, and
+the events; tap an hour to zoom, tap a graph to
 read every graph at that time) and of a month (`/month`: the highest hour per day, the top 3,
 the tier, and a day × hour heatmap). It is written in Rust with Leptos (PLAN.md §10). Minute-level detail is kept for `store.sample_retention_days` (default 90); older
 days still show their hourly energy and events.
@@ -159,7 +182,7 @@ days still show their hourly energy and events.
 | `GET /month?month=<YYYY-MM>` | The web app's month (default this month) |
 | `GET /api/stream` | Server-sent events: one `status` event per engine status (the web app's live header) |
 | `GET /healthz` | 200, or 503 with reasons (engine stalled, meter stale, MQTT down) |
-| `GET /api/state` | Mode, hour used and projected, limit and its basis, top-3 days, tier, and per zone the base, decision and reasons |
+| `GET /api/state` | Mode, hour used and projected, limit and its basis, top-3 days, tier, and per device its kind, priority, load (measured or estimated) and kind's state (a floor's base, decision and reasons, …) |
 | `GET /api/events?since=<RFC 3339>&limit=<n>` | Event log, newest first (max 1000) |
 | `GET /metrics` | Prometheus text (`energybrain_*`), for Grafana later |
 
@@ -173,13 +196,13 @@ bare number, use e.g. `jq '.used.value'`.
 Leave the service running in observe mode for at least two weeks, including some cold
 evenings. Then review what it would have done. The web app (`http://server:8080/`) is
 the quickest way: the month view shows which days come close to the target, and a day's
-*Hour budget* and *Zones* charts show each would-shed against the projection and the limit
+*Hour budget* and *Floors* charts show each would-shed against the projection and the limit
 (shaded where the guard was shedding). The same data from the command line:
 
 ```sh
 # What would it have done this week?
 curl -s 'http://server:8080/api/events?since=2026-11-16T00:00:00Z&limit=1000' \
-  | jq -r '.[] | [.at, .mode, .kind.type, (.kind.event.type // ""), (.kind.event.zone // .kind.zone // "")] | @tsv'
+  | jq -r '.[] | [.at, .mode, .kind.type, (.kind.event.type // ""), (.kind.event.device // .kind.device // "")] | @tsv'
 
 # Hours where even lowering every floor would not have been enough:
 curl -s 'http://server:8080/api/events?limit=1000' \
@@ -203,7 +226,7 @@ What to look for:
 
 1. [ ] Two or more weeks in observe mode, with no `shed` you consider false.
 2. [ ] Check the would-shed events against real evenings (EV charging, cooking, sauna).
-3. [ ] Every zone's `shed_allowed` is how you want it (the guest units especially).
+3. [ ] Every device's `shed_allowed` is how you want it (the guest units especially).
 4. [ ] `/healthz` stays 200, and the logs show no repeated MQTT disconnects or malformed
        messages.
 5. [ ] Turn on the **Energibrain aktiv** switch in HomeKit, or publish `active` to

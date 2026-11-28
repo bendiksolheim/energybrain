@@ -15,9 +15,10 @@ classes: {
 house: House (LAN) {
   class: external
   pulse: "Tibber Pulse\non Kaifa HAN meter" {class: external}
-  ztrm: "Heatit Z-TRM3 ×6\nvia Z-Wave JS UI" {class: external}
+  ztrm: "Floors: Heatit Z-TRM3 ×6\nvia Z-Wave JS UI\n(driver zwave_thermostat)" {class: external}
+  monitors: "Monitors: metering plugs …\n(driver mqtt, plain W / kWh)" {class: external}
   homekit: "HomeKit\nHomebridge Easy MQTT" {class: external}
-  easee_charger: "Easee Charge Lite\n(WiFi, cloud only)" {class: external}
+  easee_charger: "EV charger: Easee Charge Lite\n(WiFi, cloud only; driver easee)" {class: external}
 }
 
 easee_cloud: "Easee cloud API\napi.easee.com" {class: external}
@@ -37,8 +38,8 @@ eb: energybrain process {
   easee: "energybrain-easee\nreqwest: poll observations,\nset dynamic current" {class: io}
 
   loop: "energybrain (app)\nrun loop: select! over\nMQTT · charger · tick · shutdown\nSystemClock → now" {class: io}
-  core: "energybrain-core\nEngine::handle(Input) → Outputs\npure: no I/O, no clock\n(see engine view)" {class: pure}
-  config: "energybrain-config\nTOML → Config" {class: io}
+  core: "energybrain-core\nEngine::handle(Input) → Outputs\none device list: floor · ev_charger · monitor\npure: no I/O, no clock\n(see engine view)" {class: pure}
+  config: "energybrain-config\nTOML [[device]] kind + driver → Config" {class: io}
   store: "energybrain-store\nSQLite, own thread" {class: io}
   http: "energybrain-http\naxum: /api, /api/stream,\n/metrics, /healthz;\nday and month pages" {class: io}
   view: "energybrain-view\nhistory views, presentation\npure: native + wasm32" {class: pure}
@@ -48,7 +49,7 @@ eb: energybrain process {
   mqtt.translate -> loop: Input
   loop -> mqtt.translate: "WriteSetpoint\nPublishStatus"
   loop <-> core: "Input → Outputs"
-  easee -> loop: "Input::Charger\n(channel)"
+  easee -> loop: "Input::Charger { device }\n(channel)"
   loop -> easee: "WriteCharger\n(channel)"
   config -> loop: startup {style.stroke-dash: 3}
   loop -> store: "Persist* (channel)"
@@ -59,12 +60,13 @@ eb: energybrain process {
   web -> view: "chart geometry,\npresentation types"
 }
 
-db: "SQLite /data\nhours · zones · events · samples" {shape: cylinder; class: external}
+db: "SQLite /data\nhours · devices · events · samples" {shape: cylinder; class: external}
 browser: "Browser\nenergybrain-web as WASM\n(hydrated pages)" {class: external}
 
 house.pulse -> broker: "tibber\nHDLC frames"
 house.ztrm <-> broker: "setpoint · power · kWh\n…/set writes"
-house.homekit <-> broker: "energybrain/…\nset · retained status\n(zone/… · ev/…)"
+house.monitors -> broker: "power · kWh"
+house.homekit <-> broker: "energybrain/…\nset · retained status\n(device/<id>/shed · shed_allowed)"
 sim <-> broker: "same device topics\n+ sim/…" {style.stroke-dash: 4}
 broker <-> eb.mqtt.transport
 eb.store -> db
