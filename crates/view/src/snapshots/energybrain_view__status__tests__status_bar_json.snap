@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/status.rs
-assertion_line: 472
+assertion_line: 435
 expression: "serde_json::to_string_pretty(&bar).unwrap()"
 ---
 {
@@ -93,8 +93,8 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
       "kind": "ev_charger",
       "state": "shed",
       "label": "limit 10 A",
-      "setpoint": null,
-      "base": null,
+      "setpoint": "16 A",
+      "base": "offered",
       "power": "–",
       "excluded": false
     },

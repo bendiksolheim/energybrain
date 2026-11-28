@@ -102,9 +102,10 @@ pub struct DeviceChip {
     pub state: DeviceState,
     /// The state in words for its kind ("heating", "limit 10 A", "running", …).
     pub label: String,
-    /// A floor's thermostat setpoint.
+    /// A floor's thermostat setpoint, or the current a charger offers the car ("16 A").
     pub setpoint: Option<String>,
-    /// A floor's own setpoint when it differs from the thermostat's, "base 26.5 °C".
+    /// Small text under `setpoint`: a floor's own setpoint when it differs from the
+    /// thermostat's ("base 26.5 °C"), or "offered" for a charger.
     pub base: Option<String>,
     /// Its power ("(est.)" when estimated).
     pub power: String,
@@ -289,7 +290,13 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
                     None => (DeviceState::Idle, freshness(c.freshness).to_owned()),
                 }
             };
-            ("ev_charger", state, label, None, None)
+            // The current the charger offers the car, in the slot a floor uses for its setpoint.
+            let offered = c
+                .reading
+                .filter(|_| c.freshness == Freshness::Fresh)
+                .map(|r| qty(Some(r.offered.value()), 0, Ampere::UNIT));
+            let note = offered.is_some().then(|| "offered".to_owned());
+            ("ev_charger", state, label, offered, note)
         }
         DeviceDetail::Monitor(_) => {
             let (state, label) = if drawing {
@@ -532,9 +539,16 @@ mod tests {
             with(stale, None),
             row("ev_charger", DeviceState::Idle, "stale", "–", true)
         );
+        let car = device_chip(&fixtures::charger("car", charger(None)));
+        assert_eq!(
+            (car.setpoint.as_deref(), car.base.as_deref()),
+            (Some("16 A"), Some("offered"))
+        );
         let mut unread = charger(None);
         unread.reading = None;
         assert_eq!(with(unread, None).2, "fresh");
+        let unread = device_chip(&fixtures::charger("car", unread));
+        assert_eq!((unread.setpoint, unread.base), (None, None));
         // Monitors.
         assert_eq!(
             chip(&fixtures::monitor("heat_pump", Some(0.9))),
