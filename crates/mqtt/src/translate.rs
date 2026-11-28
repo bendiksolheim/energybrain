@@ -71,10 +71,11 @@ impl Translator {
     pub fn new(topics: &TopicConfig, tz: TimeZone) -> Self {
         let mut zone_topics = HashMap::new();
         let mut setpoint_topics = HashMap::new();
-        for z in &topics.zones {
+        for z in &topics.thermostats {
             zone_topics.insert(z.setpoint.clone(), (z.device.clone(), ZoneValue::Setpoint));
-            zone_topics.insert(z.power.clone(), (z.device.clone(), ZoneValue::Power));
-            zone_topics.insert(z.energy.clone(), (z.device.clone(), ZoneValue::Energy));
+            for (t, v) in [(&z.power, ZoneValue::Power), (&z.energy, ZoneValue::Energy)] {
+                zone_topics.extend(t.clone().map(|t| (t, (z.device.clone(), v))));
+            }
             setpoint_topics.insert(z.device.clone(), z.setpoint.clone());
         }
         Self {
@@ -83,7 +84,11 @@ impl Translator {
             tz,
             zone_topics,
             setpoint_topics,
-            zones: topics.zones.iter().map(|z| z.device.clone()).collect(),
+            zones: topics
+                .thermostats
+                .iter()
+                .map(|z| z.device.clone())
+                .collect(),
             ev: topics.ev.clone(),
             retained: BTreeMap::new(),
         }
@@ -294,7 +299,7 @@ fn switch(text: &str) -> Result<bool, String> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use energybrain_config::ZoneTopics;
+    use energybrain_config::ThermostatTopics;
     use energybrain_core::energy::{Freshness, HourEnergy, Quality};
     use energybrain_core::io::{Event, EventKind, FloorStatus, fixtures};
     use energybrain_core::peaks::{HourLimit, LimitBasis};
@@ -305,18 +310,23 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn topics() -> TopicConfig {
-        let zone = |id: &str, dev: &str| ZoneTopics {
+        let zone = |id: &str, dev: &str| ThermostatTopics {
             device: DeviceId::new(id).unwrap(),
             setpoint: format!("zwave/{dev}/67/1/setpoint/1"),
-            power: format!("zwave/{dev}/50/1/value/66049"),
-            energy: format!("zwave/{dev}/50/1/value/65537"),
+            power: Some(format!("zwave/{dev}/50/1/value/66049")),
+            energy: Some(format!("zwave/{dev}/50/1/value/65537")),
         };
         TopicConfig {
             meter: "tibber".to_owned(),
             prefix: "energybrain".to_owned(),
-            zones: vec![
+            thermostats: vec![
                 zone("bathroom", "Bathroom/Floor_bathroom"),
                 zone("hallway", "Hallway/Floor_hallway"),
+                ThermostatTopics {
+                    power: None,
+                    energy: None,
+                    ..zone("guest_1", "Guest/Floor_guest_1")
+                },
             ],
             ev: None,
         }

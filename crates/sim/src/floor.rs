@@ -5,7 +5,7 @@
 //! `setpoint + 0.5 °C`, so a shed (setpoint lowered by 4 °C) keeps the heater off until the
 //! floor has really cooled, as it does in the house.
 
-use energybrain_config::ZoneTopics;
+use energybrain_config::ThermostatTopics;
 use energybrain_core::units::{Celsius, CelsiusDelta, Kw, Kwh};
 use jiff::SignedDuration;
 
@@ -58,7 +58,7 @@ impl HeatCapacity {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FloorSpec {
     /// The thermostat's topics, from the energybrain configuration.
-    pub topics: ZoneTopics,
+    pub topics: ThermostatTopics,
     /// Heater power while on.
     pub heater: Kw,
     /// The thermostat's setpoint at the start.
@@ -169,11 +169,11 @@ pub(crate) mod tests {
     pub(crate) fn spec(id: &str) -> FloorSpec {
         let device = format!("zwave/{id}");
         FloorSpec {
-            topics: ZoneTopics {
+            topics: ThermostatTopics {
                 device: DeviceId::new(id).unwrap(),
                 setpoint: format!("{device}/67/1/setpoint/1"),
-                power: format!("{device}/50/1/value/66049"),
-                energy: format!("{device}/50/1/value/65537"),
+                power: Some(format!("{device}/50/1/value/66049")),
+                energy: Some(format!("{device}/50/1/value/65537")),
             },
             heater: Kw::new(1.5),
             setpoint: Celsius::new(26.0),

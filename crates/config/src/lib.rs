@@ -1,5 +1,10 @@
 //! TOML configuration → validated, typed configuration.
 //!
+//! Devices are one `[[device]]` list (PLAN.md §11): each has a `kind` (what it is: its keys
+//! sit on the device) and a driver (how it is reached: its keys sit in a sub-table named
+//! after the driver, e.g. `[device.zwave_thermostat]`). Unknown keys, a driver that doesn't
+//! fit the kind and a misplaced key are parse errors naming the key.
+//!
 //! Parsing is pure ([`parse`]); [`load`] adds reading the file. Environment variables are
 //! passed in as a lookup function so tests stay hermetic. Every validation error names the
 //! offending key.
@@ -27,9 +32,9 @@ use serde::Deserialize;
 pub const ENV_MQTT_USERNAME: &str = "ENERGYBRAIN_MQTT_USERNAME";
 /// Environment variable overriding `mqtt.password`.
 pub const ENV_MQTT_PASSWORD: &str = "ENERGYBRAIN_MQTT_PASSWORD";
-/// Environment variable overriding `ev.username` (the Easee account).
+/// Environment variable overriding the `easee` driver's `username` (the Easee account).
 pub const ENV_EASEE_USERNAME: &str = "ENERGYBRAIN_EASEE_USERNAME";
-/// Environment variable overriding `ev.password`.
+/// Environment variable overriding the `easee` driver's `password`.
 pub const ENV_EASEE_PASSWORD: &str = "ENERGYBRAIN_EASEE_PASSWORD";
 
 /// Why the configuration was rejected.
@@ -125,17 +130,17 @@ impl fmt::Debug for EaseeConfig {
     }
 }
 
-/// The topics of one floor's thermostat.
+/// The topics of one floor's Z-Wave thermostat (driver `zwave_thermostat`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ZoneTopics {
+pub struct ThermostatTopics {
     /// The floor.
     pub device: DeviceId,
     /// Reported setpoint; writes go to `<setpoint>/set`.
     pub setpoint: String,
-    /// Reported power (W).
-    pub power: String,
-    /// Reported energy counter (kWh).
-    pub energy: String,
+    /// Reported power (W), if the thermostat reports it.
+    pub power: Option<String>,
+    /// Reported energy counter (kWh), if the thermostat reports it.
+    pub energy: Option<String>,
 }
 
 /// MQTT topics.
@@ -145,8 +150,8 @@ pub struct TopicConfig {
     pub meter: String,
     /// Prefix for our own status and control topics.
     pub prefix: String,
-    /// Per-zone thermostat topics.
-    pub zones: Vec<ZoneTopics>,
+    /// The floors' thermostat topics, in configuration order.
+    pub thermostats: Vec<ThermostatTopics>,
     /// The EV charger, if there is one (then `<prefix>/ev/…` topics exist).
     pub ev: Option<DeviceId>,
 }
@@ -166,8 +171,8 @@ pub struct Config {
     pub sample_retention: SignedDuration,
     /// Everything the engine needs.
     pub engine: EngineConfig,
-    /// The EV charger's API settings, if there is a charger (`engine.charger` holds the
-    /// guard's side).
+    /// The EV charger's API settings, if there is a charger (its `ev_charger` device in
+    /// `engine.devices` holds the guard's side).
     pub easee: Option<EaseeConfig>,
 }
 
@@ -200,25 +205,85 @@ struct Raw {
     tariff: RawTariff,
     #[serde(default)]
     guard: RawGuard,
-    #[serde(default)]
-    actuator: RawActuator,
-    #[serde(default)]
-    zones: RawFloorSettings,
-    #[serde(default)]
-    thermostat: RawThermostat,
-    #[serde(default, rename = "zone")]
-    zone_list: Vec<RawZone>,
-    ev: Option<RawEv>,
+    #[serde(default, rename = "device")]
+    devices: Vec<RawDevice>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawGuard {
+    release_margin_kwh: f64,
+    restore_stagger_minutes: u32,
+}
+
+impl Default for RawGuard {
+    fn default() -> Self {
+        Self {
+            release_margin_kwh: 0.3,
+            restore_stagger_minutes: 2,
+        }
+    }
+}
+
+/// One `[[device]]`, by its `kind`.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum RawDevice {
+    Floor(RawFloor),
+    EvCharger(RawCharger),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawEv {
-    serial: String,
-    username: Option<String>,
-    password: Option<String>,
-    #[serde(default = "default_api_url")]
-    api_url: String,
+struct RawFloor {
+    id: String,
+    name: Option<String>,
+    priority: u8,
+    #[serde(default = "yes")]
+    shed_allowed: bool,
+    #[serde(default = "default_shed_delta")]
+    shed_delta: f64,
+    #[serde(default = "default_min_setpoint")]
+    min_setpoint: f64,
+    #[serde(default = "default_max_setpoint")]
+    max_setpoint: f64,
+    #[serde(default = "default_nominal")]
+    nominal_kw: f64,
+    #[serde(default = "default_echo_tolerance")]
+    echo_tolerance: f64,
+    #[serde(default = "default_override_minutes")]
+    override_minutes: u32,
+    #[serde(default = "default_heating_threshold")]
+    heating_threshold_kw: f64,
+    #[serde(default = "default_learn_rate")]
+    learn_rate: f64,
+    #[serde(default = "default_min_shed")]
+    min_shed_minutes: u32,
+    #[serde(default = "default_settle")]
+    settle_secs: u32,
+    #[serde(default = "default_deadband")]
+    deadband: f64,
+    #[serde(default = "default_min_interval")]
+    min_interval_secs: u32,
+    zwave_thermostat: RawZwaveThermostat,
+}
+
+// The field names are the TOML keys.
+#[allow(clippy::struct_field_names)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawZwaveThermostat {
+    setpoint_topic: String,
+    power_topic: Option<String>,
+    energy_topic: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCharger {
+    id: String,
+    name: Option<String>,
+    priority: u8,
     #[serde(default = "default_phases")]
     phases: u8,
     #[serde(default = "default_min_current")]
@@ -229,8 +294,6 @@ struct RawEv {
     pause_allowed: bool,
     #[serde(default = "yes")]
     shed_allowed: bool,
-    #[serde(default = "default_poll_interval")]
-    poll_interval_secs: u32,
     #[serde(default = "default_ttl")]
     ttl_minutes: u32,
     #[serde(default = "default_min_change_interval")]
@@ -249,8 +312,57 @@ struct RawEv {
     settle_secs: u32,
     #[serde(default = "default_charging_threshold")]
     charging_threshold_kw: f64,
+    easee: RawEasee,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEasee {
+    serial: String,
+    username: Option<String>,
+    password: Option<String>,
+    #[serde(default = "default_api_url")]
+    api_url: String,
+    #[serde(default = "default_poll_interval")]
+    poll_interval_secs: u32,
+}
+
+fn yes() -> bool {
+    true
+}
+fn default_shed_delta() -> f64 {
+    4.0
+}
+fn default_min_setpoint() -> f64 {
+    5.0
+}
+fn default_max_setpoint() -> f64 {
+    35.0
+}
+fn default_nominal() -> f64 {
+    1.0
+}
+fn default_echo_tolerance() -> f64 {
+    0.25
+}
+fn default_heating_threshold() -> f64 {
+    0.05
+}
+fn default_learn_rate() -> f64 {
+    0.2
+}
+fn default_min_shed() -> u32 {
+    5
+}
+fn default_settle() -> u32 {
+    90
+}
+fn default_deadband() -> f64 {
+    0.25
+}
+fn default_min_interval() -> u32 {
+    60
+}
 fn default_api_url() -> String {
     "https://api.easee.com".to_owned()
 }
@@ -394,119 +506,6 @@ struct RawTier {
     price: f64,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct RawGuard {
-    release_margin_kwh: f64,
-    min_shed_minutes: u32,
-    restore_stagger_minutes: u32,
-    settle_secs: u32,
-}
-
-impl Default for RawGuard {
-    fn default() -> Self {
-        Self {
-            release_margin_kwh: 0.3,
-            min_shed_minutes: 5,
-            restore_stagger_minutes: 2,
-            settle_secs: 90,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct RawActuator {
-    deadband: f64,
-    min_interval_secs: u32,
-}
-
-impl Default for RawActuator {
-    fn default() -> Self {
-        Self {
-            deadband: 0.25,
-            min_interval_secs: 60,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct RawFloorSettings {
-    echo_tolerance: f64,
-    override_minutes: u32,
-    heating_threshold_kw: f64,
-    learn_rate: f64,
-}
-
-impl Default for RawFloorSettings {
-    fn default() -> Self {
-        Self {
-            echo_tolerance: 0.25,
-            override_minutes: 120,
-            heating_threshold_kw: 0.05,
-            learn_rate: 0.2,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct RawThermostat {
-    setpoint: String,
-    power: String,
-    energy: String,
-}
-
-impl Default for RawThermostat {
-    /// Heatit Z-TRM3 via Z-Wave JS UI.
-    fn default() -> Self {
-        Self {
-            setpoint: "67/1/setpoint/1".to_owned(),
-            power: "50/1/value/66049".to_owned(),
-            energy: "50/1/value/65537".to_owned(),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawZone {
-    id: String,
-    name: Option<String>,
-    device: String,
-    priority: u8,
-    #[serde(default = "yes")]
-    shed_allowed: bool,
-    #[serde(default = "default_shed_delta")]
-    shed_delta: f64,
-    #[serde(default = "default_min_setpoint")]
-    min_setpoint: f64,
-    #[serde(default = "default_max_setpoint")]
-    max_setpoint: f64,
-    #[serde(default = "default_nominal")]
-    nominal_kw: f64,
-    setpoint_topic: Option<String>,
-    power_topic: Option<String>,
-    energy_topic: Option<String>,
-}
-
-fn yes() -> bool {
-    true
-}
-fn default_shed_delta() -> f64 {
-    4.0
-}
-fn default_min_setpoint() -> f64 {
-    5.0
-}
-fn default_max_setpoint() -> f64 {
-    35.0
-}
-fn default_nominal() -> f64 {
-    1.0
-}
-
 /// A finite value ≥ 0.
 fn non_negative(key: &str, v: f64) -> Result<f64, ConfigError> {
     if v.is_finite() && v >= 0.0 {
@@ -575,66 +574,58 @@ impl Raw {
         }
         let safety_margin =
             non_negative("tariff.safety_margin_kwh", self.tariff.safety_margin_kwh)?;
-
-        let guard = self.guard.validate()?;
-        let z = &self.zones;
-        let learn_rate = positive("zones.learn_rate", z.learn_rate)?;
-        if learn_rate > 1.0 {
-            return Err(invalid("zones.learn_rate", "must be at most 1"));
-        }
-        let zone_settings = FloorSettings {
-            echo_tolerance: CelsiusDelta::new(non_negative(
-                "zones.echo_tolerance",
-                z.echo_tolerance,
+        let guard = GuardConfig {
+            release_margin: Kwh::new(non_negative(
+                "guard.release_margin_kwh",
+                self.guard.release_margin_kwh,
             )?),
-            override_duration: minutes(z.override_minutes),
-            heating_threshold: Kw::new(non_negative(
-                "zones.heating_threshold_kw",
-                z.heating_threshold_kw,
-            )?),
-            learn_rate,
-            min_shed_duration: minutes(self.guard.min_shed_minutes),
-            settle: secs(self.guard.settle_secs),
-            deadband: CelsiusDelta::new(non_negative("actuator.deadband", self.actuator.deadband)?),
-            min_interval: secs(self.actuator.min_interval_secs),
+            restore_stagger: minutes(self.guard.restore_stagger_minutes),
         };
         let meter = MeterConfig {
             power_window: secs(self.meter.power_window_secs.max(1)),
             stale_after: secs(self.meter.stale_after_secs),
         };
         let meter_topic = topic("meter.topic", &self.meter.topic)?;
-        let (easee, charger) = self.ev.map(|ev| ev.validate(env)).transpose()?.unzip();
 
         let mut ids = BTreeSet::new();
-        let mut zones = Vec::new();
-        let mut zone_topics = Vec::new();
-        for (i, rz) in self.zone_list.into_iter().enumerate() {
-            let (cfg, topics) = rz.validate(i, &self.thermostat, zone_settings)?;
-            if !ids.insert(cfg.id.clone()) {
+        let mut devices = Vec::new();
+        let mut thermostats = Vec::new();
+        let mut easee: Option<EaseeConfig> = None;
+        for (i, raw) in self.devices.into_iter().enumerate() {
+            let key = |k: &str| format!("device[{i}].{k}");
+            let device = match raw {
+                RawDevice::Floor(f) => {
+                    let (cfg, topics) = f.validate(&key)?;
+                    thermostats.push(topics);
+                    DeviceConfig::Floor(cfg)
+                }
+                RawDevice::EvCharger(c) => {
+                    if easee.is_some() {
+                        return Err(invalid(
+                            key("kind"),
+                            "only one ev_charger is supported for now",
+                        ));
+                    }
+                    let (api, cfg) = c.validate(&key, env)?;
+                    easee = Some(api);
+                    DeviceConfig::Charger(cfg)
+                }
+            };
+            if !ids.insert(device.id().clone()) {
                 return Err(invalid(
-                    format!("zone[{i}].id"),
-                    format!("duplicate id {:?}", cfg.id.as_str()),
+                    key("id"),
+                    format!("duplicate id {:?}", device.id().as_str()),
                 ));
             }
-            zones.push(DeviceConfig::Floor(cfg));
-            zone_topics.push(topics);
-        }
-        if let Some(c) = &charger {
-            if !ids.insert(c.id.clone()) {
-                return Err(invalid(
-                    "ev",
-                    format!("the charger's id {:?} is taken by a zone", c.id.as_str()),
-                ));
-            }
-            zones.push(DeviceConfig::Charger(c.clone()));
+            devices.push(device);
         }
 
         Ok(Config {
             topics: TopicConfig {
                 meter: meter_topic,
                 prefix: mqtt.1,
-                zones: zone_topics,
-                ev: easee.as_ref().map(|e: &EaseeConfig| e.device.clone()),
+                thermostats,
+                ev: easee.as_ref().map(|e| e.device.clone()),
             },
             mqtt: mqtt.0,
             http_listen,
@@ -647,22 +638,160 @@ impl Raw {
                 safety_margin: Kwh::new(safety_margin),
                 meter,
                 guard,
-                devices: zones,
+                devices,
             },
             easee,
         })
     }
 }
 
-impl RawGuard {
-    fn validate(&self) -> Result<GuardConfig, ConfigError> {
-        Ok(GuardConfig {
-            release_margin: Kwh::new(non_negative(
-                "guard.release_margin_kwh",
-                self.release_margin_kwh,
+fn device_id(key: &dyn Fn(&str) -> String, id: &str) -> Result<DeviceId, ConfigError> {
+    DeviceId::new(id).map_err(|e| invalid(key("id"), e.to_string()))
+}
+
+impl RawFloor {
+    fn validate(
+        self,
+        key: &dyn Fn(&str) -> String,
+    ) -> Result<(FloorConfig, ThermostatTopics), ConfigError> {
+        let id = device_id(key, &self.id)?;
+        let driver = |k: &str| key(&format!("zwave_thermostat.{k}"));
+        let optional = |t: Option<String>, k: &str| t.map(|t| topic(&driver(k), &t)).transpose();
+        let z = self.zwave_thermostat;
+        let topics = ThermostatTopics {
+            device: id.clone(),
+            setpoint: topic(&driver("setpoint_topic"), &z.setpoint_topic)?,
+            power: optional(z.power_topic, "power_topic")?,
+            energy: optional(z.energy_topic, "energy_topic")?,
+        };
+        let min = non_negative(&key("min_setpoint"), self.min_setpoint)?;
+        let max = non_negative(&key("max_setpoint"), self.max_setpoint)?;
+        if min > max {
+            return Err(invalid(
+                key("min_setpoint"),
+                format!("{min} is above max_setpoint {max}"),
+            ));
+        }
+        let learn_rate = positive(&key("learn_rate"), self.learn_rate)?;
+        if learn_rate > 1.0 {
+            return Err(invalid(key("learn_rate"), "must be at most 1"));
+        }
+        let settings = FloorSettings {
+            echo_tolerance: CelsiusDelta::new(non_negative(
+                &key("echo_tolerance"),
+                self.echo_tolerance,
             )?),
-            restore_stagger: minutes(self.restore_stagger_minutes),
-        })
+            override_duration: minutes(self.override_minutes),
+            heating_threshold: Kw::new(non_negative(
+                &key("heating_threshold_kw"),
+                self.heating_threshold_kw,
+            )?),
+            learn_rate,
+            min_shed_duration: minutes(self.min_shed_minutes),
+            settle: secs(self.settle_secs),
+            deadband: CelsiusDelta::new(non_negative(&key("deadband"), self.deadband)?),
+            min_interval: secs(self.min_interval_secs),
+        };
+        let cfg = FloorConfig {
+            name: self.name.unwrap_or_else(|| self.id.clone()),
+            id,
+            priority: self.priority,
+            shed_delta: CelsiusDelta::new(non_negative(&key("shed_delta"), self.shed_delta)?),
+            min_setpoint: Celsius::new(min),
+            max_setpoint: Celsius::new(max),
+            shed_allowed: self.shed_allowed,
+            nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
+            settings,
+        };
+        Ok((cfg, topics))
+    }
+}
+
+impl RawCharger {
+    fn validate(
+        self,
+        key: &dyn Fn(&str) -> String,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(EaseeConfig, ChargerConfig), ConfigError> {
+        let id = device_id(key, &self.id)?;
+        let e = self.easee;
+        let driver = |k: &str| key(&format!("easee.{k}"));
+        if e.serial.is_empty() {
+            return Err(invalid(driver("serial"), "must not be empty"));
+        }
+        let credential = |var: &str, own: Option<String>, k: &str| {
+            // An empty variable (compose's `${VAR:-}` when unset) counts as unset.
+            env(var)
+                .filter(|v| !v.is_empty())
+                .or(own)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| invalid(driver(k), format!("required (or set {var})")))
+        };
+        let username = credential(ENV_EASEE_USERNAME, e.username, "username")?;
+        let password = credential(ENV_EASEE_PASSWORD, e.password, "password")?;
+        let api_url = e.api_url.trim_end_matches('/').to_owned();
+        if !(api_url.starts_with("https://") || api_url.starts_with("http://")) {
+            return Err(invalid(driver("api_url"), "must be an http(s) URL"));
+        }
+        // Easee allows 100 observation reads per 5 minutes.
+        if e.poll_interval_secs < 10 {
+            return Err(invalid(driver("poll_interval_secs"), "must be at least 10"));
+        }
+        if !(1..=3).contains(&self.phases) {
+            return Err(invalid(key("phases"), "must be 1, 2 or 3"));
+        }
+        if self.min_current < 6 {
+            return Err(invalid(key("min_current"), "must be at least 6 (A)"));
+        }
+        if self.max_current <= self.min_current || self.max_current > 40 {
+            return Err(invalid(
+                key("max_current"),
+                "must be above min_current and at most 40 (A)",
+            ));
+        }
+        if self.stale_after_secs <= e.poll_interval_secs {
+            return Err(invalid(
+                key("stale_after_secs"),
+                "must be longer than easee.poll_interval_secs",
+            ));
+        }
+        if self.ttl_minutes < 2 {
+            return Err(invalid(key("ttl_minutes"), "must be at least 2"));
+        }
+        if self.max_raise_step == 0 {
+            return Err(invalid(key("max_raise_step"), "must be at least 1"));
+        }
+        let easee = EaseeConfig {
+            device: id.clone(),
+            serial: e.serial,
+            username,
+            password,
+            api_url,
+            poll_interval: secs(e.poll_interval_secs),
+        };
+        let charger = ChargerConfig {
+            name: self.name.unwrap_or_else(|| self.id.clone()),
+            id,
+            priority: self.priority,
+            voltage: Volt::new(230.0 * f64::from(self.phases)),
+            stale_after: secs(self.stale_after_secs),
+            min_current: Ampere::new(f64::from(self.min_current)),
+            max_current: Ampere::new(f64::from(self.max_current)),
+            shed_allowed: self.shed_allowed,
+            pause_allowed: self.pause_allowed,
+            ttl: minutes(self.ttl_minutes),
+            min_change_interval: secs(self.min_change_interval_secs),
+            max_raise_step: self.max_raise_step,
+            min_pause: minutes(self.min_pause_minutes),
+            max_pauses_per_hour: self.max_pauses_per_hour,
+            override_duration: minutes(self.override_minutes),
+            settle: secs(self.settle_secs),
+            charging_threshold: Kw::new(non_negative(
+                &key("charging_threshold_kw"),
+                self.charging_threshold_kw,
+            )?),
+        };
+        Ok((easee, charger))
     }
 }
 
@@ -687,93 +816,6 @@ impl RawMqtt {
             password: env(ENV_MQTT_PASSWORD).or(self.password),
         };
         Ok((cfg, prefix))
-    }
-}
-
-impl RawEv {
-    fn validate(
-        self,
-        env: &dyn Fn(&str) -> Option<String>,
-    ) -> Result<(EaseeConfig, ChargerConfig), ConfigError> {
-        if self.serial.is_empty() {
-            return Err(invalid("ev.serial", "must not be empty"));
-        }
-        let credential = |var: &str, own: Option<String>, key: &str| {
-            // An empty variable (compose's `${VAR:-}` when unset) counts as unset.
-            env(var)
-                .filter(|v| !v.is_empty())
-                .or(own)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| invalid(key, format!("required (or set {var})")))
-        };
-        let username = credential(ENV_EASEE_USERNAME, self.username, "ev.username")?;
-        let password = credential(ENV_EASEE_PASSWORD, self.password, "ev.password")?;
-        let api_url = self.api_url.trim_end_matches('/').to_owned();
-        if !(api_url.starts_with("https://") || api_url.starts_with("http://")) {
-            return Err(invalid("ev.api_url", "must be an http(s) URL"));
-        }
-        if !(1..=3).contains(&self.phases) {
-            return Err(invalid("ev.phases", "must be 1, 2 or 3"));
-        }
-        if self.min_current < 6 {
-            return Err(invalid("ev.min_current", "must be at least 6 (A)"));
-        }
-        if self.max_current <= self.min_current || self.max_current > 40 {
-            return Err(invalid(
-                "ev.max_current",
-                "must be above min_current and at most 40 (A)",
-            ));
-        }
-        // Easee allows 100 observation reads per 5 minutes.
-        if self.poll_interval_secs < 10 {
-            return Err(invalid("ev.poll_interval_secs", "must be at least 10"));
-        }
-        if self.stale_after_secs <= self.poll_interval_secs {
-            return Err(invalid(
-                "ev.stale_after_secs",
-                "must be longer than poll_interval_secs",
-            ));
-        }
-        if self.ttl_minutes < 2 {
-            return Err(invalid("ev.ttl_minutes", "must be at least 2"));
-        }
-        if self.max_raise_step == 0 {
-            return Err(invalid("ev.max_raise_step", "must be at least 1"));
-        }
-        // The old `[ev]` section has no id (PLAN.md §11 D3 replaces it).
-        #[allow(clippy::expect_used)]
-        let id = DeviceId::new("car").expect("valid id");
-        let easee = EaseeConfig {
-            device: id.clone(),
-            serial: self.serial,
-            username,
-            password,
-            api_url,
-            poll_interval: secs(self.poll_interval_secs),
-        };
-        let charger = ChargerConfig {
-            id,
-            name: "Car".to_owned(),
-            priority: 0,
-            voltage: Volt::new(230.0 * f64::from(self.phases)),
-            stale_after: secs(self.stale_after_secs),
-            min_current: Ampere::new(f64::from(self.min_current)),
-            max_current: Ampere::new(f64::from(self.max_current)),
-            shed_allowed: self.shed_allowed,
-            pause_allowed: self.pause_allowed,
-            ttl: minutes(self.ttl_minutes),
-            min_change_interval: secs(self.min_change_interval_secs),
-            max_raise_step: self.max_raise_step,
-            min_pause: minutes(self.min_pause_minutes),
-            max_pauses_per_hour: self.max_pauses_per_hour,
-            override_duration: minutes(self.override_minutes),
-            settle: secs(self.settle_secs),
-            charging_threshold: Kw::new(non_negative(
-                "ev.charging_threshold_kw",
-                self.charging_threshold_kw,
-            )?),
-        };
-        Ok((easee, charger))
     }
 }
 
@@ -815,51 +857,6 @@ fn validate_tariff(tiers: &[RawTier]) -> Result<CapacityTariff, ConfigError> {
     })
 }
 
-impl RawZone {
-    fn validate(
-        self,
-        i: usize,
-        th: &RawThermostat,
-        settings: FloorSettings,
-    ) -> Result<(FloorConfig, ZoneTopics), ConfigError> {
-        let key = |k: &str| format!("zone[{i}].{k}");
-        let id = DeviceId::new(&self.id).map_err(|e| invalid(key("id"), e.to_string()))?;
-        let device = topic(&key("device"), &self.device)?;
-        let derived = |own: Option<String>, k: &str, suffix: &str| {
-            topic(
-                &key(k),
-                &own.unwrap_or_else(|| format!("{device}/{suffix}")),
-            )
-        };
-        let topics = ZoneTopics {
-            device: id.clone(),
-            setpoint: derived(self.setpoint_topic, "setpoint_topic", &th.setpoint)?,
-            power: derived(self.power_topic, "power_topic", &th.power)?,
-            energy: derived(self.energy_topic, "energy_topic", &th.energy)?,
-        };
-        let min = non_negative(&key("min_setpoint"), self.min_setpoint)?;
-        let max = non_negative(&key("max_setpoint"), self.max_setpoint)?;
-        if min > max {
-            return Err(invalid(
-                key("min_setpoint"),
-                format!("{min} is above max_setpoint {max}"),
-            ));
-        }
-        let cfg = FloorConfig {
-            name: self.name.unwrap_or_else(|| self.id.clone()),
-            id,
-            priority: self.priority,
-            shed_delta: CelsiusDelta::new(non_negative(&key("shed_delta"), self.shed_delta)?),
-            min_setpoint: Celsius::new(min),
-            max_setpoint: Celsius::new(max),
-            shed_allowed: self.shed_allowed,
-            nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
-            settings,
-        };
-        Ok((cfg, topics))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -885,12 +882,64 @@ mod tests {
         parse(text, &no_env).unwrap()
     }
 
+    fn err(text: &str) -> String {
+        parse(text, &no_env).unwrap_err().to_string()
+    }
+
     /// Parses `EXAMPLE` with one substitution and returns the error message.
     fn err_with(from: &str, to: &str) -> String {
         assert!(EXAMPLE.contains(from), "example lacks {from:?}");
-        parse(&EXAMPLE.replacen(from, to, 1), &no_env)
-            .unwrap_err()
-            .to_string()
+        err(&EXAMPLE.replacen(from, to, 1))
+    }
+
+    /// The minimal settings around `devices`.
+    fn minimal(devices: &str) -> String {
+        format!(
+            r#"
+            [mqtt]
+            host = "broker"
+            [meter]
+            topic = "han"
+            [tariff]
+            tiers = [{{ to_kw = 5, price = 1 }}, {{ price = 2 }}]
+            target_kw = 5
+            {devices}
+            "#
+        )
+    }
+
+    const FLOOR: &str = r#"
+        [[device]]
+        id = "z"
+        kind = "floor"
+        priority = 1
+        [device.zwave_thermostat]
+        setpoint_topic = "own/setpoint"
+    "#;
+
+    /// The example's charger block, uncommented.
+    fn example_charger() -> String {
+        let start = EXAMPLE.find("# [[device]]").unwrap();
+        EXAMPLE[start..]
+            .lines()
+            .map(|l| {
+                let key = l.strip_prefix("# ").unwrap_or(l);
+                if key.starts_with('[') || key.contains(" = ") {
+                    key.to_owned()
+                } else {
+                    l.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The example with a minimal charger plus `extra` keys on the device and `driver` keys in
+    /// its `easee` table.
+    fn with_charger(extra: &str, driver: &str) -> String {
+        format!(
+            "{EXAMPLE}\n[[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\n{extra}\n[device.easee]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\n{driver}\n"
+        )
     }
 
     #[test]
@@ -937,32 +986,21 @@ mod tests {
         assert!(bathroom.shed_allowed);
         assert_eq!(floors(e)[1].nominal_kw, Kw::new(0.6));
         assert_eq!(
-            c.topics.zones[0],
-            ZoneTopics {
+            c.topics.thermostats[0],
+            ThermostatTopics {
                 device: DeviceId::new("bathroom").unwrap(),
                 setpoint: "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1".to_owned(),
-                power: "zwave/Bathroom/Floor_bathroom/50/1/value/66049".to_owned(),
-                energy: "zwave/Bathroom/Floor_bathroom/50/1/value/65537".to_owned(),
+                power: Some("zwave/Bathroom/Floor_bathroom/50/1/value/66049".to_owned()),
+                energy: Some("zwave/Bathroom/Floor_bathroom/50/1/value/65537".to_owned()),
             }
         );
+        assert_eq!(charger(e), None);
+        assert_eq!((c.easee, c.topics.ev), (None, None));
     }
 
     #[test]
     fn minimal_config_uses_defaults() {
-        let c = ok(r#"
-            [mqtt]
-            host = "broker"
-            [meter]
-            topic = "han"
-            [tariff]
-            tiers = [{ to_kw = 5, price = 1 }, { price = 2 }]
-            target_kw = 5
-            [[zone]]
-            id = "z"
-            device = "dev"
-            priority = 1
-            setpoint_topic = "own/setpoint"
-        "#);
+        let c = ok(&minimal(FLOOR));
         assert_eq!(c.mqtt.client_id, "energybrain");
         assert_eq!(c.mqtt.keep_alive, SignedDuration::from_secs(30));
         assert_eq!(c.http_listen, "0.0.0.0:8080".parse().unwrap());
@@ -972,13 +1010,61 @@ mod tests {
             c.engine.calendar.time_zone().iana_name(),
             Some("Europe/Oslo")
         );
+        assert_eq!(c.engine.guard, GuardConfig::default());
         let z = floors(&c.engine)[0];
         assert_eq!(z.name, "z");
         assert_eq!(z.min_setpoint, Celsius::new(5.0));
         assert_eq!(z.max_setpoint, Celsius::new(35.0));
         assert_eq!(z.nominal_kw, Kw::new(1.0));
-        assert_eq!(c.topics.zones[0].setpoint, "own/setpoint");
-        assert_eq!(c.topics.zones[0].power, "dev/50/1/value/66049");
+        assert_eq!(z.settings, FloorSettings::default());
+        let t = &c.topics.thermostats[0];
+        assert_eq!(t.setpoint, "own/setpoint");
+        assert_eq!((t.power.as_deref(), t.energy.as_deref()), (None, None));
+        // No devices at all is valid too (the meter is still tracked).
+        assert_eq!(ok(&minimal("")).engine.devices, []);
+    }
+
+    #[test]
+    fn every_floor_has_its_own_settings() {
+        let c = ok(&minimal(
+            r#"
+            [[device]]
+            id = "z"
+            kind = "floor"
+            priority = 1
+            echo_tolerance = 0.4
+            override_minutes = 30
+            heating_threshold_kw = 0.1
+            learn_rate = 0.5
+            min_shed_minutes = 10
+            settle_secs = 60
+            deadband = 0.5
+            min_interval_secs = 120
+            [device.zwave_thermostat]
+            setpoint_topic = "s"
+            [[device]]
+            id = "y"
+            kind = "floor"
+            priority = 1
+            [device.zwave_thermostat]
+            setpoint_topic = "t"
+            "#,
+        ));
+        let f = floors(&c.engine);
+        assert_eq!(
+            f[0].settings,
+            FloorSettings {
+                echo_tolerance: CelsiusDelta::new(0.4),
+                override_duration: SignedDuration::from_mins(30),
+                heating_threshold: Kw::new(0.1),
+                learn_rate: 0.5,
+                min_shed_duration: SignedDuration::from_mins(10),
+                settle: SignedDuration::from_secs(60),
+                deadband: CelsiusDelta::new(0.5),
+                min_interval: SignedDuration::from_secs(120),
+            }
+        );
+        assert_eq!(f[1].settings, FloorSettings::default());
     }
 
     #[test]
@@ -1025,6 +1111,58 @@ mod tests {
         assert!(err.contains("unknown field `keep_alive`"), "{err}");
         let err = err_with("port = 1883", "port = \"x\"");
         assert!(err.contains("port"), "{err}");
+    }
+
+    #[test]
+    fn devices_must_fit_their_kind_and_driver() {
+        let cases = [
+            // An unknown kind, or none.
+            (
+                FLOOR.replace("\"floor\"", "\"sauna\""),
+                "unknown variant `sauna`",
+            ),
+            (
+                FLOOR.replace("kind = \"floor\"\n", ""),
+                "missing field `kind`",
+            ),
+            // The old sections are gone.
+            ("[[zone]]\nid = \"z\"".to_owned(), "unknown field `zone`"),
+            ("[ev]\nserial = \"x\"".to_owned(), "unknown field `ev`"),
+            // A key of another kind, or a driver key on the device.
+            (
+                FLOOR.replace("priority = 1", "priority = 1\nphases = 1"),
+                "unknown field `phases`",
+            ),
+            (
+                FLOOR.replace("priority = 1", "priority = 1\nsetpoint_topic = \"s\""),
+                "unknown field `setpoint_topic`",
+            ),
+            // A driver that doesn't fit the kind, or none.
+            (
+                FLOOR.replace("[device.zwave_thermostat]", "[device.easee]"),
+                "unknown field `easee`",
+            ),
+            (
+                FLOOR
+                    .replace("[device.zwave_thermostat]\n", "")
+                    .replace("        setpoint_topic = \"own/setpoint\"\n", ""),
+                "missing field `zwave_thermostat`",
+            ),
+            // A kind key in the driver table.
+            (
+                format!("{FLOOR}\nshed_delta = 2"),
+                "unknown field `shed_delta`",
+            ),
+            // Required keys.
+            (
+                FLOOR.replace("priority = 1\n", ""),
+                "missing field `priority`",
+            ),
+        ];
+        for (devices, expected) in cases {
+            let e = err(&minimal(&devices));
+            assert!(e.contains(expected), "{devices}\n→ {e}");
+        }
     }
 
     /// (text in the example, replacement, expected error prefix)
@@ -1075,27 +1213,6 @@ mod tests {
             "release_margin_kwh = nan",
             "guard.release_margin_kwh: ",
         ),
-        ("deadband = 0.25", "deadband = -0.1", "actuator.deadband: "),
-        (
-            "learn_rate = 0.2",
-            "learn_rate = 0",
-            "zones.learn_rate: must be a finite number > 0",
-        ),
-        (
-            "learn_rate = 0.2",
-            "learn_rate = 1.5",
-            "zones.learn_rate: must be at most 1",
-        ),
-        (
-            "echo_tolerance = 0.25",
-            "echo_tolerance = -1",
-            "zones.echo_tolerance: ",
-        ),
-        (
-            "heating_threshold_kw = 0.05",
-            "heating_threshold_kw = inf",
-            "zones.heating_threshold_kw: must be a finite number ≥ 0, got inf",
-        ),
         (
             "{ to_kw = 2, price = 131 }",
             "{ price = 131 }",
@@ -1129,57 +1246,77 @@ mod tests {
         (
             "id = \"bathroom\"",
             "id = \"Bathroom\"",
-            "zone[0].id: device id \"Bathroom\" may only contain",
+            "device[0].id: device id \"Bathroom\" may only contain",
         ),
         (
             "id = \"laundry\"",
             "id = \"bathroom\"",
-            "zone[1].id: duplicate id \"bathroom\"",
+            "device[1].id: duplicate id \"bathroom\"",
         ),
         (
-            "device = \"zwave/Bathroom/Floor_bathroom\"",
-            "device = \"\"",
-            "zone[0].device: ",
+            "setpoint_topic = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1\"",
+            "setpoint_topic = \"\"",
+            "device[0].zwave_thermostat.setpoint_topic: ",
         ),
         (
-            "device = \"zwave/Bathroom/Floor_bathroom\"",
-            "device = \"d\"\npower_topic = \"x/+\"",
-            "zone[0].power_topic: ",
+            "power_topic = \"zwave/Bathroom/Floor_bathroom/50/1/value/66049\"",
+            "power_topic = \"x/+\"",
+            "device[0].zwave_thermostat.power_topic: ",
+        ),
+        (
+            "energy_topic = \"zwave/Bathroom/Floor_bathroom/50/1/value/65537\"",
+            "energy_topic = \"#\"",
+            "device[0].zwave_thermostat.energy_topic: ",
         ),
         (
             "priority = 1",
             "priority = 1\nmin_setpoint = 30\nmax_setpoint = 20",
-            "zone[0].min_setpoint: 30 is above max_setpoint 20",
+            "device[0].min_setpoint: 30 is above max_setpoint 20",
         ),
         (
             "priority = 1",
             "priority = 1\nmax_setpoint = -5",
-            "zone[0].max_setpoint: ",
+            "device[0].max_setpoint: ",
         ),
         (
             "priority = 1",
             "priority = 1\nmin_setpoint = -5",
-            "zone[0].min_setpoint: ",
+            "device[0].min_setpoint: ",
         ),
         (
             "priority = 1",
             "priority = 1\nshed_delta = -4",
-            "zone[0].shed_delta: ",
+            "device[0].shed_delta: ",
         ),
         (
             "nominal_kw = 0.6",
             "nominal_kw = 0",
-            "zone[1].nominal_kw: must be a finite number > 0",
+            "device[1].nominal_kw: must be a finite number > 0",
         ),
         (
             "priority = 1",
-            "priority = 1\nsetpoint_topic = \"\"",
-            "zone[0].setpoint_topic: ",
+            "priority = 1\nlearn_rate = 0",
+            "device[0].learn_rate: must be a finite number > 0",
         ),
         (
             "priority = 1",
-            "priority = 1\nenergy_topic = \"#\"",
-            "zone[0].energy_topic: ",
+            "priority = 1\nlearn_rate = 1.5",
+            "device[0].learn_rate: must be at most 1",
+        ),
+        (
+            "priority = 1",
+            "priority = 1\necho_tolerance = -1",
+            "device[0].echo_tolerance: ",
+        ),
+        (
+            "priority = 1",
+            "priority = 1\nheating_threshold_kw = inf",
+            "device[0].heating_threshold_kw: must be a finite number ≥ 0, got inf",
+        ),
+        (
+            "priority = 1",
+            "priority = 1\ndeadband = -0.1",
+            "device[0].deadband: ",
         ),
     ];
 
@@ -1202,39 +1339,14 @@ mod tests {
             tiers = []
             target_kw = 5
         "#;
-        assert_eq!(
-            parse(text, &no_env).unwrap_err().to_string(),
-            "tariff.tiers: must not be empty"
-        );
-    }
-
-    /// The example with a minimal `[ev]` section plus `extra` keys.
-    fn with_ev(extra: &str) -> String {
-        format!(
-            "{EXAMPLE}\n[ev]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\n{extra}"
-        )
+        assert_eq!(err(text), "tariff.tiers: must not be empty");
     }
 
     #[test]
     fn the_charger_is_optional_and_documented_with_defaults() {
-        assert_eq!(ok(EXAMPLE).easee, None);
-        assert_eq!(charger(&ok(EXAMPLE).engine), None);
-        // Uncommenting the example's section (with credentials from the environment) gives
+        // Uncommenting the example's block (with credentials from the environment) gives
         // exactly the defaults.
-        let start = EXAMPLE.find("# [ev]").unwrap();
-        let uncommented: String = EXAMPLE[start..]
-            .lines()
-            .map(|l| {
-                let key = l.strip_prefix("# ").unwrap_or(l);
-                if key.starts_with('[') || key.contains(" = ") {
-                    key.to_owned()
-                } else {
-                    l.to_owned()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let text = format!("{}{uncommented}", &EXAMPLE[..start]);
+        let text = format!("{EXAMPLE}{}", example_charger());
         let env = |k: &str| match k {
             ENV_EASEE_USERNAME => Some("me@example.com".to_owned()),
             ENV_EASEE_PASSWORD => Some("s3cret".to_owned()),
@@ -1244,10 +1356,15 @@ mod tests {
         // Empty variables don't hide the file's values.
         let empty = |_: &str| Some(String::new());
         assert_eq!(
-            parse(&with_ev(""), &empty).unwrap().easee.unwrap().username,
+            parse(&with_charger("", ""), &empty)
+                .unwrap()
+                .easee
+                .unwrap()
+                .username,
             "u"
         );
         let easee = c.easee.unwrap();
+        assert_eq!(easee.device, DeviceId::new("car").unwrap());
         assert_eq!(easee.serial, "EH000000");
         assert_eq!(easee.username, "me@example.com");
         assert_eq!(easee.password, "s3cret");
@@ -1256,12 +1373,18 @@ mod tests {
         assert_eq!(charger(&c.engine), Some(&ChargerConfig::default()));
         assert_eq!(c.topics.ev, Some(DeviceId::new("car").unwrap()));
         assert!(!format!("{easee:?}").contains("s3cret"));
+        // The name defaults to the id.
+        assert_eq!(
+            charger(&ok(&with_charger("", "")).engine).unwrap().name,
+            "car"
+        );
     }
 
     #[test]
     fn charger_settings_are_converted() {
-        let c = ok(&with_ev(
-            "api_url = \"http://127.0.0.1:9000/\"\nphases = 3\npause_allowed = true\nshed_allowed = false\nttl_minutes = 4\nmax_raise_step = 2",
+        let c = ok(&with_charger(
+            "phases = 3\npause_allowed = true\nshed_allowed = false\nttl_minutes = 4\nmax_raise_step = 2",
+            "api_url = \"http://127.0.0.1:9000/\"",
         ));
         assert_eq!(c.easee.unwrap().api_url, "http://127.0.0.1:9000");
         let ch = charger(&c.engine).unwrap();
@@ -1273,51 +1396,73 @@ mod tests {
     }
 
     #[test]
-    fn the_charger_needs_an_id_of_its_own() {
-        let text = with_ev("").replace("id = \"bathroom\"", "id = \"car\"");
+    fn ids_are_one_namespace_and_one_charger_is_supported() {
+        let text = with_charger("", "").replace("id = \"car\"", "id = \"hallway\"");
+        assert_eq!(err(&text), "device[6].id: duplicate id \"hallway\"");
+        let two = format!(
+            "{}{}",
+            with_charger("", ""),
+            with_charger("", "")[EXAMPLE.len()..].replace("\"car\"", "\"van\"")
+        );
         assert_eq!(
-            parse(&text, &no_env).unwrap_err().to_string(),
-            "ev: the charger's id \"car\" is taken by a zone"
+            err(&two),
+            "device[7].kind: only one ev_charger is supported for now"
+        );
+        assert!(
+            err(&with_charger("", "").replace("id = \"car\"", "id = \"Car\""))
+                .starts_with("device[6].id: device id")
         );
     }
 
     #[test]
     fn invalid_charger_settings_name_their_key() {
-        let cases = [
-            ("serial = \"\"", "ev.serial: must not be empty"),
+        let device = [
+            ("phases = 0", "device[6].phases: "),
+            ("phases = 4", "device[6].phases: "),
+            ("min_current = 5", "device[6].min_current: "),
+            ("max_current = 6", "device[6].max_current: "),
+            ("max_current = 41", "device[6].max_current: "),
+            ("stale_after_secs = 30", "device[6].stale_after_secs: "),
+            ("ttl_minutes = 1", "device[6].ttl_minutes: "),
+            ("max_raise_step = 0", "device[6].max_raise_step: "),
+            (
+                "charging_threshold_kw = -1",
+                "device[6].charging_threshold_kw: ",
+            ),
+        ];
+        for (line, expected) in device {
+            let e = err(&with_charger(line, ""));
+            assert!(e.starts_with(expected), "{line}: got {e:?}");
+        }
+        let driver = [
+            ("serial = \"\"", "device[6].easee.serial: must not be empty"),
             (
                 "username = \"\"",
-                "ev.username: required (or set ENERGYBRAIN_EASEE_USERNAME)",
+                "device[6].easee.username: required (or set ENERGYBRAIN_EASEE_USERNAME)",
             ),
             (
                 "password = \"\"",
-                "ev.password: required (or set ENERGYBRAIN_EASEE_PASSWORD)",
+                "device[6].easee.password: required (or set ENERGYBRAIN_EASEE_PASSWORD)",
             ),
-            ("api_url = \"ftp://x\"", "ev.api_url: "),
-            ("phases = 0", "ev.phases: "),
-            ("phases = 4", "ev.phases: "),
-            ("min_current = 5", "ev.min_current: "),
-            ("max_current = 6", "ev.max_current: "),
-            ("max_current = 41", "ev.max_current: "),
-            ("poll_interval_secs = 9", "ev.poll_interval_secs: "),
-            ("stale_after_secs = 30", "ev.stale_after_secs: "),
-            ("ttl_minutes = 1", "ev.ttl_minutes: "),
-            ("max_raise_step = 0", "ev.max_raise_step: "),
-            ("charging_threshold_kw = -1", "ev.charging_threshold_kw: "),
+            ("api_url = \"ftp://x\"", "device[6].easee.api_url: "),
+            (
+                "poll_interval_secs = 9",
+                "device[6].easee.poll_interval_secs: ",
+            ),
         ];
-        for (line, expected) in cases {
+        for (line, expected) in driver {
             let key = line.split(" = ").next().unwrap();
-            let base = with_ev("");
-            let ev = base.find("\n[ev]\n").unwrap();
-            let text = if let Some(at) = base[ev..].find(&format!("\n{key} = ")) {
-                let start = ev + at + 1;
-                let end = start + base[start..].find('\n').unwrap();
-                format!("{}{line}{}", &base[..start], &base[end..])
-            } else {
-                format!("{base}{line}\n")
+            let base = with_charger("", "");
+            let text = match base.find(&format!("\n{key} = ")) {
+                Some(at) if at > EXAMPLE.len() => {
+                    let start = at + 1;
+                    let end = start + base[start..].find('\n').unwrap();
+                    format!("{}{line}{}", &base[..start], &base[end..])
+                }
+                _ => format!("{base}{line}\n"),
             };
-            let err = parse(&text, &no_env).unwrap_err().to_string();
-            assert!(err.starts_with(expected), "{line}: got {err:?}");
+            let e = err(&text);
+            assert!(e.starts_with(expected), "{line}: got {e:?}");
         }
     }
 }

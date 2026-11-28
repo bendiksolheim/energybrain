@@ -394,7 +394,12 @@ impl RawEv {
 fn floors(raw: Vec<RawFloor>, eb: &Config) -> Result<Vec<FloorSpec>, SimConfigError> {
     let mut given = BTreeMap::new();
     for (i, f) in raw.into_iter().enumerate() {
-        if !eb.topics.zones.iter().any(|z| z.device.as_str() == f.zone) {
+        if !eb
+            .topics
+            .thermostats
+            .iter()
+            .any(|z| z.device.as_str() == f.zone)
+        {
             return Err(invalid(
                 format!("floor[{i}].zone"),
                 format!("{:?} is not a zone in the energybrain config", f.zone),
@@ -409,7 +414,7 @@ fn floors(raw: Vec<RawFloor>, eb: &Config) -> Result<Vec<FloorSpec>, SimConfigEr
         given.insert(f.zone.clone(), (i, f));
     }
     eb.topics
-        .zones
+        .thermostats
         .iter()
         .zip(
             eb.engine
@@ -747,7 +752,7 @@ pub(crate) mod tests {
         // Same zones, topics and tariff as the real house, plus the simulated charger (its
         // section is commented out in example.toml).
         let real = eb();
-        assert_eq!(dev.topics.zones, real.topics.zones);
+        assert_eq!(dev.topics.thermostats, real.topics.thermostats);
         assert_eq!(dev.topics.meter, real.topics.meter);
         assert_eq!(dev.topics.prefix, real.topics.prefix);
         assert!(dev.topics.ev.is_some() && dev.easee.is_some());

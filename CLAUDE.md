@@ -342,3 +342,12 @@ keep it up to date if a decision changes.
   override's expiry re-sheds bathroom (priority 1). Pause counts are per device
   (`GuardState::pauses`). A step down only happens while excess remains; every device's
   `cover` still counts against the excess and towards "available".
+- D3: config is one `[[device]]` list, an internally tagged serde enum on `kind` (`floor`,
+  `ev_charger`); every variant struct is `deny_unknown_fields` and holds its one driver table
+  as a required field (`zwave_thermostat`, `easee`), so a wrong pair or misplaced key is a parse
+  error naming the key. `zwave_thermostat` takes full topics (`setpoint_topic` required,
+  `power_topic`/`energy_topic` optional; the old `device` + `[thermostat]` suffixes are gone).
+  `[guard]` keeps `release_margin_kwh` and `restore_stagger_minutes`. Validation keys read
+  `device[i].key` / `device[i].<driver>.key`. A second `ev_charger` is rejected at
+  `device[i].kind` (core itself has no limit). `TopicConfig::thermostats` replaces `zones`.
+  The simulator publishes a floor's power/energy only if energybrain listens for them.

@@ -45,68 +45,82 @@ safety_margin_kwh = 0.3
 
 [guard]
 release_margin_kwh = 0.3
-min_shed_minutes = 5
 restore_stagger_minutes = 2
-settle_secs = 90
 
-[actuator]
-deadband = 0.25
-min_interval_secs = 60
-
-[zones]
-echo_tolerance = 0.25
-override_minutes = 120
-heating_threshold_kw = 0.05
-learn_rate = 0.2
-
-[thermostat]
-setpoint = "67/1/setpoint/1"
-power = "50/1/value/66049"
-energy = "50/1/value/65537"
-
-[[zone]]
+# The same floors as example.toml (every key of every kind is documented there).
+[[device]]
 id = "bathroom"
 name = "Bathroom"
-device = "zwave/Bathroom/Floor_bathroom"
+kind = "floor"
 priority = 1
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
+power_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
 
-[[zone]]
+[[device]]
 id = "laundry"
 name = "Laundry"
-device = "zwave/Laundry/Heating_cable"
+kind = "floor"
 priority = 2
 nominal_kw = 0.6
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Laundry/Heating_cable/67/1/setpoint/1"
+power_topic = "zwave/Laundry/Heating_cable/50/1/value/66049"
+energy_topic = "zwave/Laundry/Heating_cable/50/1/value/65537"
 
-[[zone]]
+[[device]]
 id = "hallway"
 name = "Hallway"
-device = "zwave/Hallway/Floor_hallway"
+kind = "floor"
 priority = 3
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Hallway/Floor_hallway/67/1/setpoint/1"
+power_topic = "zwave/Hallway/Floor_hallway/50/1/value/66049"
+energy_topic = "zwave/Hallway/Floor_hallway/50/1/value/65537"
 
-[[zone]]
+[[device]]
 id = "guest_1"
 name = "Guest 1"
-device = "zwave/Guest/Floor_guest_1"
+kind = "floor"
 priority = 4
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Guest/Floor_guest_1/67/1/setpoint/1"
+power_topic = "zwave/Guest/Floor_guest_1/50/1/value/66049"
+energy_topic = "zwave/Guest/Floor_guest_1/50/1/value/65537"
 
-[[zone]]
+[[device]]
 id = "guest_2"
 name = "Guest 2"
-device = "zwave/Guest/Floor_guest_2"
+kind = "floor"
 priority = 5
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Guest/Floor_guest_2/67/1/setpoint/1"
+power_topic = "zwave/Guest/Floor_guest_2/50/1/value/66049"
+energy_topic = "zwave/Guest/Floor_guest_2/50/1/value/65537"
 
-[[zone]]
+[[device]]
 id = "basement"
 name = "Basement"
-device = "zwave/Basement/Floor_basement"
+kind = "floor"
 priority = 6
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Basement/Floor_basement/67/1/setpoint/1"
+power_topic = "zwave/Basement/Floor_basement/50/1/value/66049"
+energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 
-# The EV charger, served by the simulator's fake Easee (its URL replaces api_url at start).
-# Credentials are dummies; the fake accepts anything. See PLAN.md §9.
-[ev]
+# The EV charger, first in the shed order, served by the simulator's fake Easee (its URL
+# replaces api_url at start). Credentials are dummies; the fake accepts anything. Move its
+# priority behind the floors to watch them go first. See PLAN.md §9 and §11.
+[[device]]
+id = "car"
+name = "Car"
+kind = "ev_charger"
+priority = 0
+phases = 1
+pause_allowed = false
+[device.easee]
 serial = "EH-SIM"
 username = "sim"
 password = "sim"
 api_url = "http://127.0.0.1"
-phases = 1
-pause_allowed = false

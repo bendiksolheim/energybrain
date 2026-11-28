@@ -78,11 +78,15 @@ fn config(mqtt_port: u16, store: &Path) -> Config {
         [tariff]
         tiers = [{{ to_kw = 5, price = 233 }}, {{ price = 397 }}]
         target_kw = 5
-        [[zone]]
+        [[device]]
         id = "bathroom"
         name = "Bathroom"
-        device = "zwave/Bathroom/Floor_bathroom"
+        kind = "floor"
         priority = 1
+        [device.zwave_thermostat]
+        setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
+        power_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+        energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
         "#,
         store.display()
     );
@@ -504,7 +508,7 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     // The same configuration with an [ev] section pointing at the fake.
     let ev = energybrain_config::parse(
         &format!(
-            "{}\n[ev]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\napi_url = \"{easee_url}\"\n",
+            "{}\n[[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\n[device.easee]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\napi_url = \"{easee_url}\"\n",
             std::fs::read_to_string(env!("CARGO_MANIFEST_DIR").to_owned() + "/../../config/example.toml").unwrap()
         ),
         &|_| None,

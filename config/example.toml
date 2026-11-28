@@ -37,7 +37,7 @@ keep_alive_secs = 30
 listen = "0.0.0.0:8080"
 
 [store]
-# Path of the SQLite database holding hourly energy, learned zone state, overrides, the mode,
+# Path of the SQLite database holding hourly energy, learned device state, overrides, the mode,
 # the event log and the samples for the history graphs. It is created on first start; in
 # Docker it lives on the /data volume.
 path = "/data/energybrain.db"
@@ -86,136 +86,148 @@ target_kw = 5
 safety_margin_kwh = 0.3
 
 [guard]
-# A shed floor is only restored when the projection with it switched back on stays this many
-# kWh below the limit. This hysteresis stops it from being restored and shed again a minute later.
+# A shed device is only stepped back up when the projection with its load back stays this many
+# kWh below the limit. This hysteresis stops it from coming back and being shed a minute later.
 release_margin_kwh = 0.3
-# Minimum minutes a floor stays shed before it may be restored, so heaters do not cycle rapidly.
-# A user override, a stale meter or leaving active mode restores it without waiting.
-min_shed_minutes = 5
-# At most one floor is restored per this many minutes, the most recently shed first, so the
-# floors do not all switch back on at once and cause a new spike.
+# At most one device steps back up per this many minutes, the last in the shed order first, so
+# everything does not switch back on at once and cause a new spike.
 restore_stagger_minutes = 2
-# Seconds a freshly shed floor's saving is credited before the meter's moving average is
-# trusted to show it. Without this the guard would shed extra floors while the average catches up.
-settle_secs = 90
 
-[actuator]
-# Setpoint differences up to this many °C are not worth a write, so a thermostat is never
-# rewritten over a rounding difference in what it reports back.
-deadband = 0.25
-# Minimum seconds between two writes that lower the same thermostat, to keep Z-Wave traffic
-# down. Writes that restore a floor are never delayed by this.
-min_interval_secs = 60
-
-[zones]
-# A reported setpoint within this many °C of our own last write counts as the thermostat
-# echoing us, not as a user change. Keep it below the thermostat's setpoint step (Z-TRM3: 0.5).
-echo_tolerance = 0.25
-# Raising a shed floor in the Home app keeps that floor out of shedding for this many minutes.
-# Afterwards it may be shed again, measured from your new setpoint.
-override_minutes = 120
-# A zone's power report above this many kW counts as "heating". Only heating floors are shed,
-# and only such reports teach the service the floor's heater power.
-heating_threshold_kw = 0.05
-# How strongly each new power report updates a floor's learned heater power, between 0 and 1.
-# Lower is steadier but learns more slowly; 0.2 has mostly settled after about ten reports.
-learn_rate = 0.2
-
-# Thermostat topics, relative to each zone's `device`. These are the Heatit Z-TRM3 values as
-# Z-Wave JS UI publishes them in "value only" mode (plain numbers, no JSON).
-[thermostat]
-# Heating setpoint in °C. Writes go to `<device>/<setpoint>/set` as a plain number.
-setpoint = "67/1/setpoint/1"
-# Power the heater draws right now, in watts (about 0.1 W while idle).
-power = "50/1/value/66049"
-# The thermostat's own cumulative energy counter in kWh, used to log each floor's hourly use.
-energy = "50/1/value/65537"
-
-# One [[zone]] per floor-heating thermostat. Required keys:
+# ---------------------------------------------------------------------------------------------
+# Devices. One [[device]] per thing energybrain reads or controls. Every device has:
 #   id        Short name used in topics and the database: lower-case letters, digits, _ or -.
-#   device    The thermostat's topic in Z-Wave JS UI, zwave/<Room>/<Device>.
-#   priority  Shed order: LOWER numbers are shed first and restored last. Equal numbers are
-#             shed in id order.
-# Optional keys, with their defaults:
-#   name = <id>          Display name in /api/state and the status JSON.
-#   shed_allowed = true  Whether the guard may shed this floor. HomeKit can switch it per zone
-#                        at runtime, and that runtime choice wins over this file.
-#   shed_delta = 4.0     How many °C below your own setpoint the floor is set while shed; 4 °C
-#                        is enough to switch the heater off.
-#   min_setpoint = 5.0   Lowest setpoint ever written: a shed never goes below this.
-#   max_setpoint = 35.0  Highest setpoint ever written, even if you or an override ask for more.
-#   nominal_kw = 1.0     Assumed heater power until the floor has been seen heating and its
-#                        real power learned. Learned values survive restarts.
-#   setpoint_topic, power_topic, energy_topic
-#                        Full topics replacing `<device>/<[thermostat] suffix>`, for a device
-#                        that publishes elsewhere.
+#             Unique across all devices.
+#   kind      What it is: "floor" (a floor-heating thermostat) or "ev_charger".
+#   priority  Shed order across ALL kinds: LOWER numbers are shed first and restored last;
+#             equal numbers go in id order. A device goes all the way down its own ladder
+#             (a floor to its shed setpoint; a charger amp by amp to min_current, then a pause
+#             if allowed) before the next priority is touched, and is fully restored before
+#             anything with a lower number comes back.
+#   name      Optional display name (default: the id).
+# Settings of the kind sit on the device itself; settings of the driver (how energybrain
+# reaches the device) sit in a sub-table named after the driver, e.g. [device.zwave_thermostat].
+# A driver that does not fit the kind, or a key in the wrong place, is rejected at startup.
+#
+# kind = "floor": optional keys, with their defaults
+#   shed_allowed = true          Whether the guard may shed this floor. HomeKit can switch it at
+#                                runtime, and that runtime choice wins over this file.
+#   shed_delta = 4.0             How many °C below your own setpoint the floor is set while shed;
+#                                4 °C is enough to switch the heater off.
+#   min_setpoint = 5.0           Lowest setpoint ever written: a shed never goes below this.
+#   max_setpoint = 35.0          Highest setpoint ever written, even if you or an override ask
+#                                for more.
+#   nominal_kw = 1.0             Assumed heater power until the floor has been seen heating and
+#                                its real power learned. Learned values survive restarts.
+#   echo_tolerance = 0.25        A reported setpoint within this many °C of our own last write
+#                                is the thermostat echoing us, not a user change. Keep it below
+#                                the thermostat's setpoint step (Z-TRM3: 0.5).
+#   override_minutes = 120       Raising a shed floor in the Home app keeps it out of shedding
+#                                this long; afterwards it may be shed again from the new setpoint.
+#   heating_threshold_kw = 0.05  A power report above this counts as "heating". Only heating
+#                                floors are shed, and only such reports teach the heater power.
+#   learn_rate = 0.2             How strongly each power report updates the learned heater power,
+#                                between 0 and 1. Lower is steadier but learns more slowly.
+#   min_shed_minutes = 5         Minimum minutes the floor stays shed before it may come back, so
+#                                heaters do not cycle. An override, a stale meter or leaving
+#                                active mode restores it without waiting.
+#   settle_secs = 90             Seconds a fresh shed's saving is credited before the meter's
+#                                moving average is trusted to show it.
+#   deadband = 0.25              Setpoint differences up to this many °C are not worth a write.
+#   min_interval_secs = 60       Minimum seconds between two writes that lower this thermostat;
+#                                writes that restore it are never delayed by this.
+# Driver [device.zwave_thermostat]: a thermostat in Z-Wave JS UI's "value only" mode (plain
+# numbers, no JSON). These are the Heatit Z-TRM3 topics under zwave/<Room>/<Device>/.
+#   setpoint_topic  Required. The heating setpoint in °C; writes go to <setpoint_topic>/set.
+#   power_topic     Optional. Power the heater draws now, in watts (about 0.1 W while idle).
+#   energy_topic    Optional. The thermostat's cumulative energy counter in kWh, used to log
+#                   each floor's hourly use.
+# ---------------------------------------------------------------------------------------------
 
 # Large room with the biggest heater, so shedding it helps the most.
-[[zone]]
+[[device]]
 id = "bathroom"
 name = "Bathroom"
-device = "zwave/Bathroom/Floor_bathroom"
+kind = "floor"
 priority = 1
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
+power_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
 
 # Laundry-room heating cable, measured at about 575 W.
-[[zone]]
+[[device]]
 id = "laundry"
 name = "Laundry"
-device = "zwave/Laundry/Heating_cable"
+kind = "floor"
 priority = 2
 nominal_kw = 0.6
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Laundry/Heating_cable/67/1/setpoint/1"
+power_topic = "zwave/Laundry/Heating_cable/50/1/value/66049"
+energy_topic = "zwave/Laundry/Heating_cable/50/1/value/65537"
 
-[[zone]]
+[[device]]
 id = "hallway"
 name = "Hallway"
-device = "zwave/Hallway/Floor_hallway"
+kind = "floor"
 priority = 3
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Hallway/Floor_hallway/67/1/setpoint/1"
+power_topic = "zwave/Hallway/Floor_hallway/50/1/value/66049"
+energy_topic = "zwave/Hallway/Floor_hallway/50/1/value/65537"
 
-[[zone]]
+[[device]]
 id = "guest_1"
 name = "Guest 1"
-device = "zwave/Guest/Floor_guest_1"
+kind = "floor"
 priority = 4
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Guest/Floor_guest_1/67/1/setpoint/1"
+power_topic = "zwave/Guest/Floor_guest_1/50/1/value/66049"
+energy_topic = "zwave/Guest/Floor_guest_1/50/1/value/65537"
 
-[[zone]]
+[[device]]
 id = "guest_2"
 name = "Guest 2"
-device = "zwave/Guest/Floor_guest_2"
+kind = "floor"
 priority = 5
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Guest/Floor_guest_2/67/1/setpoint/1"
+power_topic = "zwave/Guest/Floor_guest_2/50/1/value/66049"
+energy_topic = "zwave/Guest/Floor_guest_2/50/1/value/65537"
 
-# Already kept at 15 °C, so shedding it gains little: last.
-[[zone]]
+# Already kept at 15 °C, so shedding it gains little: last of the floors.
+[[device]]
 id = "basement"
 name = "Basement"
-device = "zwave/Basement/Floor_basement"
+kind = "floor"
 priority = 6
+[device.zwave_thermostat]
+setpoint_topic = "zwave/Basement/Floor_basement/67/1/setpoint/1"
+power_topic = "zwave/Basement/Floor_basement/50/1/value/66049"
+energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 
-# The EV charger (Easee Charge Lite), controlled through Easee's cloud API (PLAN.md §9).
-# Uncomment to enable it. Leave the section out and energybrain ignores the charger: it still
-# shows up in the meter reading, but only floors are shed. The guard lowers the charger's
-# current before it sheds any floor; the "Charger limit" set in the Easee app stays the
+# kind = "ev_charger": the EV charger (Easee Charge Lite), controlled only through a dynamic
+# current with a time to live (PLAN.md §9). One charger for now. Uncomment to enable it; without
+# it the charger still shows in the meter reading, but only floors are shed. Priority 0 lowers
+# the car's current before any floor is shed. The "Charger limit" set in the Easee app stays the
 # ceiling, and a "Temporary charging limit" set in the app keeps energybrain away from the
-# charger for `override_minutes` (or until the car is unplugged).
-# [ev]
-# The charger's serial number, as listed by GET /api/chargers (see docs/easee.md).
-# serial = "EH000000"
-# Easee account. Prefer the environment variables ENERGYBRAIN_EASEE_USERNAME and
-# ENERGYBRAIN_EASEE_PASSWORD, which win over these keys, so the file holds no secrets.
-# username = "<easee user>"
-# password = "<easee password>"
-# api_url = "https://api.easee.com"
+# charger for `override_minutes` (or until the car is unplugged). Optional keys show defaults.
+# [[device]]
+# id = "car"
+# name = "Car"
+# kind = "ev_charger"
+# priority = 0
 # Phases the car charges on: power per amp is 230 V × phases (the I-Pace uses 1 on this IT net).
 # phases = 1
 # The lowest current a car charges at, and the charger's maximum (writing it removes our limit).
 # min_current = 6
 # max_current = 32
 # Whether the guard may pause charging (0 A). Off until the car has been seen to resume
-# reliably after a pause (docs/easee.md); until then 6 A is the floor.
+# reliably after a pause (docs/easee.md); until then min_current is the floor.
 # pause_allowed = false
 # Whether the guard may limit the charger at all (HomeKit can switch it at runtime).
 # shed_allowed = true
-# How often the charger is polled. Easee allows 100 reads per 5 minutes; at least 10.
-# poll_interval_secs = 30
 # Every limit clears by itself after this unless energybrain refreshes it (it does so at half
 # the time), so a crashed or disconnected energybrain hands the charger back to the app.
 # ttl_minutes = 10
@@ -226,7 +238,8 @@ priority = 6
 # A pause lasts at least this long, and at most this many pauses happen per hour.
 # min_pause_minutes = 15
 # max_pauses_per_hour = 2
-# With no reading for this long the charger is left alone and only floors are shed.
+# With no reading for this long the charger is left alone and only floors are shed. Must be
+# longer than the driver's poll_interval_secs.
 # stale_after_secs = 180
 # How long the app's temporary limit keeps energybrain away from the charger.
 # override_minutes = 120
@@ -234,3 +247,14 @@ priority = 6
 # settle_secs = 120
 # Power above this counts as charging.
 # charging_threshold_kw = 0.5
+# Driver [device.easee]: Easee's cloud API.
+# [device.easee]
+# The charger's serial number, as listed by GET /api/chargers (see docs/easee.md).
+# serial = "EH000000"
+# Easee account. Prefer the environment variables ENERGYBRAIN_EASEE_USERNAME and
+# ENERGYBRAIN_EASEE_PASSWORD, which win over these keys, so the file holds no secrets.
+# username = "<easee user>"
+# password = "<easee password>"
+# api_url = "https://api.easee.com"
+# How often the charger is polled. Easee allows 100 reads per 5 minutes; at least 10.
+# poll_interval_secs = 30

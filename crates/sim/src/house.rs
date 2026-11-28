@@ -135,10 +135,12 @@ impl House {
         (0..self.floors.len())
             .flat_map(|i| {
                 [
-                    self.setpoint_report(i),
+                    Some(self.setpoint_report(i)),
                     self.power_report(i),
                     self.energy_report(i),
                 ]
+                .into_iter()
+                .flatten()
             })
             .collect()
     }
@@ -364,11 +366,11 @@ impl House {
                 self.next_pulse += PULSE_STATUS_EVERY;
             }
             Event::Power(i) => {
-                out.push(self.power_report(i));
+                out.extend(self.power_report(i));
                 self.next_power[i] = now + POWER_EVERY;
             }
             Event::Energy(i) => {
-                out.push(self.energy_report(i));
+                out.extend(self.energy_report(i));
                 self.next_energy[i] = now + ENERGY_EVERY;
             }
             Event::Queued(i) => out.push(self.queue.remove(i).1),
@@ -441,16 +443,20 @@ impl House {
         )
     }
 
-    fn power_report(&self, i: usize) -> Publish {
+    /// The thermostat's power, if energybrain listens for it.
+    fn power_report(&self, i: usize) -> Option<Publish> {
         let f = &self.floors[i];
         let watts = f.power().value() * 1000.0;
-        Publish::text(f.spec().topics.power.clone(), format!("{watts:.1}"), true)
+        let topic = f.spec().topics.power.clone()?;
+        Some(Publish::text(topic, format!("{watts:.1}"), true))
     }
 
-    fn energy_report(&self, i: usize) -> Publish {
+    /// The thermostat's energy counter, if energybrain listens for it.
+    fn energy_report(&self, i: usize) -> Option<Publish> {
         let f = &self.floors[i];
         let kwh = f.energy().value();
-        Publish::text(f.spec().topics.energy.clone(), format!("{kwh:.2}"), true)
+        let topic = f.spec().topics.energy.clone()?;
+        Some(Publish::text(topic, format!("{kwh:.2}"), true))
     }
 
     /// The retained `sim/state` snapshot. Quantities use the unit types, so they serialize
