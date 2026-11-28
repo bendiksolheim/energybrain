@@ -1,7 +1,7 @@
 //! The live header: what the engine's latest [`Status`] looks like on the page. The server
 //! builds it for every status and streams it to the browser (`/api/stream`).
 
-use energybrain_core::charger::{ChargerMode, ChargerStatus, ChargerTarget};
+use energybrain_core::charger::{ChargerMode, ChargerTarget};
 use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::io::{DeviceDetail, DeviceStatus, Status};
@@ -155,7 +155,7 @@ pub fn status_bar(status: &Status, tz: &TimeZone) -> StatusBar {
             Tone::Normal
         },
     };
-    let mut tiles = vec![
+    let tiles = vec![
         Tile::new("Mode", status.mode.as_str(), None, Tone::Normal),
         guard_tile(status.guard),
         Tile::new(
@@ -171,17 +171,16 @@ pub fn status_bar(status: &Status, tz: &TimeZone) -> StatusBar {
                 Tone::Alert
             },
         ),
-    ];
-    tiles.extend(status.chargers().map(|(_, c)| ev_tile(c)));
-    tiles.push(Tile::new(
-        "Month",
-        format!(
-            "{} top-3 average",
-            qty(Some(status.top_average.value()), 2, Kw::UNIT)
+        Tile::new(
+            "Month",
+            format!(
+                "{} top-3 average",
+                qty(Some(status.top_average.value()), 2, Kw::UNIT)
+            ),
+            Some(tier_text(&status.tier)),
+            Tone::Normal,
         ),
-        Some(tier_text(&status.tier)),
-        Tone::Normal,
-    ));
+    ];
     StatusBar {
         at: status.at.as_second(),
         updated: LocalClock::of(tz, &[status.at]).hm(status.at.as_second()),
@@ -217,49 +216,6 @@ pub fn tier_text(t: &Tier) -> String {
         "tier {}–{to} kW · {} kr/month",
         num(Some(t.from.value()), 0),
         num(Some(t.price.value()), 0)
-    )
-}
-
-/// The charger: what it draws, what it offers, and the guard's limit or the app's override.
-fn ev_tile(c: &ChargerStatus) -> Tile {
-    let Some(r) = c.reading.filter(|_| c.freshness == Freshness::Fresh) else {
-        return Tile::new(
-            "EV",
-            "–",
-            Some(freshness(c.freshness).to_owned()),
-            Tone::Alert,
-        );
-    };
-    let limit = if c.override_until.is_some() {
-        Some("app limit".to_owned())
-    } else {
-        c.limit.map(|l| match l {
-            ChargerTarget::Pause => "paused".to_owned(),
-            ChargerTarget::Limit(a) => format!("limit {}", qty(Some(a.value()), 0, Ampere::UNIT)),
-        })
-    };
-    let detail = [
-        Some(charger_mode(r.mode)),
-        Some(format!(
-            "{} offered",
-            qty(Some(r.offered.value()), 0, Ampere::UNIT)
-        )),
-        limit,
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
-    let tone = if c.limit.is_some() {
-        Tone::Warn
-    } else {
-        Tone::Normal
-    };
-    Tile::new(
-        "EV",
-        qty(Some(r.power.value()), 2, Kw::UNIT),
-        Some(detail),
-        tone,
     )
 }
 
@@ -359,7 +315,7 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
 
 #[cfg(test)]
 mod tests {
-    use energybrain_core::charger::ChargerReading;
+    use energybrain_core::charger::{ChargerReading, ChargerStatus};
     use energybrain_core::io::{FloorStatus, Load, fixtures};
     use energybrain_core::mode::Mode;
     use energybrain_core::peaks::{HourLimit, LimitBasis};
@@ -508,9 +464,7 @@ mod tests {
         );
         s.freshness = Freshness::NoData;
         assert_eq!(tiles(&s)[2].detail.as_deref(), Some("meter no data"));
-        // Without a charger there is no EV tile.
-        s.devices
-            .retain(|d| d.shed_state().is_some_and(|_| d.id.as_str() != "car"));
+        // The charger is in the device list only, never a tile of its own.
         assert_eq!(
             tiles(&s).iter().map(|t| t.key.as_str()).collect::<Vec<_>>(),
             ["Mode", "Guard", "Power", "Month"]
@@ -578,6 +532,9 @@ mod tests {
             with(stale, None),
             row("ev_charger", DeviceState::Idle, "stale", "–", true)
         );
+        let mut unread = charger(None);
+        unread.reading = None;
+        assert_eq!(with(unread, None).2, "fresh");
         // Monitors.
         assert_eq!(
             chip(&fixtures::monitor("heat_pump", Some(0.9))),
@@ -587,41 +544,6 @@ mod tests {
             chip(&fixtures::monitor("heat_pump", None)).1,
             DeviceState::Idle
         );
-    }
-
-    #[test]
-    fn ev_tile_variants() {
-        let detail = |c: &ChargerStatus| {
-            let t = ev_tile(c);
-            (t.value, t.detail.unwrap(), t.tone)
-        };
-        assert_eq!(
-            detail(&charger(Some(ChargerTarget::Pause))),
-            (
-                "2.30 kW".to_owned(),
-                "charging · 16 A offered · paused".to_owned(),
-                Tone::Warn
-            )
-        );
-        assert_eq!(
-            detail(&charger(None)),
-            (
-                "2.30 kW".to_owned(),
-                "charging · 16 A offered".to_owned(),
-                Tone::Normal
-            )
-        );
-        let mut c = charger(Some(ChargerTarget::Pause));
-        c.override_until = Some(ts("2026-11-15T19:00:00Z"));
-        assert!(detail(&c).1.ends_with("app limit"));
-        c.freshness = Freshness::Stale;
-        assert_eq!(
-            detail(&c),
-            ("–".to_owned(), "stale".to_owned(), Tone::Alert)
-        );
-        c.freshness = Freshness::Fresh;
-        c.reading = None;
-        assert_eq!(detail(&c).0, "–");
     }
 
     #[test]

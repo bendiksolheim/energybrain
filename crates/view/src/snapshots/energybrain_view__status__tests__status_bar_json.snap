@@ -36,12 +36,6 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
       "tone": "normal"
     },
     {
-      "key": "EV",
-      "value": "2.30 kW",
-      "detail": "charging · 16 A offered · limit 10 A",
-      "tone": "warn"
-    },
-    {
       "key": "Month",
       "value": "3.40 kW top-3 average",
       "detail": "tier 2–5 kW · 233 kr/month",
