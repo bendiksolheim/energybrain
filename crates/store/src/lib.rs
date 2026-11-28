@@ -7,6 +7,9 @@
 //! [`SqliteStore`] also keeps a sample log for the history graphs: the first status in each
 //! minute is recorded (see [`Sample`]), and samples older than the retention are pruned
 //! once an hour.
+//!
+//! Everything per device is keyed by its id (PLAN.md §11). The charger's data from before
+//! that had no id; [`SqliteStore::adopt_charger`] moves it to the configured charger.
 
 use std::path::Path;
 
@@ -17,7 +20,10 @@ use energybrain_core::floor::Override;
 use energybrain_core::guard::GuardEvent;
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::ids::DeviceId;
-use energybrain_core::io::{ChargerSample, Event, EventKind, FloorSample, Output, Sample, Status};
+use energybrain_core::io::{
+    ChargerSample, DeviceSample, Event, EventKind, FloorSample, Output, Sample, SampleDetail,
+    Status,
+};
 use energybrain_core::mode::Mode;
 use energybrain_core::time::HourStart;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
@@ -122,7 +128,61 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE samples ADD COLUMN ev_limit_a REAL;
     ALTER TABLE samples ADD COLUMN ev_overridden INTEGER;
 ",
+    // One device list (PLAN.md §11, D4). Floors keep their rows under the same ids; stored
+    // events' `zone` becomes `device`. The charger's data had no id: its sample columns move
+    // to `legacy_charger_samples` and its settings stay, until `adopt_charger` gives them the
+    // configured charger's id.
+    "
+    ALTER TABLE zones RENAME TO devices;
+    ALTER TABLE devices RENAME COLUMN zone TO device;
+    ALTER TABLE devices ADD COLUMN charger_current REAL;
+    ALTER TABLE devices ADD COLUMN charger_at INTEGER;
+    ALTER TABLE devices ADD COLUMN charger_until INTEGER;
+    ALTER TABLE zone_hourly_energy RENAME TO device_hourly_energy;
+    ALTER TABLE device_hourly_energy RENAME COLUMN zone TO device;
+    CREATE TABLE device_samples (
+        at INTEGER NOT NULL,
+        device TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        base REAL,
+        reported REAL,
+        decision REAL,
+        power_kw REAL,
+        offered_a REAL,
+        max_a REAL,
+        limit_a REAL,
+        shed INTEGER NOT NULL,
+        overridden INTEGER NOT NULL,
+        PRIMARY KEY (at, device)
+    ) WITHOUT ROWID;
+    INSERT INTO device_samples
+        SELECT at, zone, idx, 'floor', base, reported, decision, power_kw, NULL, NULL, NULL,
+               shed, overridden
+        FROM zone_samples;
+    DROP TABLE zone_samples;
+    CREATE TABLE legacy_charger_samples AS
+        SELECT at, ev_power_kw, ev_offered_a, ev_max_a, ev_limit_a, ev_overridden
+        FROM samples WHERE ev_overridden IS NOT NULL;
+    ALTER TABLE samples DROP COLUMN ev_power_kw;
+    ALTER TABLE samples DROP COLUMN ev_offered_a;
+    ALTER TABLE samples DROP COLUMN ev_max_a;
+    ALTER TABLE samples DROP COLUMN ev_limit_a;
+    ALTER TABLE samples DROP COLUMN ev_overridden;
+    UPDATE events SET json = json_remove(
+            json_set(json, '$.kind.event.device', json_extract(json, '$.kind.event.zone')),
+            '$.kind.event.zone')
+        WHERE json_extract(json, '$.kind.event.zone') IS NOT NULL;
+    UPDATE events SET json = json_remove(
+            json_set(json, '$.kind.device', json_extract(json, '$.kind.zone')),
+            '$.kind.zone')
+        WHERE json_extract(json, '$.kind.zone') IS NOT NULL;
+    ALTER TABLE events RENAME COLUMN zone TO device;
+",
 ];
+
+/// Event kinds that had no device before migration 4: the charger's.
+const CHARGER_EVENTS: &str = "('charger_limit', 'charger_release', 'charger_override')";
 
 /// How long samples are kept unless configured otherwise.
 pub const DEFAULT_SAMPLE_RETENTION: SignedDuration = SignedDuration::from_hours(90 * 24);
@@ -161,21 +221,61 @@ impl Sampler {
         if self.last_prune_hour != Some(hour) {
             let before = at.saturating_sub(self.retention.as_secs());
             tx.execute("DELETE FROM samples WHERE at < ?1", [before])?;
-            tx.execute("DELETE FROM zone_samples WHERE at < ?1", [before])?;
+            tx.execute("DELETE FROM device_samples WHERE at < ?1", [before])?;
             self.last_prune_hour = Some(hour);
         }
         Ok(())
     }
 }
 
+/// One row of `device_samples`: every kind's columns, `NULL` where they don't apply.
+#[derive(Debug, Default)]
+struct DeviceRow {
+    kind: &'static str,
+    base: Option<f64>,
+    reported: Option<f64>,
+    decision: Option<f64>,
+    power: Option<f64>,
+    offered: Option<f64>,
+    max: Option<f64>,
+    limit: Option<f64>,
+    shed: bool,
+    overridden: bool,
+}
+
+impl DeviceRow {
+    fn of(d: &SampleDetail) -> Self {
+        match d {
+            SampleDetail::Floor(f) => Self {
+                kind: "floor",
+                base: f.base.map(Celsius::value),
+                reported: f.reported.map(Celsius::value),
+                decision: f.decision.map(Celsius::value),
+                power: f.power.map(Kw::value),
+                shed: f.shed,
+                overridden: f.overridden,
+                ..Self::default()
+            },
+            SampleDetail::Charger(c) => Self {
+                kind: "ev_charger",
+                power: c.power.map(Kw::value),
+                offered: c.offered.map(Ampere::value),
+                max: c.max.map(Ampere::value),
+                limit: c.limit.map(Ampere::value),
+                shed: c.limit.is_some(),
+                overridden: c.overridden,
+                ..Self::default()
+            },
+        }
+    }
+}
+
 fn insert_sample(tx: &Transaction<'_>, s: &Sample) -> Result<(), StoreError> {
     let at = s.at.as_second();
-    let ev = s.charger.as_ref();
     tx.execute(
         "INSERT OR REPLACE INTO samples
-         (at, mode, guard, power_kw, used_kwh, projected_kwh, allowed_kwh, limit_kwh,
-          ev_power_kw, ev_offered_a, ev_max_a, ev_limit_a, ev_overridden)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         (at, mode, guard, power_kw, used_kwh, projected_kwh, allowed_kwh, limit_kwh)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             at,
             s.mode.as_str(),
@@ -185,32 +285,44 @@ fn insert_sample(tx: &Transaction<'_>, s: &Sample) -> Result<(), StoreError> {
             s.projected.map(Kwh::value),
             s.allowed.value(),
             s.limit.value(),
-            ev.and_then(|c| c.power).map(Kw::value),
-            ev.and_then(|c| c.offered).map(Ampere::value),
-            ev.and_then(|c| c.max).map(Ampere::value),
-            ev.and_then(|c| c.limit).map(Ampere::value),
-            ev.map(|c| c.overridden)
         ],
     )?;
-    for (idx, z) in (0_i64..).zip(&s.zones) {
+    for (idx, d) in (0_i64..).zip(&s.devices) {
+        let r = DeviceRow::of(&d.detail);
         tx.execute(
-            "INSERT OR REPLACE INTO zone_samples
-             (at, zone, idx, base, reported, decision, power_kw, shed, overridden)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT OR REPLACE INTO device_samples
+             (at, device, idx, kind, base, reported, decision, power_kw, offered_a, max_a,
+              limit_a, shed, overridden)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 at,
-                z.id.as_str(),
+                d.id.as_str(),
                 idx,
-                z.base.map(Celsius::value),
-                z.reported.map(Celsius::value),
-                z.decision.map(Celsius::value),
-                z.power.map(Kw::value),
-                z.shed,
-                z.overridden
+                r.kind,
+                r.base,
+                r.reported,
+                r.decision,
+                r.power,
+                r.offered,
+                r.max,
+                r.limit,
+                r.shed,
+                r.overridden
             ],
         )?;
     }
     Ok(())
+}
+
+/// What [`SqliteStore::adopt_charger`] moved to the charger's id.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Adopted {
+    /// Minute samples.
+    pub samples: usize,
+    /// Events.
+    pub events: usize,
+    /// Settings (the last write and the shed permission).
+    pub settings: usize,
 }
 
 /// The `SQLite` store.
@@ -251,6 +363,64 @@ impl SqliteStore {
         Ok(Self {
             conn,
             sampler: Sampler::new(),
+        })
+    }
+
+    /// Gives the charger's data from before migration 4 (which had no device id) to the
+    /// configured `charger`: its minute samples, events, last write and shed permission.
+    /// Without a charger nothing happens, and the data waits for one. Runs once at startup;
+    /// a second run finds nothing left to move.
+    pub fn adopt_charger(&mut self, charger: Option<&DeviceId>) -> Result<Adopted, StoreError> {
+        let Some(id) = charger else {
+            return Ok(Adopted::default());
+        };
+        let id = id.as_str();
+        let tx = self.conn.transaction()?;
+        let samples = tx.execute(
+            "INSERT OR REPLACE INTO device_samples
+             SELECT at, ?1,
+                    coalesce((SELECT max(idx) + 1 FROM device_samples d WHERE d.at = l.at), 0),
+                    'ev_charger', NULL, NULL, NULL, ev_power_kw, ev_offered_a, ev_max_a,
+                    ev_limit_a, ev_limit_a IS NOT NULL, ev_overridden
+             FROM legacy_charger_samples l
+             WHERE at IN (SELECT at FROM samples)",
+            [id],
+        )?;
+        tx.execute("DELETE FROM legacy_charger_samples", [])?;
+        let events = tx.execute(
+            &format!(
+                "UPDATE events SET device = ?1, json = CASE kind
+                     WHEN 'charger_override' THEN json_set(json, '$.kind.device', ?1)
+                     ELSE json_set(json, '$.kind.event.device', ?1) END
+                 WHERE device IS NULL AND kind IN {CHARGER_EVENTS}"
+            ),
+            [id],
+        )?;
+        let write: Option<String> = first_value(
+            &tx,
+            "SELECT value FROM settings WHERE key = 'charger_write'",
+        )?;
+        let write = write.as_deref().map(charger_write).transpose()?;
+        let allowed: Option<String> = first_value(
+            &tx,
+            "SELECT value FROM settings WHERE key = 'charger_shed_allowed'",
+        )?;
+        let allowed = allowed.as_deref().map(flag).transpose()?;
+        if let Some(w) = write {
+            write_charger(&tx, id, Some(w))?;
+        }
+        if let Some(allowed) = allowed {
+            upsert_device(&tx, id, "shed_allowed", &[&allowed])?;
+        }
+        let settings = tx.execute(
+            "DELETE FROM settings WHERE key IN ('charger_write', 'charger_shed_allowed')",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(Adopted {
+            samples,
+            events,
+            settings,
         })
     }
 
@@ -313,12 +483,11 @@ impl SqliteStore {
         rows.map(hour_energy).collect()
     }
 
-    /// Samples taken in `[from, to)`, oldest first, each with its zones in status order.
+    /// Samples taken in `[from, to)`, oldest first, each with its devices in status order.
     pub fn samples(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Sample>, StoreError> {
         let range = params![from.as_second(), to.as_second()];
         let mut stmt = self.conn.prepare(
-            "SELECT at, mode, guard, power_kw, used_kwh, projected_kwh, allowed_kwh, limit_kwh,
-                    ev_power_kw, ev_offered_a, ev_max_a, ev_limit_a, ev_overridden
+            "SELECT at, mode, guard, power_kw, used_kwh, projected_kwh, allowed_kwh, limit_kwh
              FROM samples WHERE at >= ?1 AND at < ?2 ORDER BY at",
         )?;
         let rows = stmt.query_map(range, SampleRow::read)?;
@@ -326,31 +495,32 @@ impl SqliteStore {
             .map(|row| row?.into_sample())
             .collect::<Result<Vec<_>, _>>()?;
         let mut stmt = self.conn.prepare(
-            "SELECT at, zone, base, reported, decision, power_kw, shed, overridden
-             FROM zone_samples WHERE at >= ?1 AND at < ?2 ORDER BY at, idx",
+            "SELECT at, device, kind, base, reported, decision, power_kw, offered_a, max_a,
+                    limit_a, shed, overridden
+             FROM device_samples WHERE at >= ?1 AND at < ?2 ORDER BY at, idx",
         )?;
-        for row in stmt.query_map(range, ZoneSampleRow::read)? {
-            let (at, zone) = row?.into_zone_sample()?;
-            attach(&mut samples, at, zone)?;
+        for row in stmt.query_map(range, DeviceSampleRow::read)? {
+            let (at, device) = row?.into_device_sample()?;
+            attach(&mut samples, at, device)?;
         }
         Ok(samples)
     }
 
-    /// Hourly energy per zone (from the thermostats' own counters) for hours starting in
+    /// Hourly energy per device (from the devices' own counters) for hours starting in
     /// `[from, to)`.
-    pub fn zone_hours(
+    pub fn device_hours(
         &self,
         from: Timestamp,
         to: Timestamp,
     ) -> Result<Vec<(DeviceId, HourStart, Kwh)>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT zone, hour_start_utc, kwh FROM zone_hourly_energy
-             WHERE hour_start_utc >= ?1 AND hour_start_utc < ?2 ORDER BY hour_start_utc, zone",
+            "SELECT device, hour_start_utc, kwh FROM device_hourly_energy
+             WHERE hour_start_utc >= ?1 AND hour_start_utc < ?2 ORDER BY hour_start_utc, device",
         )?;
-        let rows = stmt.query_map(params![from.as_second(), to.as_second()], read_zone_hour)?;
+        let rows = stmt.query_map(params![from.as_second(), to.as_second()], read_device_hour)?;
         rows.map(|row| {
-            let (zone, hour, kwh) = row?;
-            Ok((zone_id(&zone)?, hour_start(hour)?, Kwh::new(kwh)))
+            let (device, hour, kwh) = row?;
+            Ok((device_id(&device)?, hour_start(hour)?, Kwh::new(kwh)))
         })
         .collect()
     }
@@ -383,25 +553,14 @@ impl Store for SqliteStore {
             .transpose()?;
 
         let mut stmt = self.conn.prepare(
-            "SELECT zone, base, last_write, last_write_at, heating_kw, shed_allowed,
-                    override_value, override_until FROM zones",
+            "SELECT device, base, last_write, last_write_at, heating_kw, shed_allowed,
+                    override_value, override_until, charger_current, charger_at, charger_until
+             FROM devices",
         )?;
-        let rows = stmt.query_map([], ZoneRow::read)?;
+        let rows = stmt.query_map([], DeviceStateRow::read)?;
         for row in rows {
-            let (zone, persisted) = row?.into_persisted()?;
-            state.devices.insert(zone, persisted);
-        }
-
-        let mut stmt = self.conn.prepare(
-            "SELECT substr(key, 15), value FROM settings WHERE key LIKE 'charger_write:%'",
-        )?;
-        for row in stmt.query_map([], read_setting)? {
-            let (device, write) = row?;
-            state
-                .devices
-                .entry(zone_id(&device)?)
-                .or_default()
-                .charger_write = Some(charger_write(&write)?);
+            let (device, persisted) = row?.into_persisted()?;
+            state.devices.insert(device, persisted);
         }
         Ok(state)
     }
@@ -419,9 +578,9 @@ impl Store for SqliteStore {
     }
 }
 
-fn upsert_zone(
+fn upsert_device(
     tx: &Transaction<'_>,
-    zone: &DeviceId,
+    device: &str,
     sets: &str,
     values: &[&dyn rusqlite::ToSql],
 ) -> Result<(), StoreError> {
@@ -432,16 +591,32 @@ fn upsert_zone(
         .map(|c| format!("{c} = excluded.{c}"))
         .collect();
     let sql = format!(
-        "INSERT INTO zones (zone, {}) VALUES (?1, {}) ON CONFLICT (zone) DO UPDATE SET {}",
+        "INSERT INTO devices (device, {}) VALUES (?1, {}) ON CONFLICT (device) DO UPDATE SET {}",
         columns.join(", "),
         placeholders.join(", "),
         updates.join(", ")
     );
-    let id = zone.as_str();
-    let mut all: Vec<&dyn rusqlite::ToSql> = vec![&id];
+    let mut all: Vec<&dyn rusqlite::ToSql> = vec![&device];
     all.extend_from_slice(values);
     tx.execute(&sql, all.as_slice())?;
     Ok(())
+}
+
+fn write_charger(
+    tx: &Transaction<'_>,
+    device: &str,
+    w: Option<ChargerWriteRecord>,
+) -> Result<(), StoreError> {
+    upsert_device(
+        tx,
+        device,
+        "charger_current, charger_at, charger_until",
+        &[
+            &w.map(|w| w.current.value()),
+            &w.map(|w| w.at.as_second()),
+            &w.map(|w| w.until.as_second()),
+        ],
+    )
 }
 
 fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
@@ -454,69 +629,51 @@ fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
             )?;
         }
         Output::PersistFloorWrite { device, value, at } => {
-            upsert_zone(
+            upsert_device(
                 tx,
-                device,
+                device.as_str(),
                 "last_write, last_write_at",
                 &[&value.value(), &at.as_second()],
             )?;
         }
         Output::PersistFloorBase { device, value } => {
-            upsert_zone(tx, device, "base", &[&value.value()])?;
+            upsert_device(tx, device.as_str(), "base", &[&value.value()])?;
         }
         Output::PersistOverride { device, manual } => {
             let value = manual.map(|o| o.value.value());
             let until = manual.map(|o| o.until.as_second());
-            upsert_zone(
+            upsert_device(
                 tx,
-                device,
+                device.as_str(),
                 "override_value, override_until",
                 &[&value, &until],
             )?;
         }
         Output::PersistFloorStats { device, heating_kw } => {
-            upsert_zone(tx, device, "heating_kw", &[&heating_kw.value()])?;
+            upsert_device(tx, device.as_str(), "heating_kw", &[&heating_kw.value()])?;
         }
         Output::PersistShedAllowed { device, allowed } => {
-            upsert_zone(tx, device, "shed_allowed", &[allowed])?;
+            upsert_device(tx, device.as_str(), "shed_allowed", &[allowed])?;
+        }
+        Output::PersistChargerWrite { device, write } => {
+            write_charger(tx, device.as_str(), *write)?;
         }
         Output::PersistDeviceHour { device, hour, kwh } => {
             tx.execute(
-                "INSERT INTO zone_hourly_energy (zone, hour_start_utc, kwh) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (zone, hour_start_utc) DO UPDATE SET kwh = excluded.kwh",
+                "INSERT INTO device_hourly_energy (device, hour_start_utc, kwh) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (device, hour_start_utc) DO UPDATE SET kwh = excluded.kwh",
                 params![device.as_str(), hour.start().as_second(), kwh.value()],
             )?;
         }
         Output::PersistMode(mode) => set_setting(tx, "mode", mode.as_str())?,
-        Output::PersistChargerWrite {
-            device,
-            write: Some(w),
-        } => {
-            let value = format!(
-                "{} {} {}",
-                w.current.value(),
-                w.at.as_second(),
-                w.until.as_second()
-            );
-            set_setting(tx, &format!("charger_write:{device}"), &value)?;
-        }
-        Output::PersistChargerWrite {
-            device,
-            write: None,
-        } => {
-            tx.execute(
-                "DELETE FROM settings WHERE key = ?1",
-                [format!("charger_write:{device}")],
-            )?;
-        }
         Output::PersistEvent(e) => {
-            let (kind, zone) = event_index(e);
+            let (kind, device) = event_index(e);
             // Serializing plain data structs to a String cannot fail.
             #[allow(clippy::expect_used)]
             let json = serde_json::to_string(e).expect("event serializes");
             tx.execute(
-                "INSERT INTO events (at, kind, zone, json) VALUES (?1, ?2, ?3, ?4)",
-                params![e.at.as_second(), kind, zone.map(DeviceId::as_str), json],
+                "INSERT INTO events (at, kind, device, json) VALUES (?1, ?2, ?3, ?4)",
+                params![e.at.as_second(), kind, device.map(DeviceId::as_str), json],
             )?;
         }
         Output::WriteSetpoint { .. }
@@ -528,7 +685,7 @@ fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Event kind name and zone, for indexing.
+/// Event kind name and device, for indexing.
 fn event_index(e: &Event) -> (&'static str, Option<&DeviceId>) {
     match &e.kind {
         EventKind::Guard { event } => match event {
@@ -545,8 +702,8 @@ fn event_index(e: &Event) -> (&'static str, Option<&DeviceId>) {
     }
 }
 
-struct ZoneRow {
-    zone: String,
+struct DeviceStateRow {
+    device: String,
     base: Option<f64>,
     last_write: Option<f64>,
     last_write_at: Option<i64>,
@@ -554,12 +711,15 @@ struct ZoneRow {
     shed_allowed: Option<bool>,
     override_value: Option<f64>,
     override_until: Option<i64>,
+    charger_current: Option<f64>,
+    charger_at: Option<i64>,
+    charger_until: Option<i64>,
 }
 
-impl ZoneRow {
+impl DeviceStateRow {
     fn read(r: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            zone: r.get(0)?,
+            device: r.get(0)?,
             base: r.get(1)?,
             last_write: r.get(2)?,
             last_write_at: r.get(3)?,
@@ -567,6 +727,9 @@ impl ZoneRow {
             shed_allowed: r.get(5)?,
             override_value: r.get(6)?,
             override_until: r.get(7)?,
+            charger_current: r.get(8)?,
+            charger_at: r.get(9)?,
+            charger_until: r.get(10)?,
         })
     }
 
@@ -582,15 +745,23 @@ impl ZoneRow {
             }),
             _ => None,
         };
+        let charger_write = match (self.charger_current, self.charger_at, self.charger_until) {
+            (Some(current), Some(at), Some(until)) => Some(ChargerWriteRecord {
+                current: Ampere::new(current),
+                at: timestamp(at)?,
+                until: timestamp(until)?,
+            }),
+            _ => None,
+        };
         Ok((
-            zone_id(&self.zone)?,
+            device_id(&self.device)?,
             PersistedDevice {
                 base: self.base.map(Celsius::new),
                 last_write,
                 heating_kw: self.heating_kw.map(Kw::new),
                 shed_allowed: self.shed_allowed,
                 manual,
-                charger_write: None,
+                charger_write,
             },
         ))
     }
@@ -637,11 +808,6 @@ struct SampleRow {
     projected: Option<f64>,
     allowed: f64,
     limit: f64,
-    ev_power: Option<f64>,
-    ev_offered: Option<f64>,
-    ev_max: Option<f64>,
-    ev_limit: Option<f64>,
-    ev_overridden: Option<bool>,
 }
 
 impl SampleRow {
@@ -655,11 +821,6 @@ impl SampleRow {
             projected: r.get(5)?,
             allowed: r.get(6)?,
             limit: r.get(7)?,
-            ev_power: r.get(8)?,
-            ev_offered: r.get(9)?,
-            ev_max: r.get(10)?,
-            ev_limit: r.get(11)?,
-            ev_overridden: r.get(12)?,
         })
     }
 
@@ -677,69 +838,83 @@ impl SampleRow {
             projected: self.projected.map(Kwh::new),
             allowed: Kwh::new(self.allowed),
             limit: Kwh::new(self.limit),
-            zones: Vec::new(),
-            charger: self.ev_overridden.map(|overridden| ChargerSample {
-                power: self.ev_power.map(Kw::new),
-                offered: self.ev_offered.map(Ampere::new),
-                max: self.ev_max.map(Ampere::new),
-                limit: self.ev_limit.map(Ampere::new),
-                overridden,
-            }),
+            devices: Vec::new(),
         })
     }
 }
 
-struct ZoneSampleRow {
+struct DeviceSampleRow {
     at: i64,
-    zone: String,
+    device: String,
+    kind: String,
     base: Option<f64>,
     reported: Option<f64>,
     decision: Option<f64>,
     power: Option<f64>,
+    offered: Option<f64>,
+    max: Option<f64>,
+    limit: Option<f64>,
     shed: bool,
     overridden: bool,
 }
 
-impl ZoneSampleRow {
+impl DeviceSampleRow {
     fn read(r: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             at: r.get(0)?,
-            zone: r.get(1)?,
-            base: r.get(2)?,
-            reported: r.get(3)?,
-            decision: r.get(4)?,
-            power: r.get(5)?,
-            shed: r.get(6)?,
-            overridden: r.get(7)?,
+            device: r.get(1)?,
+            kind: r.get(2)?,
+            base: r.get(3)?,
+            reported: r.get(4)?,
+            decision: r.get(5)?,
+            power: r.get(6)?,
+            offered: r.get(7)?,
+            max: r.get(8)?,
+            limit: r.get(9)?,
+            shed: r.get(10)?,
+            overridden: r.get(11)?,
         })
     }
 
-    fn into_zone_sample(self) -> Result<(i64, FloorSample), StoreError> {
-        Ok((
-            self.at,
-            FloorSample {
-                id: zone_id(&self.zone)?,
+    fn into_device_sample(self) -> Result<(i64, DeviceSample), StoreError> {
+        let detail = match self.kind.as_str() {
+            "floor" => SampleDetail::Floor(FloorSample {
                 base: self.base.map(Celsius::new),
                 reported: self.reported.map(Celsius::new),
                 decision: self.decision.map(Celsius::new),
                 power: self.power.map(Kw::new),
                 shed: self.shed,
                 overridden: self.overridden,
+            }),
+            "ev_charger" => SampleDetail::Charger(ChargerSample {
+                power: self.power.map(Kw::new),
+                offered: self.offered.map(Ampere::new),
+                max: self.max.map(Ampere::new),
+                limit: self.limit.map(Ampere::new),
+                overridden: self.overridden,
+            }),
+            other => return Err(StoreError::Corrupt(format!("device kind {other:?}"))),
+        };
+        Ok((
+            self.at,
+            DeviceSample {
+                id: device_id(&self.device)?,
+                detail,
             },
         ))
     }
 }
 
-/// Adds a zone's part to the sample taken at `at` (`samples` is sorted by time).
-fn attach(samples: &mut [Sample], at: i64, zone: FloorSample) -> Result<(), StoreError> {
+/// Adds a device's part to the sample taken at `at` (`samples` is sorted by time).
+fn attach(samples: &mut [Sample], at: i64, device: DeviceSample) -> Result<(), StoreError> {
     let i = samples
         .binary_search_by_key(&at, |s| s.at.as_second())
-        .map_err(|_| StoreError::Corrupt(format!("zone sample at {at} has no sample")))?;
-    samples[i].zones.push(zone);
+        .map_err(|_| StoreError::Corrupt(format!("device sample at {at} has no sample")))?;
+    samples[i].devices.push(device);
     Ok(())
 }
 
-fn read_zone_hour(r: &Row<'_>) -> rusqlite::Result<(String, i64, f64)> {
+fn read_device_hour(r: &Row<'_>) -> rusqlite::Result<(String, i64, f64)> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
 }
 
@@ -766,7 +941,8 @@ fn set_setting(tx: &Transaction<'_>, key: &str, value: &str) -> Result<(), Store
     Ok(())
 }
 
-/// Parses `"<amps> <at> <until>"` (seconds since the epoch).
+/// Parses the pre-migration-4 `charger_write` setting, `"<amps> <at> <until>"` (seconds
+/// since the epoch).
 fn charger_write(s: &str) -> Result<ChargerWriteRecord, StoreError> {
     let corrupt = || StoreError::Corrupt(format!("charger write {s:?}"));
     let mut parts = s.split(' ');
@@ -785,11 +961,16 @@ fn charger_write(s: &str) -> Result<ChargerWriteRecord, StoreError> {
     })
 }
 
-fn read_setting(r: &Row<'_>) -> rusqlite::Result<(String, String)> {
-    Ok((r.get(0)?, r.get(1)?))
+/// Parses the pre-migration-4 `charger_shed_allowed` setting.
+fn flag(s: &str) -> Result<bool, StoreError> {
+    match s {
+        "1" => Ok(true),
+        "0" => Ok(false),
+        other => Err(StoreError::Corrupt(format!("flag {other:?}"))),
+    }
 }
 
-fn zone_id(s: &str) -> Result<DeviceId, StoreError> {
+fn device_id(s: &str) -> Result<DeviceId, StoreError> {
     DeviceId::new(s).map_err(|e| StoreError::Corrupt(e.to_string()))
 }
 
@@ -1125,7 +1306,7 @@ mod tests {
         assert_eq!(recent[1]["kind"]["event"]["type"], "charger_release");
         let kinds: Vec<String> = s
             .conn
-            .prepare("SELECT kind || ':' || coalesce(zone, '-') FROM events ORDER BY id")
+            .prepare("SELECT kind || ':' || coalesce(device, '-') FROM events ORDER BY id")
             .unwrap()
             .query_map([], |r| r.get(0))
             .unwrap()
@@ -1154,7 +1335,8 @@ mod tests {
         let mut s = SqliteStore::open_in_memory().unwrap();
         s.apply(&outputs()).unwrap();
         assert_eq!(
-            s.zone_hours(ts(SINCE), ts("2026-11-16T00:00:00Z")).unwrap(),
+            s.device_hours(ts(SINCE), ts("2026-11-16T00:00:00Z"))
+                .unwrap(),
             [(
                 zone("bathroom"),
                 hour("2026-11-15T17:00:00Z"),
@@ -1162,7 +1344,8 @@ mod tests {
             )]
         );
         assert_eq!(
-            s.zone_hours(ts(SINCE), ts("2026-11-15T17:00:00Z")).unwrap(),
+            s.device_hours(ts(SINCE), ts("2026-11-15T17:00:00Z"))
+                .unwrap(),
             []
         );
     }
@@ -1255,11 +1438,252 @@ mod tests {
             tx.commit().unwrap();
         }
         let s = SqliteStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 3);
+        assert_eq!(s.schema_version().unwrap(), 4);
         let samples = s.samples(Timestamp::MIN, Timestamp::MAX).unwrap();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].power, Some(Kw::new(6.1)));
-        assert_eq!(samples[0].charger, None);
+        assert_eq!(samples[0].devices, []);
+    }
+
+    /// A version 3 database (before the device list) with a little of everything, in the
+    /// old shapes.
+    fn v3_database(path: &Path) {
+        let mut conn = Connection::open(path).unwrap();
+        let tx = conn.transaction().unwrap();
+        tx.execute_batch(
+            "CREATE TABLE schema_version (version INTEGER NOT NULL);
+             INSERT INTO schema_version VALUES (3);",
+        )
+        .unwrap();
+        for sql in &MIGRATIONS[..3] {
+            tx.execute_batch(sql).unwrap();
+        }
+        let old_events = [
+            (
+                "shed",
+                Some("bathroom"),
+                r#"{"at":"2026-11-15T17:20:00Z","mode":"observe","kind":{"type":"guard","event":{"type":"shed","zone":"bathroom","load":{"value":1.5,"unit":"kW"},"projected":{"value":5.2,"unit":"kWh"},"limit":{"value":4.7,"unit":"kWh"}}}}"#,
+            ),
+            (
+                "override",
+                Some("hallway"),
+                r#"{"at":"2026-11-15T17:21:00Z","mode":"active","kind":{"type":"override","zone":"hallway","setpoint":{"value":24.0,"unit":"°C"},"until":"2026-11-15T19:00:00Z"}}"#,
+            ),
+            (
+                "charger_limit",
+                None,
+                r#"{"at":"2026-11-15T17:22:00Z","mode":"observe","kind":{"type":"guard","event":{"type":"charger_limit","current":{"value":7.0,"unit":"A"},"saving":{"value":1.8,"unit":"kW"},"projected":{"value":5.5,"unit":"kWh"},"limit":{"value":4.7,"unit":"kWh"}}}}"#,
+            ),
+            (
+                "charger_override",
+                None,
+                r#"{"at":"2026-11-15T17:23:00Z","mode":"active","kind":{"type":"charger_override","current":{"value":8.0,"unit":"A"},"until":"2026-11-15T19:23:00Z"}}"#,
+            ),
+            (
+                "mode_changed",
+                None,
+                r#"{"at":"2026-11-15T17:24:00Z","mode":"active","kind":{"type":"mode_changed","from":"observe","to":"active"}}"#,
+            ),
+        ];
+        for (kind, zone, json) in old_events {
+            tx.execute(
+                "INSERT INTO events (at, kind, zone, json) VALUES (1794763200, ?1, ?2, ?3)",
+                params![kind, zone, json],
+            )
+            .unwrap();
+        }
+        tx.execute_batch(
+            "INSERT INTO hourly_energy VALUES (1794758400, 4.2, 'measured'), (1794762000, 3.9, 'interpolated');
+             INSERT INTO zones VALUES ('bathroom', 26.5, 22.5, 1794763200, 1.45, 0, 27.0, 1794770400);
+             INSERT INTO zones (zone, base) VALUES ('hallway', 22.0);
+             INSERT INTO zone_hourly_energy VALUES ('bathroom', 1794758400, 1.2);
+             INSERT INTO settings VALUES ('mode', 'active'), ('charger_write', '7 1794763200 1794763800'),
+                 ('charger_shed_allowed', '0');
+             INSERT INTO samples VALUES (1794763200, 'observe', 'shedding', 6.1, 1.5, 5.2, 5, 4.7, 2.3, 10, 15, 10, 1);
+             INSERT INTO samples VALUES (1794763260, 'observe', 'idle', 3.0, 1.6, 4.0, 5, 4.7, NULL, NULL, NULL, NULL, NULL);
+             INSERT INTO zone_samples VALUES (1794763200, 'bathroom', 0, 26.5, 22.5, 22.5, 1.4, 1, 0);
+             INSERT INTO zone_samples VALUES (1794763260, 'bathroom', 0, 26.5, 26.5, 26.5, 1.4, 0, 0);",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    /// Migration 4 keeps every floor's state and history under the same ids, renames the
+    /// events' `zone`, and the adoption step gives the charger's data to the configured id.
+    #[test]
+    fn migration_4_and_the_charger_adoption() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v3.db");
+        v3_database(&path);
+        let mut s = SqliteStore::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), 4);
+        // Without a charger configured, its old data waits.
+        assert_eq!(s.adopt_charger(None).unwrap(), Adopted::default());
+        let car = zone("car");
+        assert_eq!(
+            s.adopt_charger(Some(&car)).unwrap(),
+            Adopted {
+                samples: 1,
+                events: 2,
+                settings: 2,
+            }
+        );
+        assert_eq!(s.adopt_charger(Some(&car)).unwrap(), Adopted::default());
+
+        let state = s.load(ts(SINCE)).unwrap();
+        assert_eq!(state.mode, Some(Mode::Active));
+        assert_eq!(state.hours.len(), 2);
+        assert_eq!(
+            state.devices[&zone("bathroom")],
+            PersistedDevice {
+                base: Some(Celsius::new(26.5)),
+                last_write: Some((Celsius::new(22.5), ts("2026-11-15T17:20:00Z"))),
+                heating_kw: Some(Kw::new(1.45)),
+                shed_allowed: Some(false),
+                manual: Some(Override {
+                    value: Celsius::new(27.0),
+                    until: ts("2026-11-15T19:20:00Z"),
+                }),
+                charger_write: None,
+            }
+        );
+        assert_eq!(
+            state.devices[&zone("hallway")].base,
+            Some(Celsius::new(22.0))
+        );
+        assert_eq!(
+            state.devices[&car],
+            PersistedDevice {
+                shed_allowed: Some(false),
+                charger_write: Some(ChargerWriteRecord {
+                    current: Ampere::new(7.0),
+                    at: ts("2026-11-15T17:20:00Z"),
+                    until: ts("2026-11-15T17:30:00Z"),
+                }),
+                ..PersistedDevice::default()
+            }
+        );
+        assert_eq!(
+            s.device_hours(Timestamp::MIN, Timestamp::MAX).unwrap(),
+            [(
+                zone("bathroom"),
+                hour("2026-11-15T16:00:00Z"),
+                Kwh::new(1.2)
+            )]
+        );
+
+        let samples = s.samples(Timestamp::MIN, Timestamp::MAX).unwrap();
+        assert_eq!(samples.len(), 2);
+        assert_eq!(
+            samples[0].devices,
+            [
+                DeviceSample {
+                    id: zone("bathroom"),
+                    detail: SampleDetail::Floor(FloorSample {
+                        base: Some(Celsius::new(26.5)),
+                        reported: Some(Celsius::new(22.5)),
+                        decision: Some(Celsius::new(22.5)),
+                        power: Some(Kw::new(1.4)),
+                        shed: true,
+                        overridden: false,
+                    }),
+                },
+                DeviceSample {
+                    id: car.clone(),
+                    detail: SampleDetail::Charger(ChargerSample {
+                        power: Some(Kw::new(2.3)),
+                        offered: Some(Ampere::new(10.0)),
+                        max: Some(Ampere::new(15.0)),
+                        limit: Some(Ampere::new(10.0)),
+                        overridden: true,
+                    }),
+                },
+            ]
+        );
+        assert_eq!(samples[1].devices.len(), 1, "no charger in that minute");
+
+        assert_migrated_events(&s, &car);
+    }
+
+    /// After migration 4 and the adoption, every event reads as the engine writes it now.
+    fn assert_migrated_events(s: &SqliteStore, car: &DeviceId) {
+        let at = ts("2026-11-15T17:20:00Z");
+        let expected: Vec<serde_json::Value> = [
+            Event {
+                at,
+                mode: Mode::Observe,
+                kind: EventKind::Guard {
+                    event: GuardEvent::Shed {
+                        device: zone("bathroom"),
+                        load: Kw::new(1.5),
+                        projected: Kwh::new(5.2),
+                        limit: Kwh::new(4.7),
+                    },
+                },
+            },
+            Event {
+                at: ts("2026-11-15T17:21:00Z"),
+                mode: Mode::Active,
+                kind: EventKind::Override {
+                    device: zone("hallway"),
+                    value: Celsius::new(24.0),
+                    until: ts("2026-11-15T19:00:00Z"),
+                },
+            },
+            Event {
+                at: ts("2026-11-15T17:22:00Z"),
+                mode: Mode::Observe,
+                kind: EventKind::Guard {
+                    event: GuardEvent::ChargerLimit {
+                        device: car.clone(),
+                        current: Ampere::new(7.0),
+                        saving: Kw::new(1.8),
+                        projected: Kwh::new(5.5),
+                        limit: Kwh::new(4.7),
+                    },
+                },
+            },
+            Event {
+                at: ts("2026-11-15T17:23:00Z"),
+                mode: Mode::Active,
+                kind: EventKind::ChargerOverride {
+                    device: car.clone(),
+                    current: Ampere::new(8.0),
+                    until: ts("2026-11-15T19:23:00Z"),
+                },
+            },
+            Event {
+                at: ts("2026-11-15T17:24:00Z"),
+                mode: Mode::Active,
+                kind: EventKind::ModeChanged {
+                    from: Mode::Observe,
+                    to: Mode::Active,
+                },
+            },
+        ]
+        .iter()
+        .rev()
+        .map(|e| serde_json::to_value(e).unwrap())
+        .collect();
+        assert_eq!(s.events(None, 100).unwrap(), expected);
+        let indexed: Vec<String> = s
+            .conn
+            .prepare("SELECT kind || ':' || coalesce(device, '-') FROM events ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            indexed,
+            [
+                "shed:bathroom",
+                "override:hallway",
+                "charger_limit:car",
+                "charger_override:car",
+                "mode_changed:-"
+            ]
+        );
     }
 
     fn publish(s: &mut SqliteStore, statuses: &[Status]) {
@@ -1297,9 +1721,9 @@ mod tests {
         );
         let samples = s.samples(Timestamp::MIN, Timestamp::MAX).unwrap();
         assert_eq!(samples, [Sample::of(&first), Sample::of(&later)]);
-        assert_eq!(samples[0].charger, None, "no charger configured");
+        assert_eq!(samples[0].chargers().count(), 0, "no charger configured");
         assert_eq!(
-            samples[1].charger,
+            samples[1].chargers().next().map(|(_, c)| *c),
             Some(ChargerSample {
                 power: Some(Kw::new(2.3)),
                 offered: Some(Ampere::new(10.0)),
@@ -1309,7 +1733,7 @@ mod tests {
             })
         );
         assert_eq!(
-            samples[1].zones[0].id,
+            samples[1].devices[0].id,
             zone("basement"),
             "status order kept"
         );
@@ -1357,9 +1781,9 @@ mod tests {
         );
         let zones: i64 = s
             .conn
-            .query_row("SELECT count(*) FROM zone_samples", [], |r| r.get(0))
+            .query_row("SELECT count(*) FROM device_samples", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(zones, 6, "zone parts are pruned with their samples");
+        assert_eq!(zones, 6, "device parts are pruned with their samples");
     }
 
     #[test]
@@ -1418,11 +1842,11 @@ mod tests {
         let path = dir.path().join("eb.db");
         {
             let mut s = SqliteStore::open(&path).unwrap();
-            assert_eq!(s.schema_version().unwrap(), 3);
+            assert_eq!(s.schema_version().unwrap(), 4);
             s.apply(&outputs()).unwrap();
         }
         let s = SqliteStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 3);
+        assert_eq!(s.schema_version().unwrap(), 4);
         assert_eq!(s.load(ts(SINCE)).unwrap(), expected(ts(SINCE)));
     }
 
@@ -1438,7 +1862,7 @@ mod tests {
         let err = SqliteStore::open(&path).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "database schema version 99 is newer than this build knows (3)"
+            "database schema version 99 is newer than this build knows (4)"
         );
     }
 
@@ -1450,28 +1874,66 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_charger_settings_are_reported() {
+    fn corrupt_legacy_charger_settings_are_reported_on_adoption() {
+        let car = zone("car");
         let corrupt = |sql: &str| {
-            let s = SqliteStore::open_in_memory().unwrap();
+            let mut s = SqliteStore::open_in_memory().unwrap();
             s.conn.execute_batch(sql).unwrap();
-            s.load(ts(SINCE)).unwrap_err().to_string()
+            s.adopt_charger(Some(&car)).unwrap_err().to_string()
         };
         for bad in ["", "7 1", "7 1 2 3", "x 1 2", "7 x 2", "7 1 x"] {
             assert_eq!(
                 corrupt(&format!(
-                    "INSERT INTO settings VALUES ('charger_write:car', '{bad}')"
+                    "INSERT INTO settings VALUES ('charger_write', '{bad}')"
                 )),
                 format!("corrupt store: charger write {bad:?}")
             );
         }
         assert!(
-            corrupt("INSERT INTO settings VALUES ('charger_write:car', '7 1 9223372036854775807')")
+            corrupt("INSERT INTO settings VALUES ('charger_write', '7 1 9223372036854775807')")
                 .starts_with("corrupt store: timestamp")
         );
-        assert!(
-            corrupt("INSERT INTO settings VALUES ('charger_write:Car', '7 1 2')")
-                .starts_with("corrupt store: device id")
+        assert_eq!(
+            corrupt("INSERT INTO settings VALUES ('charger_shed_allowed', 'yes')"),
+            "corrupt store: flag \"yes\""
         );
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.conn
+            .execute_batch("INSERT INTO devices (device, charger_current, charger_at, charger_until) VALUES ('car', 7, 1, 9223372036854775807)")
+            .unwrap();
+        assert!(
+            s.load(ts(SINCE))
+                .unwrap_err()
+                .to_string()
+                .starts_with("corrupt store: timestamp")
+        );
+        // A broken database fails at every step.
+        for table in [
+            "legacy_charger_samples",
+            "device_samples",
+            "events",
+            "settings",
+        ] {
+            let mut s = SqliteStore::open_in_memory().unwrap();
+            s.conn
+                .execute_batch(&format!("DROP TABLE {table}"))
+                .unwrap();
+            assert!(s.adopt_charger(Some(&car)).is_err(), "{table}");
+        }
+        let mut s = SqliteStore::open_in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "INSERT INTO settings VALUES ('charger_shed_allowed', '1'); DROP TABLE devices",
+            )
+            .unwrap();
+        assert!(s.adopt_charger(Some(&car)).is_err());
+        let mut s = SqliteStore::open_in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "INSERT INTO settings VALUES ('charger_write', '7 1 2'); DROP TABLE devices",
+            )
+            .unwrap();
+        assert!(s.adopt_charger(Some(&car)).is_err());
     }
 
     #[test]
@@ -1490,16 +1952,16 @@ mod tests {
             "corrupt store: mode \"turbo\""
         );
         assert!(
-            corrupt("INSERT INTO zones (zone) VALUES ('Bad Zone')")
+            corrupt("INSERT INTO devices (device) VALUES ('Bad Zone')")
                 .starts_with("corrupt store: device id")
         );
-        assert!(corrupt("INSERT INTO zones (zone, last_write, last_write_at) VALUES ('bathroom', 1, 9223372036854775807)")
+        assert!(corrupt("INSERT INTO devices (device, last_write, last_write_at) VALUES ('bathroom', 1, 9223372036854775807)")
             .starts_with("corrupt store: timestamp"));
         assert!(
             corrupt("INSERT INTO hourly_energy VALUES (9223372036854775807, 1.0, 'measured')")
                 .starts_with("corrupt store: timestamp")
         );
-        assert!(corrupt("INSERT INTO zones (zone, override_value, override_until) VALUES ('bathroom', 1, 9223372036854775807)")
+        assert!(corrupt("INSERT INTO devices (device, override_value, override_until) VALUES ('bathroom', 1, 9223372036854775807)")
             .starts_with("corrupt store: timestamp"));
         assert!(
             corrupt("INSERT INTO hourly_energy VALUES (1794848400, 'x', 'measured')")
@@ -1517,9 +1979,9 @@ mod tests {
                 .starts_with("corrupt store: event json")
         );
         s.conn
-            .execute_batch("INSERT INTO zone_hourly_energy VALUES ('Bad Zone', 1794848400, 1.0)")
+            .execute_batch("INSERT INTO device_hourly_energy VALUES ('Bad Zone', 1794848400, 1.0)")
             .unwrap();
-        assert!(s.zone_hours(Timestamp::MIN, Timestamp::MAX).is_err());
+        assert!(s.device_hours(Timestamp::MIN, Timestamp::MAX).is_err());
         s.conn
             .execute_batch("INSERT INTO hourly_energy VALUES (1794848400, 1.0, 'guessed')")
             .unwrap();
@@ -1534,7 +1996,7 @@ mod tests {
         };
         let sample = |mode: &str, guard: &str| {
             format!(
-                "INSERT INTO samples VALUES (1794848400, '{mode}', '{guard}', NULL, 1, NULL, 5, 4.7, NULL, NULL, NULL, NULL, NULL);"
+                "INSERT INTO samples VALUES (1794848400, '{mode}', '{guard}', NULL, 1, NULL, 5, 4.7);"
             )
         };
         assert_eq!(
@@ -1546,24 +2008,31 @@ mod tests {
             "corrupt store: guard \"busy\""
         );
         assert!(corrupt_sample(&format!(
-            "{} INSERT INTO zone_samples VALUES (1794848400, 'Bad Zone', 0, NULL, NULL, NULL, NULL, 0, 0)",
+            "{} INSERT INTO device_samples VALUES (1794848400, 'Bad Zone', 0, 'floor', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0)",
             sample("observe", "idle")
         ))
         .starts_with("corrupt store: device id"));
         assert_eq!(
             corrupt_sample(&format!(
-                "{} INSERT INTO zone_samples VALUES (1794848460, 'bathroom', 0, NULL, NULL, NULL, NULL, 0, 0)",
+                "{} INSERT INTO device_samples VALUES (1794848460, 'bathroom', 0, 'floor', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0)",
                 sample("observe", "idle")
             )),
-            "corrupt store: zone sample at 1794848460 has no sample"
+            "corrupt store: device sample at 1794848460 has no sample"
+        );
+        assert_eq!(
+            corrupt_sample(&format!(
+                "{} INSERT INTO device_samples VALUES (1794848400, 'bathroom', 0, 'sauna', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0)",
+                sample("observe", "idle")
+            )),
+            "corrupt store: device kind \"sauna\""
         );
         assert!(corrupt_sample(&format!(
-            "{} INSERT INTO zone_samples VALUES (1794848400, 'bathroom', 0, 'x', NULL, NULL, NULL, 0, 0)",
+            "{} INSERT INTO device_samples VALUES (1794848400, 'bathroom', 0, 'floor', 'x', NULL, NULL, NULL, NULL, NULL, NULL, 0, 0)",
             sample("observe", "idle")
         ))
         .starts_with("sqlite: "));
         assert!(corrupt_sample(
-            "INSERT INTO samples VALUES (1794848400, 'observe', 'idle', NULL, 'x', NULL, 5, 4.7, NULL, NULL, NULL, NULL, NULL)"
+            "INSERT INTO samples VALUES (1794848400, 'observe', 'idle', NULL, 'x', NULL, 5, 4.7)"
         )
         .starts_with("sqlite: "));
     }
@@ -1578,13 +2047,18 @@ mod tests {
                 .to_string()
                 .starts_with("sqlite: ")
         );
-        // Only the zones table missing: load fails at that step.
+        // Only the devices table missing: load fails at that step.
         let s = SqliteStore::open_in_memory().unwrap();
-        s.conn.execute_batch("DROP TABLE zones").unwrap();
-        assert!(s.load(ts(SINCE)).unwrap_err().to_string().contains("zones"));
+        s.conn.execute_batch("DROP TABLE devices").unwrap();
+        assert!(
+            s.load(ts(SINCE))
+                .unwrap_err()
+                .to_string()
+                .contains("devices")
+        );
         // A dropped table makes every statement fail.
         let mut s = SqliteStore::open_in_memory().unwrap();
-        s.conn.execute_batch("DROP TABLE zones; DROP TABLE events; DROP TABLE zone_hourly_energy; DROP TABLE hourly_energy; DROP TABLE settings").unwrap();
+        s.conn.execute_batch("DROP TABLE devices; DROP TABLE events; DROP TABLE device_hourly_energy; DROP TABLE hourly_energy; DROP TABLE settings").unwrap();
         for o in outputs() {
             let ignored = matches!(
                 o,
@@ -1605,7 +2079,7 @@ mod tests {
         );
         assert!(s.load(ts(SINCE)).is_err());
         assert!(s.events(None, 1).is_err());
-        assert!(s.zone_hours(Timestamp::MIN, Timestamp::MAX).is_err());
+        assert!(s.device_hours(Timestamp::MIN, Timestamp::MAX).is_err());
         assert!(s.hours(Timestamp::MIN, Timestamp::MAX).is_err());
         assert!(s.events_between(Timestamp::MIN, Timestamp::MAX, 1).is_err());
         assert!(s.prune_events(ts(SINCE)).is_err());
@@ -1624,12 +2098,15 @@ mod tests {
         };
         let st = status("2026-11-15T17:20:00Z");
         assert_eq!(failing("DROP TABLE samples", st.clone()), (true, true));
-        assert_eq!(failing("DROP TABLE zone_samples", st.clone()), (true, true));
+        assert_eq!(
+            failing("DROP TABLE device_samples", st.clone()),
+            (true, true)
+        );
         // Without zones the insert succeeds and pruning trips over the missing table.
         let no_zones = Status {
             devices: vec![],
             ..st
         };
-        assert_eq!(failing("DROP TABLE zone_samples", no_zones), (true, true));
+        assert_eq!(failing("DROP TABLE device_samples", no_zones), (true, true));
     }
 }

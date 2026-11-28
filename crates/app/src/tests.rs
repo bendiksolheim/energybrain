@@ -293,7 +293,7 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     // sheds Bathroom on paper only (status topics, no write).
     world.send("tibber", fixture("kaifa_ma304h3e_list1")).await;
     world.expect("energybrain/peakguard/active", "1").await;
-    world.expect("energybrain/zone/bathroom/shed", "1").await;
+    world.expect("energybrain/device/bathroom/shed", "1").await;
     // Going active makes it real.
     // (The write comes before the status publish within one tick.)
     world.send("energybrain/mode/set", "active").await;
@@ -515,7 +515,7 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     )
     .unwrap();
     cfg.engine.devices = ev.engine.devices.clone();
-    cfg.topics.ev = ev.topics.ev.clone();
+    cfg.topics.sheddable = ev.topics.sheddable.clone();
     let link = energybrain_easee::Link::with_timing(
         ev.easee.unwrap(),
         energybrain_easee::Timing {
@@ -535,10 +535,12 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
 
     let mut world = World::connect(mqtt_port).await;
     world.expect("energybrain/mode", "observe").await;
-    world.expect("energybrain/ev/shed_allowed", "1").await;
+    world
+        .expect("energybrain/device/car/shed_allowed", "1")
+        .await;
     // 6.4 kW from the meter with the car at 15 A: observe mode limits the charger on paper.
     world.send("tibber", fixture("kaifa_ma304h3e_list1")).await;
-    world.expect("energybrain/ev/limited", "1").await;
+    world.expect("energybrain/device/car/shed", "1").await;
     assert!(
         commands.lock().unwrap().is_empty(),
         "observe writes nothing"
@@ -568,8 +570,12 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     );
 
     // Switching limiting off in HomeKit releases it; stopping then writes nothing more.
-    world.send("energybrain/ev/shed_allowed/set", "0").await;
-    world.expect("energybrain/ev/shed_allowed", "0").await;
+    world
+        .send("energybrain/device/car/shed_allowed/set", "0")
+        .await;
+    world
+        .expect("energybrain/device/car/shed_allowed", "0")
+        .await;
     stop.send(()).unwrap();
     timeout(Duration::from_secs(15), service)
         .await

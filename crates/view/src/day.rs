@@ -444,14 +444,14 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
 mod tests {
     use energybrain_core::guard::{GuardEvent, ReleaseReason};
     use energybrain_core::ids::DeviceId;
-    use energybrain_core::io::ChargerSample;
+    use energybrain_core::io::{ChargerSample, FloorSample};
     use energybrain_core::io::{Event, EventKind};
     use energybrain_core::mode::Mode;
     use energybrain_core::units::{Ampere, Celsius, Kw};
     use jiff::civil::date;
 
     use super::*;
-    use crate::history::fixtures::{day_history, site, ts};
+    use crate::history::fixtures::{self, day_history, site, ts};
     use crate::history::{day_range, day_view};
 
     fn page_of(d: jiff::civil::Date, history: crate::history::History) -> DayPage {
@@ -474,8 +474,17 @@ mod tests {
     #[test]
     fn a_zone_heats_while_it_draws_more_than_the_threshold() {
         let mut history = day_history();
-        history.samples[1].zones[0].power = Some(Kw::new(0.05));
-        history.samples[2].zones[0].power = None;
+        let bathroom = |power: Option<f64>| {
+            fixtures::floor_sample(
+                "bathroom",
+                FloorSample {
+                    power: power.map(Kw::new),
+                    ..fixtures::bathroom(true)
+                },
+            )
+        };
+        history.samples[1].devices[0] = bathroom(Some(0.05));
+        history.samples[2].devices[0] = bathroom(None);
         let page = page_of(date(2026, 11, 15), history);
         let zone = &page.zones[0];
         assert_eq!(zone.name, "Bathroom");
@@ -519,13 +528,16 @@ mod tests {
     #[test]
     fn the_charger_gets_its_samples() {
         let mut h = day_history();
-        h.samples[0].charger = Some(ChargerSample {
-            power: Some(Kw::new(2.3)),
-            offered: Some(Ampere::new(10.0)),
-            max: Some(Ampere::new(16.0)),
-            limit: Some(Ampere::new(10.0)),
-            overridden: true,
-        });
+        h.samples[0].devices.push(fixtures::charger_sample(
+            "car",
+            ChargerSample {
+                power: Some(Kw::new(2.3)),
+                offered: Some(Ampere::new(10.0)),
+                max: Some(Ampere::new(16.0)),
+                limit: Some(Ampere::new(10.0)),
+                overridden: true,
+            },
+        ));
         let ev = page_of(date(2026, 11, 15), h).ev.unwrap();
         assert_eq!(ev.offered[0], Some(10.0));
         assert_eq!(ev.overridden, [true, false, false, false, false]);

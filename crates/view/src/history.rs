@@ -447,7 +447,7 @@ fn sample_columns(site: &Site, samples: &[Sample]) -> SampleColumns {
         .map(|(id, name)| {
             let parts: Vec<Option<&FloorSample>> = rows
                 .iter()
-                .map(|(_, s)| s.and_then(|s| s.zones.iter().find(|z| &z.id == id)))
+                .map(|(_, s)| s.and_then(|s| s.floors().find(|(z, _)| *z == id).map(|(_, f)| f)))
                 .collect();
             let col = |unit, f: &dyn Fn(&FloorSample) -> Option<f64>| {
                 Series::new(unit, parts.iter().map(|z| z.and_then(f)))
@@ -482,7 +482,7 @@ fn sample_columns(site: &Site, samples: &[Sample]) -> SampleColumns {
 fn ev_columns(site: &Site, rows: &[(Timestamp, Option<&Sample>)]) -> Option<EvColumns> {
     let parts: Vec<Option<(&Sample, &ChargerSample)>> = rows
         .iter()
-        .map(|(_, s)| s.and_then(|s| s.charger.as_ref().map(|c| (s, c))))
+        .map(|(_, s)| s.and_then(|s| s.chargers().next().map(|(_, c)| (s, c))))
         .collect();
     if parts.iter().all(Option::is_none) {
         return None;
@@ -505,10 +505,9 @@ fn ev_columns(site: &Site, rows: &[(Timestamp, Option<&Sample>)]) -> Option<EvCo
 
 /// The configured zones' power in `s` added up, if any of them has reported.
 fn floors(site: &Site, s: &Sample) -> Option<f64> {
-    s.zones
-        .iter()
-        .filter(|z| site.zones.iter().any(|(id, _)| *id == z.id))
-        .filter_map(|z| z.power.map(Kw::value))
+    s.floors()
+        .filter(|(z, _)| site.zones.iter().any(|(id, _)| id == *z))
+        .filter_map(|(_, z)| z.power.map(Kw::value))
         .reduce(|a, b| a + b)
 }
 
@@ -583,13 +582,14 @@ pub fn month_view(
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::unwrap_used, clippy::missing_panics_doc)]
 pub mod fixtures {
+    use energybrain_core::io::{DeviceSample, SampleDetail};
     use energybrain_core::tariff::Step;
     use energybrain_core::units::Kr;
     use jiff::tz::TimeZone;
 
     use super::{
-        CapacityTariff, Celsius, DeviceId, FloorSample, GuardStatus, History, HourEnergy,
-        HourStart, Kw, Kwh, LocalCalendar, Mode, Quality, Sample, Site, Timestamp,
+        CapacityTariff, Celsius, ChargerSample, DeviceId, FloorSample, GuardStatus, History,
+        HourEnergy, HourStart, Kw, Kwh, LocalCalendar, Mode, Quality, Sample, Site, Timestamp,
     };
 
     pub fn ts(s: &str) -> Timestamp {
@@ -642,28 +642,47 @@ pub mod fixtures {
             projected: Some(Kwh::new(5.2)),
             allowed: Kwh::new(5.0),
             limit: Kwh::new(4.7),
-            zones: vec![
-                FloorSample {
-                    id: id("bathroom"),
-                    base: Some(Celsius::new(26.5)),
-                    reported: Some(Celsius::new(if shed { 22.5 } else { 26.5 })),
-                    decision: Some(Celsius::new(if shed { 22.5 } else { 26.5 })),
-                    power: Some(Kw::new(1.4)),
-                    shed,
-                    overridden: false,
-                },
+            devices: vec![
+                floor_sample("bathroom", bathroom(shed)),
                 // A zone that is not configured any more: ignored.
-                FloorSample {
-                    id: id("gone"),
-                    base: None,
-                    reported: None,
-                    decision: None,
-                    power: None,
-                    shed: false,
-                    overridden: true,
-                },
+                floor_sample(
+                    "gone",
+                    FloorSample {
+                        base: None,
+                        reported: None,
+                        decision: None,
+                        power: None,
+                        shed: false,
+                        overridden: true,
+                    },
+                ),
             ],
-            charger: None,
+        }
+    }
+
+    /// Bathroom's part of a sample, shed or not.
+    pub fn bathroom(shed: bool) -> FloorSample {
+        FloorSample {
+            base: Some(Celsius::new(26.5)),
+            reported: Some(Celsius::new(if shed { 22.5 } else { 26.5 })),
+            decision: Some(Celsius::new(if shed { 22.5 } else { 26.5 })),
+            power: Some(Kw::new(1.4)),
+            shed,
+            overridden: false,
+        }
+    }
+
+    pub fn floor_sample(device: &str, f: FloorSample) -> DeviceSample {
+        DeviceSample {
+            id: id(device),
+            detail: SampleDetail::Floor(f),
+        }
+    }
+
+    pub fn charger_sample(device: &str, c: ChargerSample) -> DeviceSample {
+        DeviceSample {
+            id: id(device),
+            detail: SampleDetail::Charger(c),
         }
     }
 
@@ -907,16 +926,24 @@ mod tests {
     #[test]
     fn floors_add_up_the_configured_zones_that_reported() {
         let mut s = sample("2026-11-15T17:00:00Z", 1.0, false);
-        let mut basement = s.zones[0].clone();
-        basement.id = id("basement");
-        basement.power = Some(Kw::new(0.5));
-        s.zones.push(basement);
+        s.devices.push(floor_sample(
+            "basement",
+            FloorSample {
+                power: Some(Kw::new(0.5)),
+                ..bathroom(false)
+            },
+        ));
         assert_eq!(
             floors(&site(), &s),
             Some(1.9),
             "bathroom 1.4 + basement 0.5, not the unknown zone"
         );
-        s.zones.iter_mut().for_each(|z| z.power = None);
+        for d in &mut s.devices {
+            d.detail = energybrain_core::io::SampleDetail::Floor(FloorSample {
+                power: None,
+                ..bathroom(false)
+            });
+        }
         assert_eq!(floors(&site(), &s), None);
     }
 
@@ -936,11 +963,15 @@ mod tests {
             sample("2026-11-15T17:00:00Z", 0.1, true),
             sample("2026-11-15T17:10:00Z", 1.0, false),
         ];
-        samples[1].charger = Some(ev(Some(2.3), Some(9.0), false));
+        samples[1]
+            .devices
+            .push(charger_sample("car", ev(Some(2.3), Some(9.0), false)));
         // A stale reading: no power, so nothing to stack.
-        samples[2].charger = Some(ev(None, Some(0.0), false));
-        samples[3].charger = Some(ev(Some(1.4), None, true));
-        samples[3].zones.iter_mut().for_each(|z| z.power = None);
+        samples[2]
+            .devices
+            .push(charger_sample("car", ev(None, Some(0.0), false)));
+        // No floor reported.
+        samples[3].devices = vec![charger_sample("car", ev(Some(1.4), None, true))];
         let view = view_of_day(
             date(2026, 11, 15),
             History {

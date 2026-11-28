@@ -351,3 +351,15 @@ keep it up to date if a decision changes.
   `device[i].key` / `device[i].<driver>.key`. A second `ev_charger` is rejected at
   `device[i].kind` (core itself has no limit). `TopicConfig::thermostats` replaces `zones`.
   The simulator publishes a floor's power/energy only if energybrain listens for them.
+- D4: HomeKit topics are `<prefix>/device/<id>/shed` and `<prefix>/device/<id>/shed_allowed`
+  (+ `/set`) for every sheddable device (`TopicConfig::sheddable`); the `zone/` and `ev/` topics
+  are gone. `Sample::devices` (`DeviceSample { id, detail: SampleDetail }`) replaces
+  `zones`/`charger`. Store migration 4: `zones` → `devices` (+ `charger_current/at/until`
+  columns, replacing the `charger_write` setting), `zone_hourly_energy` → `device_hourly_energy`,
+  `zone_samples` → `device_samples` (one table for every kind, `kind` column, `NULL` where a
+  column doesn't apply), events' JSON `zone` → `device` via SQLite JSON functions and the indexed
+  column renamed. The charger's id-less data (the `samples.ev_*` columns, copied to
+  `legacy_charger_samples` and dropped; the `charger_write`/`charger_shed_allowed` settings;
+  charger events) is adopted by `SqliteStore::adopt_charger(Some(id))`, which `main.rs` calls
+  after opening; without a charger it waits. A second run finds nothing to move. Verified on a
+  copy of the production database (14 967 samples, 2 062 charger samples, 820 events).

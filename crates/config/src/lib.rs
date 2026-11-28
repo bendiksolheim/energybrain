@@ -152,8 +152,9 @@ pub struct TopicConfig {
     pub prefix: String,
     /// The floors' thermostat topics, in configuration order.
     pub thermostats: Vec<ThermostatTopics>,
-    /// The EV charger, if there is one (then `<prefix>/ev/…` topics exist).
-    pub ev: Option<DeviceId>,
+    /// Every device that can be shed, in configuration order: each gets
+    /// `<prefix>/device/<id>/shed` and `<prefix>/device/<id>/shed_allowed` (+ `/set`).
+    pub sheddable: Vec<DeviceId>,
 }
 
 /// The validated configuration.
@@ -625,7 +626,7 @@ impl Raw {
                 meter: meter_topic,
                 prefix: mqtt.1,
                 thermostats,
-                ev: easee.as_ref().map(|e| e.device.clone()),
+                sheddable: devices.iter().map(|d| d.id().clone()).collect(),
             },
             mqtt: mqtt.0,
             http_listen,
@@ -995,7 +996,8 @@ mod tests {
             }
         );
         assert_eq!(charger(e), None);
-        assert_eq!((c.easee, c.topics.ev), (None, None));
+        assert_eq!(c.easee, None);
+        assert_eq!(c.topics.sheddable.len(), 6);
     }
 
     #[test]
@@ -1371,7 +1373,10 @@ mod tests {
         assert_eq!(easee.api_url, "https://api.easee.com");
         assert_eq!(easee.poll_interval, SignedDuration::from_secs(30));
         assert_eq!(charger(&c.engine), Some(&ChargerConfig::default()));
-        assert_eq!(c.topics.ev, Some(DeviceId::new("car").unwrap()));
+        assert_eq!(
+            c.topics.sheddable.last(),
+            Some(&DeviceId::new("car").unwrap())
+        );
         assert!(!format!("{easee:?}").contains("s3cret"));
         // The name defaults to the id.
         assert_eq!(

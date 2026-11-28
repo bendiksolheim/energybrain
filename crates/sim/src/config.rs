@@ -755,7 +755,8 @@ pub(crate) mod tests {
         assert_eq!(dev.topics.thermostats, real.topics.thermostats);
         assert_eq!(dev.topics.meter, real.topics.meter);
         assert_eq!(dev.topics.prefix, real.topics.prefix);
-        assert!(dev.topics.ev.is_some() && dev.easee.is_some());
+        assert_eq!(dev.topics.sheddable.len(), 7);
+        assert!(dev.easee.is_some());
         let (charger, floors): (Vec<_>, Vec<_>) = dev
             .engine
             .devices

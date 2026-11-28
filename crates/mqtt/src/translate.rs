@@ -1,11 +1,12 @@
 //! Pure translation between MQTT messages and engine inputs/outputs.
 //!
-//! Inbound: HAN frames on the meter topic, plain-number thermostat values (Z-Wave JS UI
-//! "value only"), and our own Easy MQTT control topics (`<prefix>/…/set`).
-//! Outbound: setpoint writes to `<setpoint topic>/set`, and retained status topics for
-//! HomeKit. With an EV charger, `<prefix>/ev/shed_allowed` (+ `/set`) and `<prefix>/ev/limited`
-//! work like a zone's `shed_allowed` and `shed`. Retained topics are only re-published when their payload changes, and all of
-//! them again after a reconnect.
+//! Inbound: HAN frames on the meter topic, plain-number values from the `zwave_thermostat`
+//! driver's topics (Z-Wave JS UI "value only"), and our own Easy MQTT control topics
+//! (`<prefix>/…/set`). Outbound: setpoint writes to `<setpoint topic>/set`, and retained
+//! status topics for HomeKit: every sheddable device has `<prefix>/device/<id>/shed` and
+//! `<prefix>/device/<id>/shed_allowed` (+ `/set`), whatever its kind (a charger is "shed"
+//! while limited). Retained topics are only re-published when their payload changes, and all
+//! of them again after a reconnect.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -61,8 +62,7 @@ pub struct Translator {
     tz: TimeZone,
     zone_topics: HashMap<String, (DeviceId, ZoneValue)>,
     setpoint_topics: HashMap<DeviceId, String>,
-    zones: Vec<DeviceId>,
-    ev: Option<DeviceId>,
+    sheddable: Vec<DeviceId>,
     retained: BTreeMap<String, String>,
 }
 
@@ -84,12 +84,7 @@ impl Translator {
             tz,
             zone_topics,
             setpoint_topics,
-            zones: topics
-                .thermostats
-                .iter()
-                .map(|z| z.device.clone())
-                .collect(),
-            ev: topics.ev.clone(),
+            sheddable: topics.sheddable.clone(),
             retained: BTreeMap::new(),
         }
     }
@@ -103,10 +98,7 @@ impl Translator {
         let p = &self.prefix;
         subs.push(format!("{p}/mode/set"));
         subs.push(format!("{p}/active/set"));
-        subs.push(format!("{p}/zone/+/shed_allowed/set"));
-        if self.ev.is_some() {
-            subs.push(format!("{p}/ev/shed_allowed/set"));
-        }
+        subs.push(format!("{p}/device/+/shed_allowed/set"));
         subs
     }
 
@@ -160,20 +152,15 @@ impl Translator {
                 at: now,
                 mode: if on { Mode::Active } else { Mode::Observe },
             }),
-            ["zone", id, "shed_allowed"] => match self.zones.iter().find(|z| z.as_str() == *id) {
-                Some(zone) => switch(text).map(|allowed| Input::SetShedAllowed {
-                    device: zone.clone(),
-                    allowed,
-                }),
-                None => Err(format!("unknown zone {id:?}")),
-            },
-            ["ev", "shed_allowed"] => match &self.ev {
-                Some(device) => switch(text).map(|allowed| Input::SetShedAllowed {
-                    device: device.clone(),
-                    allowed,
-                }),
-                None => return Decoded::Ignored,
-            },
+            ["device", id, "shed_allowed"] => {
+                match self.sheddable.iter().find(|d| d.as_str() == *id) {
+                    Some(device) => switch(text).map(|allowed| Input::SetShedAllowed {
+                        device: device.clone(),
+                        allowed,
+                    }),
+                    None => Err(format!("unknown device {id:?}")),
+                }
+            }
             _ => return Decoded::Ignored,
         };
         control.map_or_else(invalid, |input| Decoded::Inputs(vec![input]))
@@ -254,16 +241,13 @@ impl Translator {
             (format!("{p}/active"), flag(s.mode == Mode::Active)),
             (format!("{p}/peakguard/active"), flag(guard_active)),
         ];
-        for (d, z) in s.floors() {
-            topics.push((format!("{p}/zone/{}/shed", d.id), flag(z.shed)));
-            topics.push((
-                format!("{p}/zone/{}/shed_allowed", d.id),
-                flag(z.shed_allowed),
-            ));
-        }
-        if let Some((_, c)) = s.chargers().next() {
-            topics.push((format!("{p}/ev/limited"), flag(c.limit.is_some())));
-            topics.push((format!("{p}/ev/shed_allowed"), flag(c.shed_allowed)));
+        let sheddable = s
+            .devices
+            .iter()
+            .filter_map(|d| d.shed_state().map(|st| (&d.id, st)));
+        for (id, st) in sheddable {
+            topics.push((format!("{p}/device/{id}/shed"), flag(st.shed)));
+            topics.push((format!("{p}/device/{id}/shed_allowed"), flag(st.allowed)));
         }
         // Serializing plain data structs to a String cannot fail.
         #[allow(clippy::expect_used)]
@@ -328,7 +312,11 @@ pub(crate) mod tests {
                     ..zone("guest_1", "Guest/Floor_guest_1")
                 },
             ],
-            ev: None,
+            sheddable: vec![
+                DeviceId::new("bathroom").unwrap(),
+                DeviceId::new("hallway").unwrap(),
+                DeviceId::new("car").unwrap(),
+            ],
         }
     }
 
@@ -374,7 +362,7 @@ pub(crate) mod tests {
             [
                 "energybrain/mode/set",
                 "energybrain/active/set",
-                "energybrain/zone/+/shed_allowed/set"
+                "energybrain/device/+/shed_allowed/set"
             ]
         );
     }
@@ -510,14 +498,14 @@ pub(crate) mod tests {
             mode(Mode::Observe)
         );
         assert_eq!(
-            decode("energybrain/zone/bathroom/shed_allowed/set", b"off"),
+            decode("energybrain/device/bathroom/shed_allowed/set", b"off"),
             Decoded::Inputs(vec![Input::SetShedAllowed {
                 device: bathroom(),
                 allowed: false,
             }])
         );
         assert_eq!(
-            decode("energybrain/zone/hallway/shed_allowed/set", b"ON"),
+            decode("energybrain/device/hallway/shed_allowed/set", b"ON"),
             Decoded::Inputs(vec![Input::SetShedAllowed {
                 device: DeviceId::new("hallway").unwrap(),
                 allowed: true,
@@ -539,10 +527,10 @@ pub(crate) mod tests {
             )
         );
         assert_eq!(
-            decode("energybrain/zone/sauna/shed_allowed/set", b"1"),
+            decode("energybrain/device/sauna/shed_allowed/set", b"1"),
             invalid(
-                "energybrain/zone/sauna/shed_allowed/set",
-                "unknown zone \"sauna\""
+                "energybrain/device/sauna/shed_allowed/set",
+                "unknown device \"sauna\""
             )
         );
         for ignored in [
@@ -635,8 +623,8 @@ pub(crate) mod tests {
                 ("energybrain/mode", "active"),
                 ("energybrain/active", "1"),
                 ("energybrain/peakguard/active", "1"),
-                ("energybrain/zone/bathroom/shed", "1"),
-                ("energybrain/zone/bathroom/shed_allowed", "1"),
+                ("energybrain/device/bathroom/shed", "1"),
+                ("energybrain/device/bathroom/shed_allowed", "1"),
             ]
         );
         let json = &first.last().unwrap();
@@ -664,7 +652,7 @@ pub(crate) mod tests {
                 ("energybrain/mode", "observe"),
                 ("energybrain/active", "0"),
                 ("energybrain/peakguard/active", "0"),
-                ("energybrain/zone/bathroom/shed", "0"),
+                ("energybrain/device/bathroom/shed", "0"),
             ]
         );
         // After a reconnect everything retained is sent again.
@@ -750,39 +738,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ev_topics_exist_only_with_a_charger() {
+    fn a_charger_has_the_same_device_topics() {
         use energybrain_core::charger::{ChargerStatus, ChargerTarget};
         use energybrain_core::units::Ampere;
-        let now = ts(NOW);
-        let set = b"0".as_slice();
-        // Without a charger: no subscription, and the control is not ours.
-        let plain = translator();
-        assert!(!plain.subscriptions().iter().any(|s| s.contains("/ev/")));
+        let mut t = translator();
         assert_eq!(
-            plain.decode("energybrain/ev/shed_allowed/set", set, now),
-            Decoded::Ignored
-        );
-        // With one: a switch like a zone's, and two retained state topics.
-        let mut t = Translator::new(
-            &TopicConfig {
-                ev: Some(DeviceId::new("car").unwrap()),
-                ..topics()
-            },
-            TimeZone::get("Europe/Oslo").unwrap(),
-        );
-        assert!(
-            t.subscriptions()
-                .contains(&"energybrain/ev/shed_allowed/set".to_owned())
-        );
-        assert_eq!(
-            t.decode("energybrain/ev/shed_allowed/set", set, now),
+            t.decode("energybrain/device/car/shed_allowed/set", b"0", ts(NOW)),
             Decoded::Inputs(vec![Input::SetShedAllowed {
                 device: DeviceId::new("car").unwrap(),
                 allowed: false
             }])
         );
         assert!(matches!(
-            t.decode("energybrain/ev/shed_allowed/set", b"maybe", now),
+            t.decode("energybrain/device/car/shed_allowed/set", b"maybe", ts(NOW)),
             Decoded::Invalid { .. }
         ));
         let mut st = status(Mode::Active, GuardStatus::Shedding, false);
@@ -798,15 +766,15 @@ pub(crate) mod tests {
             },
         ));
         let published = t.encode(&Output::PublishStatus(Box::new(st)));
-        let ev: Vec<_> = topics_of(&published)
+        let car: Vec<_> = topics_of(&published)
             .into_iter()
-            .filter(|(topic, _)| topic.contains("/ev/"))
+            .filter(|(topic, _)| topic.contains("/car/"))
             .collect();
         assert_eq!(
-            ev,
+            car,
             [
-                ("energybrain/ev/limited", "1"),
-                ("energybrain/ev/shed_allowed", "1")
+                ("energybrain/device/car/shed", "1"),
+                ("energybrain/device/car/shed_allowed", "1")
             ]
         );
     }

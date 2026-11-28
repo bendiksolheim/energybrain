@@ -22,8 +22,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|| std::env::var("ENERGYBRAIN_CONFIG").ok())
         .unwrap_or_else(|| "config/example.toml".to_owned());
     let config = energybrain_config::load(path.as_ref(), &|k| std::env::var(k).ok())?;
-    let store =
+    let mut store =
         SqliteStore::open(&config.store_path)?.with_sample_retention(config.sample_retention);
+    // The charger's data from before migration 4 had no device id (PLAN.md §11).
+    let adopted = store.adopt_charger(config.easee.as_ref().map(|e| &e.device))?;
+    tracing::info!(?adopted, "store opened");
     let events = sqlite_events(config.store_path.clone());
     let history = sqlite_history(config.store_path.clone());
     let listener = tokio::net::TcpListener::bind(config.http_listen).await?;

@@ -401,13 +401,29 @@ pub struct Sample {
     pub allowed: Kwh,
     /// What the guard acts on.
     pub limit: Kwh,
-    /// Per-floor part, in status order.
-    pub zones: Vec<FloorSample>,
-    /// The (first) EV charger's part, if one is configured.
-    pub charger: Option<ChargerSample>,
+    /// Per-device part, in status order.
+    pub devices: Vec<DeviceSample>,
 }
 
-/// The EV charger's part of a [`Sample`]. Reading values are `None` unless the reading is
+/// One device's part of a [`Sample`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceSample {
+    /// The device.
+    pub id: DeviceId,
+    /// What its kind keeps.
+    pub detail: SampleDetail,
+}
+
+/// The kind-specific part of a [`DeviceSample`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum SampleDetail {
+    /// A floor.
+    Floor(FloorSample),
+    /// An EV charger.
+    Charger(ChargerSample),
+}
+
+/// An EV charger's part of a [`Sample`]. Reading values are `None` unless the reading is
 /// fresh, so the graphs show a gap rather than an old value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChargerSample {
@@ -439,11 +455,9 @@ impl ChargerSample {
     }
 }
 
-/// One floor's part of a [`Sample`].
-#[derive(Debug, Clone, PartialEq)]
+/// A floor's part of a [`Sample`].
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FloorSample {
-    /// The floor.
-    pub id: DeviceId,
     /// The user's setpoint.
     pub base: Option<Celsius>,
     /// What the thermostat reports.
@@ -458,6 +472,33 @@ pub struct FloorSample {
     pub overridden: bool,
 }
 
+impl FloorSample {
+    /// The parts of `status` worth graphing.
+    pub fn of(z: &FloorStatus) -> Self {
+        Self {
+            base: z.base,
+            reported: z.reported,
+            decision: z.decision,
+            power: z.power,
+            shed: z.shed,
+            overridden: z.override_until.is_some(),
+        }
+    }
+}
+
+impl DeviceSample {
+    /// The parts of `status` worth graphing.
+    pub fn of(status: &DeviceStatus) -> Self {
+        Self {
+            id: status.id.clone(),
+            detail: match &status.detail {
+                DeviceDetail::Floor(f) => SampleDetail::Floor(FloorSample::of(f)),
+                DeviceDetail::Charger(c) => SampleDetail::Charger(ChargerSample::of(c)),
+            },
+        }
+    }
+}
+
 impl Sample {
     /// The parts of `status` worth graphing.
     pub fn of(status: &Status) -> Self {
@@ -470,20 +511,24 @@ impl Sample {
             projected: status.projected,
             allowed: status.limit.allowed,
             limit: status.limit.effective,
-            zones: status
-                .floors()
-                .map(|(d, z)| FloorSample {
-                    id: d.id.clone(),
-                    base: z.base,
-                    reported: z.reported,
-                    decision: z.decision,
-                    power: z.power,
-                    shed: z.shed,
-                    overridden: z.override_until.is_some(),
-                })
-                .collect(),
-            charger: status.chargers().next().map(|(_, c)| ChargerSample::of(c)),
+            devices: status.devices.iter().map(DeviceSample::of).collect(),
         }
+    }
+
+    /// The floors' parts, in status order.
+    pub fn floors(&self) -> impl Iterator<Item = (&DeviceId, &FloorSample)> {
+        self.devices.iter().filter_map(|d| match &d.detail {
+            SampleDetail::Floor(f) => Some((&d.id, f)),
+            SampleDetail::Charger(_) => None,
+        })
+    }
+
+    /// The chargers' parts, in status order.
+    pub fn chargers(&self) -> impl Iterator<Item = (&DeviceId, &ChargerSample)> {
+        self.devices.iter().filter_map(|d| match &d.detail {
+            SampleDetail::Floor(_) => None,
+            SampleDetail::Charger(c) => Some((&d.id, c)),
+        })
     }
 }
 
@@ -681,6 +726,8 @@ mod tests {
             ..bathroom()
         });
         let sample = Sample::of(&status);
+        assert_eq!(sample.floors().count(), 1);
+        assert_eq!(sample.chargers().next().unwrap().0.as_str(), "car");
         assert_eq!(
             sample,
             Sample {
@@ -692,22 +739,29 @@ mod tests {
                 projected: Some(Kwh::new(5.2)),
                 allowed: Kwh::new(7.0),
                 limit: Kwh::new(6.7),
-                zones: vec![FloorSample {
-                    id: zone(),
-                    base: Some(Celsius::new(26.5)),
-                    reported: Some(Celsius::new(26.5)),
-                    decision: Some(Celsius::new(22.5)),
-                    power: Some(Kw::new(1.5)),
-                    shed: true,
-                    overridden: true,
-                }],
-                charger: Some(ChargerSample {
-                    power: Some(Kw::new(2.3)),
-                    offered: Some(Ampere::new(10.0)),
-                    max: Some(Ampere::new(15.0)),
-                    limit: Some(Ampere::new(10.0)),
-                    overridden: false,
-                }),
+                devices: vec![
+                    DeviceSample {
+                        id: zone(),
+                        detail: SampleDetail::Floor(FloorSample {
+                            base: Some(Celsius::new(26.5)),
+                            reported: Some(Celsius::new(26.5)),
+                            decision: Some(Celsius::new(22.5)),
+                            power: Some(Kw::new(1.5)),
+                            shed: true,
+                            overridden: true,
+                        }),
+                    },
+                    DeviceSample {
+                        id: DeviceId::new("car").unwrap(),
+                        detail: SampleDetail::Charger(ChargerSample {
+                            power: Some(Kw::new(2.3)),
+                            offered: Some(Ampere::new(10.0)),
+                            max: Some(Ampere::new(15.0)),
+                            limit: Some(Ampere::new(10.0)),
+                            overridden: false,
+                        }),
+                    },
+                ],
             }
         );
     }

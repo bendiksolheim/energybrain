@@ -23,7 +23,7 @@ client_id = "energybrain"
 # connection dead; values below 5 are raised to 5.
 keep_alive_secs = 30
 # Prefix of every topic this service publishes, or listens to for HomeKit (e.g. <prefix>/mode,
-# <prefix>/zone/bathroom/shed). Must not contain the MQTT wildcards + or #.
+# <prefix>/device/bathroom/shed). Must not contain the MQTT wildcards + or #.
 # prefix = "energybrain"
 # Broker credentials. Prefer the environment variables ENERGYBRAIN_MQTT_USERNAME and
 # ENERGYBRAIN_MQTT_PASSWORD, which override these keys; never commit real values.

@@ -77,7 +77,7 @@ fn read_history(
         Detail::Full => History {
             hours,
             samples: store.samples(from, to)?,
-            zone_hours: store.zone_hours(from, to)?,
+            zone_hours: store.device_hours(from, to)?,
             events: store.events_between(from, to, MAX_DAY_EVENTS)?,
         },
     })
