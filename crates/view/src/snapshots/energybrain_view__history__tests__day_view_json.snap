@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/history.rs
-assertion_line: 779
+assertion_line: 832
 expression: json(&view)
 ---
 {
@@ -251,6 +251,26 @@ expression: json(&view)
       ]
     },
     "floors": {
+      "unit": "kW",
+      "values": [
+        1.4,
+        1.4,
+        1.4,
+        null,
+        1.4
+      ]
+    },
+    "monitors": {
+      "unit": "kW",
+      "values": [
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    "measured": {
       "unit": "kW",
       "values": [
         1.4,

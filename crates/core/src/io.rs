@@ -10,6 +10,7 @@ use crate::floor::Override;
 use crate::guard::{GuardEvent, GuardStatus};
 use crate::ids::DeviceId;
 use crate::mode::Mode;
+use crate::monitor::MonitorStatus;
 use crate::peaks::{DayPeak, HourLimit};
 use crate::policy::Reason;
 use crate::tariff::Tier;
@@ -54,6 +55,24 @@ pub enum Input {
     /// A floor reported its cumulative energy counter.
     FloorEnergy {
         /// The floor.
+        device: DeviceId,
+        /// Receive time.
+        at: Timestamp,
+        /// Counter value.
+        total: Kwh,
+    },
+    /// A monitor reported its power.
+    MonitorPower {
+        /// The monitor.
+        device: DeviceId,
+        /// Receive time.
+        at: Timestamp,
+        /// Power.
+        power: Kw,
+    },
+    /// A monitor reported its cumulative energy counter.
+    MonitorEnergy {
+        /// The monitor.
         device: DeviceId,
         /// Receive time.
         at: Timestamp,
@@ -282,15 +301,15 @@ impl Status {
     pub fn floors(&self) -> impl Iterator<Item = (&DeviceStatus, &FloorStatus)> {
         self.devices.iter().filter_map(|d| match &d.detail {
             DeviceDetail::Floor(f) => Some((d, f)),
-            DeviceDetail::Charger(_) => None,
+            DeviceDetail::Charger(_) | DeviceDetail::Monitor(_) => None,
         })
     }
 
     /// The chargers, in configuration order.
     pub fn chargers(&self) -> impl Iterator<Item = (&DeviceStatus, &ChargerStatus)> {
         self.devices.iter().filter_map(|d| match &d.detail {
-            DeviceDetail::Floor(_) => None,
             DeviceDetail::Charger(c) => Some((d, c)),
+            DeviceDetail::Floor(_) | DeviceDetail::Monitor(_) => None,
         })
     }
 }
@@ -313,8 +332,8 @@ pub struct DeviceStatus {
     pub id: DeviceId,
     /// Display name.
     pub name: String,
-    /// Shed priority (lower sheds first).
-    pub priority: u8,
+    /// Shed priority (lower sheds first); `None` for a device that can't be shed.
+    pub priority: Option<u8>,
     /// Its current load, if known.
     pub load: Option<Load>,
     /// What its kind reports.
@@ -343,6 +362,7 @@ impl DeviceStatus {
                 shed: c.limit.is_some(),
                 allowed: c.shed_allowed,
             }),
+            DeviceDetail::Monitor(_) => None,
         }
     }
 }
@@ -356,6 +376,8 @@ pub enum DeviceDetail {
     /// An EV charger.
     #[serde(rename = "ev_charger")]
     Charger(ChargerStatus),
+    /// A monitor.
+    Monitor(MonitorStatus),
 }
 
 /// A floor's part of [`Status`].
@@ -421,6 +443,8 @@ pub enum SampleDetail {
     Floor(FloorSample),
     /// An EV charger.
     Charger(ChargerSample),
+    /// A monitor: its last power reading.
+    Monitor(Option<Kw>),
 }
 
 /// An EV charger's part of a [`Sample`]. Reading values are `None` unless the reading is
@@ -494,6 +518,7 @@ impl DeviceSample {
             detail: match &status.detail {
                 DeviceDetail::Floor(f) => SampleDetail::Floor(FloorSample::of(f)),
                 DeviceDetail::Charger(c) => SampleDetail::Charger(ChargerSample::of(c)),
+                DeviceDetail::Monitor(m) => SampleDetail::Monitor(m.power),
             },
         }
     }
@@ -519,15 +544,23 @@ impl Sample {
     pub fn floors(&self) -> impl Iterator<Item = (&DeviceId, &FloorSample)> {
         self.devices.iter().filter_map(|d| match &d.detail {
             SampleDetail::Floor(f) => Some((&d.id, f)),
-            SampleDetail::Charger(_) => None,
+            SampleDetail::Charger(_) | SampleDetail::Monitor(_) => None,
         })
     }
 
     /// The chargers' parts, in status order.
     pub fn chargers(&self) -> impl Iterator<Item = (&DeviceId, &ChargerSample)> {
         self.devices.iter().filter_map(|d| match &d.detail {
-            SampleDetail::Floor(_) => None,
             SampleDetail::Charger(c) => Some((&d.id, c)),
+            SampleDetail::Floor(_) | SampleDetail::Monitor(_) => None,
+        })
+    }
+
+    /// The monitors' last power readings, in status order.
+    pub fn monitors(&self) -> impl Iterator<Item = (&DeviceId, Option<Kw>)> {
+        self.devices.iter().filter_map(|d| match &d.detail {
+            SampleDetail::Monitor(p) => Some((&d.id, *p)),
+            SampleDetail::Floor(_) | SampleDetail::Charger(_) => None,
         })
     }
 }
@@ -558,7 +591,7 @@ pub mod fixtures {
         DeviceStatus {
             id: DeviceId::new(id).unwrap(),
             name: id.to_owned(),
-            priority: 1,
+            priority: Some(1),
             load: None,
             detail: DeviceDetail::Floor(status),
         }
@@ -569,9 +602,24 @@ pub mod fixtures {
         DeviceStatus {
             id: DeviceId::new(id).unwrap(),
             name: id.to_owned(),
-            priority: 0,
+            priority: Some(0),
             load: None,
             detail: DeviceDetail::Charger(status),
+        }
+    }
+
+    /// A monitor's entry, named after its id, measuring `power`.
+    pub fn monitor(id: &str, power: Option<f64>) -> DeviceStatus {
+        let power = power.map(crate::units::Kw::new);
+        DeviceStatus {
+            id: DeviceId::new(id).unwrap(),
+            name: id.to_owned(),
+            priority: None,
+            load: power.map(|power| super::Load {
+                power,
+                estimated: false,
+            }),
+            detail: DeviceDetail::Monitor(super::MonitorStatus { power }),
         }
     }
 }
@@ -634,7 +682,7 @@ mod tests {
                 DeviceStatus {
                     id: zone(),
                     name: "Bathroom".to_owned(),
-                    priority: 2,
+                    priority: Some(2),
                     load: Some(Load {
                         power: Kw::new(1.5),
                         estimated: false,
@@ -644,7 +692,7 @@ mod tests {
                 DeviceStatus {
                     id: DeviceId::new("car").unwrap(),
                     name: "Car".to_owned(),
-                    priority: 1,
+                    priority: Some(1),
                     load: Some(Load {
                         power: Kw::new(2.3),
                         estimated: false,
@@ -665,6 +713,18 @@ mod tests {
                         limit: Some(ChargerTarget::Limit(Ampere::new(10.0))),
                         shed_allowed: true,
                         override_until: None,
+                    }),
+                },
+                DeviceStatus {
+                    id: DeviceId::new("heat_pump").unwrap(),
+                    name: "Heat pump".to_owned(),
+                    priority: None,
+                    load: Some(Load {
+                        power: Kw::new(0.9),
+                        estimated: false,
+                    }),
+                    detail: DeviceDetail::Monitor(MonitorStatus {
+                        power: Some(Kw::new(0.9)),
                     }),
                 },
             ],
@@ -711,7 +771,8 @@ mod tests {
                 Some(ShedState {
                     shed: true,
                     allowed: true
-                })
+                }),
+                None
             ]
         );
         let tier_bound = json(&LimitBasis::TierBound);
@@ -728,6 +789,8 @@ mod tests {
         let sample = Sample::of(&status);
         assert_eq!(sample.floors().count(), 1);
         assert_eq!(sample.chargers().next().unwrap().0.as_str(), "car");
+        let monitors: Vec<_> = sample.monitors().map(|(id, p)| (id.as_str(), p)).collect();
+        assert_eq!(monitors, [("heat_pump", Some(Kw::new(0.9)))]);
         assert_eq!(
             sample,
             Sample {
@@ -760,6 +823,10 @@ mod tests {
                             limit: Some(Ampere::new(10.0)),
                             overridden: false,
                         }),
+                    },
+                    DeviceSample {
+                        id: DeviceId::new("heat_pump").unwrap(),
+                        detail: SampleDetail::Monitor(Some(Kw::new(0.9))),
                     },
                 ],
             }

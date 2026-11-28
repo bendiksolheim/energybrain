@@ -19,6 +19,7 @@ pub mod ids;
 pub mod io;
 pub mod ladder;
 pub mod mode;
+pub mod monitor;
 pub mod peaks;
 pub mod policy;
 #[cfg(test)]

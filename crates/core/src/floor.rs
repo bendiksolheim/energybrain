@@ -3,6 +3,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::energy::HourlyCounter;
 use crate::guard::{GuardEvent, ReleaseReason};
 use crate::ids::DeviceId;
 use crate::ladder::{Down, Hold, Moment, Shed, Step, Up};
@@ -112,7 +113,7 @@ pub struct Floor {
     /// Active or expired manual override (persisted).
     pub manual: Option<Override>,
     /// The thermostat's kWh counter at the first report of an hour.
-    energy_mark: Option<(HourStart, Kwh)>,
+    energy: HourlyCounter,
 }
 
 impl Floor {
@@ -129,7 +130,7 @@ impl Floor {
             heating_kw: None,
             shed_allowed_override: None,
             manual: None,
-            energy_mark: None,
+            energy: HourlyCounter::default(),
         }
     }
 
@@ -224,18 +225,7 @@ impl Floor {
     /// Records the thermostat's kWh counter. When the first report of a new hour arrives
     /// right after the previous hour, returns that previous hour's energy.
     pub fn on_energy(&mut self, at: Timestamp, total: Kwh) -> Option<(HourStart, Kwh)> {
-        let hour = HourStart::containing(at);
-        match self.energy_mark {
-            Some((mark, _)) if hour <= mark => None,
-            Some((mark, mark_total)) => {
-                self.energy_mark = Some((hour, total));
-                (hour == mark.next() && total >= mark_total).then(|| (mark, total - mark_total))
-            }
-            None => {
-                self.energy_mark = Some((hour, total));
-                None
-            }
-        }
+        self.energy.record(at, total)
     }
 }
 

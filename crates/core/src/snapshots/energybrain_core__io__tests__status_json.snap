@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/io.rs
-assertion_line: 612
+assertion_line: 758
 expression: json(&status)
 ---
 {
@@ -156,6 +156,23 @@ expression: json(&status)
       },
       "shed_allowed": true,
       "override_until": null
+    },
+    {
+      "id": "heat_pump",
+      "name": "Heat pump",
+      "priority": null,
+      "load": {
+        "power": {
+          "value": 0.9,
+          "unit": "kW"
+        },
+        "estimated": false
+      },
+      "kind": "monitor",
+      "power": {
+        "value": 0.9,
+        "unit": "kW"
+      }
     }
   ]
 }

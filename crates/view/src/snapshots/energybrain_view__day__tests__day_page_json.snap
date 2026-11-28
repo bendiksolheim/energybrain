@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/day.rs
-assertion_line: 465
+assertion_line: 475
 expression: "serde_json::to_string_pretty(&page).unwrap()"
 ---
 {
@@ -418,6 +418,20 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
       6.0
     ],
     "floors": [
+      1.4,
+      1.4,
+      1.4,
+      null,
+      1.4
+    ],
+    "monitors": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "measured": [
       1.4,
       1.4,
       1.4,

@@ -97,8 +97,10 @@ restore_stagger_minutes = 2
 # Devices. One [[device]] per thing energybrain reads or controls. Every device has:
 #   id        Short name used in topics and the database: lower-case letters, digits, _ or -.
 #             Unique across all devices.
-#   kind      What it is: "floor" (a floor-heating thermostat) or "ev_charger".
-#   priority  Shed order across ALL kinds: LOWER numbers are shed first and restored last;
+#   kind      What it is: "floor" (a floor-heating thermostat), "ev_charger", or "monitor"
+#             (a load that is only measured, never shed).
+#   priority  Shed order across ALL kinds (not on monitors): LOWER numbers are shed first and
+#             restored last;
 #             equal numbers go in id order. A device goes all the way down its own ladder
 #             (a floor to its shed setpoint; a charger amp by amp to min_current, then a pause
 #             if allowed) before the next priority is touched, and is fully restored before
@@ -258,3 +260,18 @@ energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 # api_url = "https://api.easee.com"
 # How often the charger is polled. Easee allows 100 reads per 5 minutes; at least 10.
 # poll_interval_secs = 30
+
+# The "monitor" kind: a load that is only measured (a heat pump on a metering plug, a sauna, a
+# water heater on its own meter). It is never written and never shed, but its power and hourly
+# energy show up in the status and the history, next to the floors and the charger. It has no
+# priority and no settings of its own.
+# Driver [device.mqtt]: plain numbers on MQTT topics; at least one of the two.
+#   power_topic   Power now, in watts.
+#   energy_topic  A cumulative energy counter, in kWh, for the device's hourly energy.
+# [[device]]
+# id = "heat_pump"
+# name = "Heat pump"
+# kind = "monitor"
+# [device.mqtt]
+# power_topic = "shellies/heat_pump/relay/0/power"
+# energy_topic = "shellies/heat_pump/relay/0/energy_kwh"

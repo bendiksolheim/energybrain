@@ -314,6 +314,33 @@ impl Meter {
     }
 }
 
+/// Turns a device's cumulative energy counter into hourly energy: the counter at the first
+/// report of each hour is the mark, and the next hour's first report closes the hour.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HourlyCounter {
+    mark: Option<(HourStart, Kwh)>,
+}
+
+impl HourlyCounter {
+    /// Records a counter reading. When the first report of a new hour arrives right after the
+    /// previous hour, returns that previous hour's energy. A gap of an hour or more, or a
+    /// counter that went backwards (reset), gives nothing.
+    pub fn record(&mut self, at: Timestamp, total: Kwh) -> Option<(HourStart, Kwh)> {
+        let hour = HourStart::containing(at);
+        match self.mark {
+            Some((mark, _)) if hour <= mark => None,
+            Some((mark, mark_total)) => {
+                self.mark = Some((hour, total));
+                (hour == mark.next() && total >= mark_total).then(|| (mark, total - mark_total))
+            }
+            None => {
+                self.mark = Some((hour, total));
+                None
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

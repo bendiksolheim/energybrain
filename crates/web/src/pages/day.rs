@@ -158,6 +158,17 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
         series("House", "s1", Kind::Line, &s.power, "kW", 2),
         series("Floors", "s2", Kind::Line, &s.floors, "kW", 2),
     ];
+    let monitored = s.monitors.iter().any(Option::is_some);
+    if monitored {
+        lines.push(series(
+            "Monitors",
+            "muted",
+            Kind::Line,
+            &s.monitors,
+            "kW",
+            2,
+        ));
+    }
     let fill = page.ev.as_ref().map(|ev| {
         lines.push(series(
             "Floors + EV",
@@ -170,7 +181,7 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
         lines.push(series("EV", "s3", Kind::Readout, &ev.power, "kW", 2));
         Fill {
             class: "s3",
-            lower: Arc::new(s.floors.clone()),
+            lower: Arc::new(s.measured.clone()),
             upper: Arc::new(ev.stacked.clone()),
         }
     });
@@ -178,7 +189,8 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
         <section class="card">
             <h2>"Power"</h2>
             <p class="sub">"Moving average of the whole house, and the floors together."
-                {page.ev.is_some().then_some(" The EV charger is stacked on the floors (shaded).")}
+                {monitored.then_some(" Monitors: the measured loads together.")}
+                {page.ev.is_some().then_some(" The EV charger is stacked on the floors and monitors (shaded).")}
                 " Tap a chart to read values; every chart follows."</p>
             <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock
                 series=lines fill unit="kW" min_top=1.0/>

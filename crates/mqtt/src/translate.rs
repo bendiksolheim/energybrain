@@ -48,10 +48,14 @@ pub enum Decoded {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ZoneValue {
+/// What a device topic carries, by driver: `zwave_thermostat` (a floor) or `mqtt` (a
+/// monitor).
+enum Reading {
     Setpoint,
-    Power,
-    Energy,
+    FloorPower,
+    FloorEnergy,
+    MonitorPower,
+    MonitorEnergy,
 }
 
 /// Translates between MQTT and the engine. Holds only the retained-topic cache.
@@ -60,7 +64,7 @@ pub struct Translator {
     meter: String,
     prefix: String,
     tz: TimeZone,
-    zone_topics: HashMap<String, (DeviceId, ZoneValue)>,
+    device_topics: HashMap<String, (DeviceId, Reading)>,
     setpoint_topics: HashMap<DeviceId, String>,
     sheddable: Vec<DeviceId>,
     retained: BTreeMap<String, String>,
@@ -69,20 +73,31 @@ pub struct Translator {
 impl Translator {
     /// A translator for the configured topics. `tz` resolves the meter's local clock.
     pub fn new(topics: &TopicConfig, tz: TimeZone) -> Self {
-        let mut zone_topics = HashMap::new();
+        let mut device_topics = HashMap::new();
         let mut setpoint_topics = HashMap::new();
         for z in &topics.thermostats {
-            zone_topics.insert(z.setpoint.clone(), (z.device.clone(), ZoneValue::Setpoint));
-            for (t, v) in [(&z.power, ZoneValue::Power), (&z.energy, ZoneValue::Energy)] {
-                zone_topics.extend(t.clone().map(|t| (t, (z.device.clone(), v))));
+            device_topics.insert(z.setpoint.clone(), (z.device.clone(), Reading::Setpoint));
+            for (t, v) in [
+                (&z.power, Reading::FloorPower),
+                (&z.energy, Reading::FloorEnergy),
+            ] {
+                device_topics.extend(t.clone().map(|t| (t, (z.device.clone(), v))));
             }
             setpoint_topics.insert(z.device.clone(), z.setpoint.clone());
+        }
+        for m in &topics.monitors {
+            for (t, v) in [
+                (&m.power, Reading::MonitorPower),
+                (&m.energy, Reading::MonitorEnergy),
+            ] {
+                device_topics.extend(t.clone().map(|t| (t, (m.device.clone(), v))));
+            }
         }
         Self {
             meter: topics.meter.clone(),
             prefix: topics.prefix.clone(),
             tz,
-            zone_topics,
+            device_topics,
             setpoint_topics,
             sheddable: topics.sheddable.clone(),
             retained: BTreeMap::new(),
@@ -92,7 +107,7 @@ impl Translator {
     /// Topic filters to subscribe to.
     pub fn subscriptions(&self) -> Vec<String> {
         let mut subs = vec![self.meter.clone()];
-        let mut zone_topics: Vec<String> = self.zone_topics.keys().cloned().collect();
+        let mut zone_topics: Vec<String> = self.device_topics.keys().cloned().collect();
         zone_topics.sort();
         subs.extend(zone_topics);
         let p = &self.prefix;
@@ -113,23 +128,33 @@ impl Translator {
         }
         let text = String::from_utf8_lossy(payload);
         let text = text.trim();
-        if let Some((device, kind)) = self.zone_topics.get(topic) {
+        if let Some((device, kind)) = self.device_topics.get(topic) {
             let Some(v) = number(text) else {
                 return invalid(format!("not a number: {text:?}"));
             };
             let device = device.clone();
             let input = match kind {
-                ZoneValue::Setpoint => Input::ThermostatSetpoint {
+                Reading::Setpoint => Input::ThermostatSetpoint {
                     device,
                     at: now,
                     value: Celsius::new(v),
                 },
-                ZoneValue::Power => Input::FloorPower {
+                Reading::FloorPower => Input::FloorPower {
                     device,
                     at: now,
                     power: Kw::new(v / 1000.0),
                 },
-                ZoneValue::Energy => Input::FloorEnergy {
+                Reading::FloorEnergy => Input::FloorEnergy {
+                    device,
+                    at: now,
+                    total: Kwh::new(v),
+                },
+                Reading::MonitorPower => Input::MonitorPower {
+                    device,
+                    at: now,
+                    power: Kw::new(v / 1000.0),
+                },
+                Reading::MonitorEnergy => Input::MonitorEnergy {
                     device,
                     at: now,
                     total: Kwh::new(v),
@@ -283,7 +308,7 @@ fn switch(text: &str) -> Result<bool, String> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use energybrain_config::ThermostatTopics;
+    use energybrain_config::{MonitorTopics, ThermostatTopics};
     use energybrain_core::energy::{Freshness, HourEnergy, Quality};
     use energybrain_core::io::{Event, EventKind, FloorStatus, fixtures};
     use energybrain_core::peaks::{HourLimit, LimitBasis};
@@ -310,6 +335,18 @@ pub(crate) mod tests {
                     power: None,
                     energy: None,
                     ..zone("guest_1", "Guest/Floor_guest_1")
+                },
+            ],
+            monitors: vec![
+                MonitorTopics {
+                    device: DeviceId::new("heat_pump").unwrap(),
+                    power: Some("shellies/heat_pump/power".to_owned()),
+                    energy: Some("shellies/heat_pump/energy".to_owned()),
+                },
+                MonitorTopics {
+                    device: DeviceId::new("sauna").unwrap(),
+                    power: None,
+                    energy: Some("sauna/energy".to_owned()),
                 },
             ],
             sheddable: vec![
@@ -477,6 +514,37 @@ pub(crate) mod tests {
             decode("zwave/Living/Ceiling_light/50/0/value/66050", b"1"),
             Decoded::Ignored
         );
+    }
+
+    #[test]
+    fn monitor_values_are_plain_watts_and_kwh() {
+        let heat_pump = || DeviceId::new("heat_pump").unwrap();
+        assert_eq!(
+            decode("shellies/heat_pump/power", b"850"),
+            Decoded::Inputs(vec![Input::MonitorPower {
+                device: heat_pump(),
+                at: ts(NOW),
+                power: Kw::new(0.85),
+            }])
+        );
+        assert_eq!(
+            decode("shellies/heat_pump/energy", b"1234.5"),
+            Decoded::Inputs(vec![Input::MonitorEnergy {
+                device: heat_pump(),
+                at: ts(NOW),
+                total: Kwh::new(1234.5),
+            }])
+        );
+        assert!(
+            translator()
+                .subscriptions()
+                .contains(&"sauna/energy".to_owned())
+        );
+        // Monitors have no HomeKit switch.
+        assert!(matches!(
+            decode("energybrain/device/heat_pump/shed_allowed/set", b"1"),
+            Decoded::Invalid { .. }
+        ));
     }
 
     #[test]
@@ -765,7 +833,12 @@ pub(crate) mod tests {
                 override_until: None,
             },
         ));
+        st.devices.push(fixtures::monitor("heat_pump", Some(0.9)));
         let published = t.encode(&Output::PublishStatus(Box::new(st)));
+        assert!(
+            !published.iter().any(|p| p.topic.contains("heat_pump")),
+            "a monitor is never shed"
+        );
         let car: Vec<_> = topics_of(&published)
             .into_iter()
             .filter(|(topic, _)| topic.contains("/car/"))

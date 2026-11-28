@@ -266,6 +266,11 @@ impl DeviceRow {
                 overridden: c.overridden,
                 ..Self::default()
             },
+            SampleDetail::Monitor(power) => Self {
+                kind: "monitor",
+                power: power.map(Kw::value),
+                ..Self::default()
+            },
         }
     }
 }
@@ -893,6 +898,7 @@ impl DeviceSampleRow {
                 limit: self.limit.map(Ampere::new),
                 overridden: self.overridden,
             }),
+            "monitor" => SampleDetail::Monitor(self.power.map(Kw::new)),
             other => return Err(StoreError::Corrupt(format!("device kind {other:?}"))),
         };
         Ok((
@@ -1715,6 +1721,9 @@ mod tests {
         later
             .devices
             .push(fixtures::charger("car", charger_status()));
+        later
+            .devices
+            .push(fixtures::monitor("heat_pump", Some(0.9)));
         publish(
             &mut s,
             &[first.clone(), status("2026-11-15T17:20:55Z"), later.clone()],

@@ -57,6 +57,10 @@ pub struct Samples {
     pub power: Vec<Option<f64>>,
     /// The floors' power together, kW.
     pub floors: Vec<Option<f64>>,
+    /// The monitors' power together, kW.
+    pub monitors: Vec<Option<f64>>,
+    /// Floors and monitors together, kW: the charger is stacked on it.
+    pub measured: Vec<Option<f64>>,
     /// Energy used so far in the hour, kWh.
     pub used: Vec<Option<f64>>,
     /// Projection for the hour, kWh.
@@ -211,6 +215,8 @@ pub fn day_page(site: &Site, view: &DayView) -> DayPage {
         at: s.at.iter().map(|t| t.as_second()).collect(),
         power: values(&s.power),
         floors: values(&s.floors),
+        monitors: values(&s.monitors),
+        measured: values(&s.measured),
         used: values(&s.used),
         projected: values(&s.projected),
         limit: values(&s.limit),

@@ -363,3 +363,10 @@ keep it up to date if a decision changes.
   charger events) is adopted by `SqliteStore::adopt_charger(Some(id))`, which `main.rs` calls
   after opening; without a charger it waits. A second run finds nothing to move. Verified on a
   copy of the production database (14 967 samples, 2 062 charger samples, 820 events).
+- D5: `monitor` kind (`core::monitor`, `DeviceConfig::Monitor`, `Input::MonitorPower/Energy`,
+  `DeviceDetail::Monitor`, `SampleDetail::Monitor(Option<Kw>)`), driver `mqtt`
+  (`[device.mqtt] power_topic` in W and/or `energy_topic` in kWh, at least one). Monitors have
+  no `priority` (`DeviceStatus::priority` is `Option`), no HomeKit topics, never a lever.
+  Hourly energy goes through the shared `energy::HourlyCounter` (floors use it too) into
+  `device_hourly_energy`. The day view's breakdown: `monitors` (their power together) and
+  `measured` (floors + monitors); the EV is stacked on `measured`.

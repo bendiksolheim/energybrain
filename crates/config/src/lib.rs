@@ -21,6 +21,7 @@ use energybrain_core::engine::EngineConfig;
 use energybrain_core::floor::{FloorConfig, FloorSettings};
 use energybrain_core::guard::GuardConfig;
 use energybrain_core::ids::DeviceId;
+use energybrain_core::monitor::MonitorConfig;
 use energybrain_core::tariff::{CapacityTariff, Step, TariffError};
 use energybrain_core::time::LocalCalendar;
 use energybrain_core::units::{Ampere, Celsius, CelsiusDelta, Kr, Kw, Kwh, Volt};
@@ -143,6 +144,17 @@ pub struct ThermostatTopics {
     pub energy: Option<String>,
 }
 
+/// The topics of one monitor (driver `mqtt`: plain numbers, W and kWh).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorTopics {
+    /// The monitor.
+    pub device: DeviceId,
+    /// Power in W, if measured.
+    pub power: Option<String>,
+    /// Cumulative energy in kWh, if measured.
+    pub energy: Option<String>,
+}
+
 /// MQTT topics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicConfig {
@@ -152,6 +164,8 @@ pub struct TopicConfig {
     pub prefix: String,
     /// The floors' thermostat topics, in configuration order.
     pub thermostats: Vec<ThermostatTopics>,
+    /// The monitors' topics, in configuration order.
+    pub monitors: Vec<MonitorTopics>,
     /// Every device that can be shed, in configuration order: each gets
     /// `<prefix>/device/<id>/shed` and `<prefix>/device/<id>/shed_allowed` (+ `/set`).
     pub sheddable: Vec<DeviceId>,
@@ -232,6 +246,24 @@ impl Default for RawGuard {
 enum RawDevice {
     Floor(RawFloor),
     EvCharger(RawCharger),
+    Monitor(RawMonitor),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMonitor {
+    id: String,
+    name: Option<String>,
+    mqtt: RawMqttReadings,
+}
+
+// The field names are the TOML keys.
+#[allow(clippy::struct_field_names)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMqttReadings {
+    power_topic: Option<String>,
+    energy_topic: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -588,45 +620,24 @@ impl Raw {
         };
         let meter_topic = topic("meter.topic", &self.meter.topic)?;
 
-        let mut ids = BTreeSet::new();
-        let mut devices = Vec::new();
-        let mut thermostats = Vec::new();
-        let mut easee: Option<EaseeConfig> = None;
-        for (i, raw) in self.devices.into_iter().enumerate() {
-            let key = |k: &str| format!("device[{i}].{k}");
-            let device = match raw {
-                RawDevice::Floor(f) => {
-                    let (cfg, topics) = f.validate(&key)?;
-                    thermostats.push(topics);
-                    DeviceConfig::Floor(cfg)
-                }
-                RawDevice::EvCharger(c) => {
-                    if easee.is_some() {
-                        return Err(invalid(
-                            key("kind"),
-                            "only one ev_charger is supported for now",
-                        ));
-                    }
-                    let (api, cfg) = c.validate(&key, env)?;
-                    easee = Some(api);
-                    DeviceConfig::Charger(cfg)
-                }
-            };
-            if !ids.insert(device.id().clone()) {
-                return Err(invalid(
-                    key("id"),
-                    format!("duplicate id {:?}", device.id().as_str()),
-                ));
-            }
-            devices.push(device);
-        }
+        let DeviceList {
+            devices,
+            thermostats,
+            monitors,
+            easee,
+        } = validate_devices(self.devices, env)?;
 
         Ok(Config {
             topics: TopicConfig {
                 meter: meter_topic,
                 prefix: mqtt.1,
                 thermostats,
-                sheddable: devices.iter().map(|d| d.id().clone()).collect(),
+                monitors,
+                sheddable: devices
+                    .iter()
+                    .filter(|d| d.sheddable())
+                    .map(|d| d.id().clone())
+                    .collect(),
             },
             mqtt: mqtt.0,
             http_listen,
@@ -644,6 +655,65 @@ impl Raw {
             easee,
         })
     }
+}
+
+/// The validated `[[device]]` list, split the way the adapters need it.
+struct DeviceList {
+    devices: Vec<DeviceConfig>,
+    thermostats: Vec<ThermostatTopics>,
+    monitors: Vec<MonitorTopics>,
+    easee: Option<EaseeConfig>,
+}
+
+fn validate_devices(
+    raw: Vec<RawDevice>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<DeviceList, ConfigError> {
+    let mut ids = BTreeSet::new();
+    let mut devices = Vec::new();
+    let mut thermostats = Vec::new();
+    let mut monitors = Vec::new();
+    let mut easee: Option<EaseeConfig> = None;
+    for (i, raw) in raw.into_iter().enumerate() {
+        let key = |k: &str| format!("device[{i}].{k}");
+        let device = match raw {
+            RawDevice::Floor(f) => {
+                let (cfg, topics) = f.validate(&key)?;
+                thermostats.push(topics);
+                DeviceConfig::Floor(cfg)
+            }
+            RawDevice::EvCharger(c) => {
+                if easee.is_some() {
+                    return Err(invalid(
+                        key("kind"),
+                        "only one ev_charger is supported for now",
+                    ));
+                }
+                let (api, cfg) = c.validate(&key, env)?;
+                easee = Some(api);
+                DeviceConfig::Charger(cfg)
+            }
+            RawDevice::Monitor(m) => {
+                let (cfg, topics) = m.validate(&key)?;
+                monitors.push(topics);
+                DeviceConfig::Monitor(cfg)
+            }
+        };
+        if !ids.insert(device.id().clone()) {
+            return Err(invalid(
+                key("id"),
+                format!("duplicate id {:?}", device.id().as_str()),
+            ));
+        }
+        devices.push(device);
+    }
+
+    Ok(DeviceList {
+        devices,
+        thermostats,
+        monitors,
+        easee,
+    })
 }
 
 fn device_id(key: &dyn Fn(&str) -> String, id: &str) -> Result<DeviceId, ConfigError> {
@@ -703,6 +773,33 @@ impl RawFloor {
             shed_allowed: self.shed_allowed,
             nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
             settings,
+        };
+        Ok((cfg, topics))
+    }
+}
+
+impl RawMonitor {
+    fn validate(
+        self,
+        key: &dyn Fn(&str) -> String,
+    ) -> Result<(MonitorConfig, MonitorTopics), ConfigError> {
+        let id = device_id(key, &self.id)?;
+        let driver = |k: &str| key(&format!("mqtt.{k}"));
+        let optional = |t: Option<String>, k: &str| t.map(|t| topic(&driver(k), &t)).transpose();
+        let topics = MonitorTopics {
+            device: id.clone(),
+            power: optional(self.mqtt.power_topic, "power_topic")?,
+            energy: optional(self.mqtt.energy_topic, "energy_topic")?,
+        };
+        if topics.power.is_none() && topics.energy.is_none() {
+            return Err(invalid(
+                key("mqtt"),
+                "needs power_topic, energy_topic or both",
+            ));
+        }
+        let cfg = MonitorConfig {
+            name: self.name.unwrap_or_else(|| self.id.clone()),
+            id,
         };
         Ok((cfg, topics))
     }
@@ -1398,6 +1495,69 @@ mod tests {
         assert!(!ch.shed_allowed);
         assert_eq!(ch.ttl, SignedDuration::from_mins(4));
         assert_eq!(ch.max_raise_step, 2);
+    }
+
+    #[test]
+    fn monitors_are_read_over_mqtt() {
+        let c = ok(&minimal(
+            r#"
+            [[device]]
+            id = "heat_pump"
+            name = "Heat pump"
+            kind = "monitor"
+            [device.mqtt]
+            power_topic = "shelly/heat_pump/power"
+            [[device]]
+            id = "sauna"
+            kind = "monitor"
+            [device.mqtt]
+            energy_topic = "sauna/energy"
+            "#,
+        ));
+        assert_eq!(
+            c.engine.devices,
+            [
+                DeviceConfig::Monitor(MonitorConfig {
+                    id: DeviceId::new("heat_pump").unwrap(),
+                    name: "Heat pump".to_owned(),
+                }),
+                DeviceConfig::Monitor(MonitorConfig {
+                    id: DeviceId::new("sauna").unwrap(),
+                    name: "sauna".to_owned(),
+                }),
+            ]
+        );
+        assert_eq!(
+            c.topics.monitors[0],
+            MonitorTopics {
+                device: DeviceId::new("heat_pump").unwrap(),
+                power: Some("shelly/heat_pump/power".to_owned()),
+                energy: None,
+            }
+        );
+        assert_eq!(c.topics.sheddable, [], "monitors are never shed");
+        let monitor = |driver: &str| {
+            minimal(&format!(
+                "[[device]]\nid = \"m\"\nkind = \"monitor\"\n[device.mqtt]\n{driver}"
+            ))
+        };
+        assert_eq!(
+            err(&monitor("")),
+            "device[0].mqtt: needs power_topic, energy_topic or both"
+        );
+        assert!(err(&monitor("power_topic = \"a/#\"")).starts_with("device[0].mqtt.power_topic: "));
+        assert!(err(&monitor("energy_topic = \"\"")).starts_with("device[0].mqtt.energy_topic: "));
+        assert!(
+            err(&monitor("power_topic = \"p\"")
+                .replace("kind = \"monitor\"", "kind = \"monitor\"\npriority = 1"))
+            .contains("unknown field `priority`")
+        );
+        assert!(
+            err(&minimal(
+                "[[device]]\nid = \"M\"\nkind = \"monitor\"\n[device.mqtt]\npower_topic = \"p\""
+            ))
+            .starts_with("device[0].id: ")
+        );
     }
 
     #[test]

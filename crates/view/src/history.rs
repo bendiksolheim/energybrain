@@ -180,6 +180,11 @@ pub struct SampleColumns {
     pub power: Series,
     /// The configured zones' reported power added up (`null` when none has reported).
     pub floors: Series,
+    /// The monitors' power added up (`null` when none has reported).
+    pub monitors: Series,
+    /// Floors and monitors together: what the devices are known to draw (`null` when none
+    /// has reported). The charger is stacked on it.
+    pub measured: Series,
     /// Energy used so far in the hour.
     pub used: Series,
     /// Projection for the hour.
@@ -199,8 +204,8 @@ pub struct SampleColumns {
 pub struct EvColumns {
     /// The charger's power.
     pub power: Series,
-    /// The floors' power with the charger's on top (`null` where the charger's is unknown),
-    /// for stacking it in the power chart.
+    /// The floors' and monitors' power with the charger's on top (`null` where the
+    /// charger's is unknown), for stacking it in the power chart.
     pub stacked: Series,
     /// The current the charger offers.
     pub offered: Series,
@@ -470,6 +475,8 @@ fn sample_columns(site: &Site, samples: &[Sample]) -> SampleColumns {
         guard: rows.iter().map(|(_, s)| s.map(|s| s.guard)).collect(),
         power: col(Kw::UNIT, &|s| s.power.map(Kw::value)),
         floors: col(Kw::UNIT, &|s| floors(site, s)),
+        monitors: col(Kw::UNIT, &monitors),
+        measured: col(Kw::UNIT, &|s| measured(site, s)),
         used: col(Kwh::UNIT, &|s| Some(s.used.value())),
         projected: col(Kwh::UNIT, &|s| s.projected.map(Kwh::value)),
         allowed: col(Kwh::UNIT, &|s| Some(s.allowed.value())),
@@ -494,7 +501,7 @@ fn ev_columns(site: &Site, rows: &[(Timestamp, Option<&Sample>)]) -> Option<EvCo
         power: col(Kw::UNIT, &|_, c| c.power.map(Kw::value)),
         stacked: col(Kw::UNIT, &|s, c| {
             c.power
-                .map(|p| floors(site, s).unwrap_or_default() + p.value())
+                .map(|p| measured(site, s).unwrap_or_default() + p.value())
         }),
         offered: col(Ampere::UNIT, &|_, c| c.offered.map(Ampere::value)),
         max: col(Ampere::UNIT, &|_, c| c.max.map(Ampere::value)),
@@ -508,6 +515,21 @@ fn floors(site: &Site, s: &Sample) -> Option<f64> {
     s.floors()
         .filter(|(z, _)| site.zones.iter().any(|(id, _)| id == *z))
         .filter_map(|(_, z)| z.power.map(Kw::value))
+        .reduce(|a, b| a + b)
+}
+
+/// The monitors' power in `s` added up, if any of them has reported.
+fn monitors(s: &Sample) -> Option<f64> {
+    s.monitors()
+        .filter_map(|(_, p)| p.map(Kw::value))
+        .reduce(|a, b| a + b)
+}
+
+/// Floors and monitors together, if any of them has reported.
+fn measured(site: &Site, s: &Sample) -> Option<f64> {
+    [floors(site, s), monitors(s)]
+        .into_iter()
+        .flatten()
         .reduce(|a, b| a + b)
 }
 
@@ -945,6 +967,23 @@ mod tests {
             });
         }
         assert_eq!(floors(&site(), &s), None);
+    }
+
+    #[test]
+    fn monitors_count_in_the_breakdown() {
+        let mut s = sample("2026-11-15T17:00:00Z", 1.0, false);
+        assert_eq!((monitors(&s), measured(&site(), &s)), (None, Some(1.4)));
+        let monitor = |device: &str, kw: Option<f64>| energybrain_core::io::DeviceSample {
+            id: id(device),
+            detail: energybrain_core::io::SampleDetail::Monitor(kw.map(Kw::new)),
+        };
+        s.devices.push(monitor("heat_pump", Some(0.9)));
+        s.devices.push(monitor("sauna", None));
+        s.devices.push(monitor("plug", Some(0.1)));
+        assert_eq!(monitors(&s), Some(1.0));
+        assert_eq!(measured(&site(), &s), Some(2.4));
+        s.devices.remove(0);
+        assert_eq!(measured(&site(), &s), Some(1.0), "monitors without floors");
     }
 
     #[test]

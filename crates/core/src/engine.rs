@@ -20,6 +20,7 @@ use crate::io::{
 };
 use crate::ladder::{Hold, Shed};
 use crate::mode::Mode;
+use crate::monitor::MonitorStatus;
 use crate::peaks::{HourLimit, MonthLedger, hour_limit};
 use crate::policy::{Context, ManualOverride, PeakGuardCaps, Policy, Proposal, UserSetpointBase};
 use crate::tariff::CapacityTariff;
@@ -204,6 +205,7 @@ impl Engine {
             let held = match &mut d {
                 Device::Floor(z) => restore_floor(z, p, resume, now),
                 Device::Charger(c) => restore_charger(c, p, resume, now),
+                Device::Monitor(_) => None,
             };
             guard.shed.extend(held);
             devices.insert(d.id().clone(), d);
@@ -257,6 +259,24 @@ impl Engine {
                 .map(|(hour, kwh)| Output::PersistDeviceHour { device, hour, kwh })
                 .into_iter()
                 .collect(),
+            Input::MonitorPower { device, at, power } => {
+                if let Some(m) = self
+                    .devices
+                    .get_mut(&device)
+                    .and_then(Device::as_monitor_mut)
+                {
+                    m.on_power(at, power);
+                }
+                Vec::new()
+            }
+            Input::MonitorEnergy { device, at, total } => self
+                .devices
+                .get_mut(&device)
+                .and_then(Device::as_monitor_mut)
+                .and_then(|m| m.on_energy(at, total))
+                .map(|(hour, kwh)| Output::PersistDeviceHour { device, hour, kwh })
+                .into_iter()
+                .collect(),
             Input::Charger { device, reading } => {
                 let detected = self
                     .devices
@@ -278,13 +298,16 @@ impl Engine {
                     .collect()
             }
             Input::SetMode { at, mode } => self.set_mode(at, mode),
-            Input::SetShedAllowed { device, allowed } => match self.devices.get_mut(&device) {
-                Some(d) => {
-                    d.set_shed_allowed(allowed);
-                    vec![Output::PersistShedAllowed { device, allowed }]
-                }
-                None => Vec::new(),
-            },
+            Input::SetShedAllowed { device, allowed } => {
+                let applies = self
+                    .devices
+                    .get_mut(&device)
+                    .is_some_and(|d| d.set_shed_allowed(allowed));
+                applies
+                    .then_some(Output::PersistShedAllowed { device, allowed })
+                    .into_iter()
+                    .collect()
+            }
             Input::Tick { at } => self.evaluate(at),
         }
     }
@@ -365,6 +388,7 @@ impl Engine {
                 match d {
                     Device::Floor(z) => z.last_would_write = None,
                     Device::Charger(c) => c.last_would_write = None,
+                    Device::Monitor(_) => {}
                 }
             }
         }
@@ -464,6 +488,7 @@ impl Engine {
                     );
                 }
                 Device::Charger(c) => out.extend(actuate_charger(c, &self.guard, now, mode)),
+                Device::Monitor(_) => {}
             }
         }
         out
@@ -535,6 +560,14 @@ impl Engine {
                     estimated: false,
                 });
                 (load, DeviceDetail::Charger(status))
+            }
+            Device::Monitor(m) => {
+                let power = m.power.map(|(p, _)| p);
+                let load = power.map(|power| Load {
+                    power,
+                    estimated: false,
+                });
+                (load, DeviceDetail::Monitor(MonitorStatus { power }))
             }
         };
         DeviceStatus {
@@ -842,8 +875,24 @@ mod tests {
                 total: Kwh::new(1.0),
             },
             Input::SetShedAllowed {
-                device: ghost,
+                device: ghost.clone(),
                 allowed: true,
+            },
+            Input::MonitorPower {
+                device: ghost.clone(),
+                at: t,
+                power: Kw::new(1.0),
+            },
+            Input::MonitorEnergy {
+                device: ghost,
+                at: t,
+                total: Kwh::new(1.0),
+            },
+            // A floor is no monitor.
+            Input::MonitorPower {
+                device: id("bathroom"),
+                at: t,
+                power: Kw::new(1.0),
             },
         ] {
             assert_eq!(e.handle(input), Vec::<Output>::new());
@@ -1143,5 +1192,63 @@ mod tests {
             }),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn monitors_are_read_and_never_shed() {
+        let mut c = cfg();
+        c.devices
+            .push(DeviceConfig::Monitor(crate::device::tests::monitor(
+                "heat_pump",
+            )));
+        let mut e = Engine::new(c, PersistedState::default(), ts(T0));
+        let heat_pump = id("heat_pump");
+        assert_eq!(
+            e.handle(Input::MonitorPower {
+                device: heat_pump.clone(),
+                at: ts(T0),
+                power: Kw::new(0.9),
+            }),
+            Vec::new()
+        );
+        assert_eq!(
+            e.handle(Input::MonitorEnergy {
+                device: heat_pump.clone(),
+                at: ts("2026-11-15T17:00:30Z"),
+                total: Kwh::new(10.0),
+            }),
+            Vec::new()
+        );
+        assert_eq!(
+            e.handle(Input::MonitorEnergy {
+                device: heat_pump.clone(),
+                at: ts("2026-11-15T18:00:30Z"),
+                total: Kwh::new(10.5),
+            }),
+            vec![Output::PersistDeviceHour {
+                device: heat_pump.clone(),
+                hour: HourStart::containing(ts(T0)),
+                kwh: Kwh::new(10.5) - Kwh::new(10.0),
+            }]
+        );
+        assert_eq!(
+            e.handle(Input::SetShedAllowed {
+                device: heat_pump,
+                allowed: false,
+            }),
+            Vec::new(),
+            "nothing to shed"
+        );
+        e.handle(Input::SetMode {
+            at: ts(T0),
+            mode: Mode::Active,
+        });
+        let out = e.handle(Input::Tick { at: ts(T0) });
+        assert!(out.iter().any(|o| matches!(
+            o,
+            Output::PublishStatus(s) if s.devices[2].load == Some(Load { power: Kw::new(0.9), estimated: false })
+                && s.devices[2].priority.is_none()
+                && s.devices[2].shed_state().is_none()
+        )));
     }
 }

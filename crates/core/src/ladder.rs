@@ -164,6 +164,7 @@ impl<'a> Lever<'a> {
         match device {
             Device::Floor(f) => Some(Self::Floor(f)),
             Device::Charger(c) => Some(Self::Charger(c)),
+            Device::Monitor(_) => None,
         }
     }
 

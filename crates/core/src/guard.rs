@@ -701,6 +701,17 @@ mod tests {
     }
 
     #[test]
+    fn monitors_are_never_shed() {
+        let mut r = Rig::new(&[("bathroom", 1, 1.0)]);
+        let mut m = crate::monitor::Monitor::new(crate::device::tests::monitor("heat_pump"));
+        m.on_power(at(0, 0), Kw::new(2.0));
+        r.zones.insert(m.id().clone(), Device::Monitor(m));
+        r.step(at(30, 0), 9.0);
+        assert_eq!(r.shed_ids(), ["bathroom"]);
+        assert_eq!(r.state.shed.len(), 1);
+    }
+
+    #[test]
     fn idle_zones_are_not_shed() {
         let mut r = Rig::new(&[("bathroom", 1, 0.01), ("hallway", 3, 1.0)]);
         r.step(at(30, 0), 5.0);
