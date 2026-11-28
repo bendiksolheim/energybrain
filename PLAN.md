@@ -1177,3 +1177,142 @@ zone with shed bands, events grouped by hour (tap → zoom).
 (tap → day). Then delete `/legacy`, `assets/`, uPlot, `/api/day` and `/api/month`. Update
 §8 as superseded, the architecture diagrams (`system.d2`, `crates.d2` via `just arch-render`),
 `docs/dev.md`, `docs/docker.md`, and the CLAUDE.md decision log.
+
+---
+
+## 11. Devices (one list, kinds and drivers)
+
+Goal: energybrain should not be tailored to one house. Floors and the EV charger are
+configured, stored, published and shed in two different ways today; the water heater and
+heat pump would add two more. Instead the config holds **one list of devices**, each with a
+**kind** (what it is and which lever it offers) and a **driver** (how it is reached), and the
+guard sheds them in **one priority order**. Decided with the user on 2026-11-28.
+
+### Decisions
+- **Config:** `[[device]]` entries. Kind keys sit on the device; driver keys sit in a
+  sub-table named after the driver, so a wrong kind/driver pair or a misplaced key is a
+  parse error naming the key:
+  ```toml
+  [[device]]
+  id = "car"
+  kind = "ev_charger"
+  priority = 3
+  min_current = 6
+  [device.easee]
+  serial = "EH000000"
+
+  [[device]]
+  id = "bathroom"
+  kind = "floor"
+  priority = 1
+  [device.zwave_thermostat]
+  setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
+  power_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+  energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
+  ```
+  `[ev]`, `[[zone]]`, `[zones]`, `[thermostat]` and `[actuator]` go away (hard break, no
+  compatibility: one user). Every device-level setting lives on the device. Optional keys keep
+  their defaults, and `example.toml` documents every key of every kind and driver. No shared
+  per-kind default blocks: repetitive, but each device reads completely on its own.
+- **What stays global:** `[guard]` keeps the hour-wide `release_margin` and `restore_stagger`.
+  Floor settings move onto each floor: `echo_tolerance`, `override_minutes`,
+  `heating_threshold_kw`, `learn_rate`, `min_shed_minutes`, `settle_secs`, `deadband`,
+  `min_interval_secs`. The charger already has its own versions of these.
+- **Ids:** one namespace across all kinds (same rules as zone ids), unique in the list. They
+  key the store, topics, status and events.
+- **One priority order across kinds, no mixing.** Every device that can be shed has a
+  `priority` (lower sheds first, ties in id order). A device goes all the way down its own
+  ladder before the next priority is touched: the charger steps its amps down to
+  `min_current`, then pauses if `pause_allowed`, before the floor after it is shed. Releases
+  run in reverse: a device that is only partly shed (car at 10 A) is fully restored before
+  anything with a lower priority number comes back. This generalises today's "charger first,
+  raised only when no floor is shed", which becomes just one possible order. Interleaving a
+  device's steps with other devices' (car to 6 A → bathroom → pause the car) is left for later,
+  as steps with their own priorities. Priorities are config only (no runtime reordering).
+- **Kinds and drivers without a D × I matrix.** Each kind defines **one interface**: the
+  typed inputs it consumes and outputs it emits in core. A driver implements exactly one kind's
+  interface in an adapter crate. Adding a driver for an existing kind changes only an adapter
+  (and the config enum). Adding a kind changes core (its module plus its guard hooks), config
+  and one driver. Nothing is implemented per kind × driver pair.
+  | kind | interface | driver now |
+  |---|---|---|
+  | `floor` | setpoint read/write, optional power (kW) and energy (kWh) readings | `zwave_thermostat` (MQTT) |
+  | `ev_charger` | TTL'd current limit, polled readings | `easee` (cloud API) |
+  | `monitor` | power and/or energy readings, never written | `mqtt` (plain numbers: W and kWh) |
+  | `water_heater` *(later)* | on/off, deferrable with a daily energy need | — |
+  | `heat_pump` *(later)* | write-only state, estimated power | IR blaster, model unknown |
+
+  A floor on a plain relay would be a new kind (or a second floor interface) later, not a
+  driver that changes what `floor` means. An MQTT driver for the charger (Easee split into its
+  own service) would implement `ev_charger` without touching core.
+- **Core model:** `DeviceId` replaces `ZoneId`; the engine holds `BTreeMap<DeviceId, Device>`
+  with `enum Device { Floor(Floor), Charger(Charger), Monitor(Monitor) }`, matched exhaustively
+  (no `_ =>`, no trait objects). Inputs and outputs stay typed per kind
+  (`ThermostatSetpoint { device, … }`, `Charger { device, reading }`, `WriteCharger { device, … }`),
+  so a new kind is a compile error wherever it must be handled. Policies, arbiter and the
+  setpoint actuator stay floor-internal (`ProposalKind` is about setpoints).
+- **The guard sees a ladder, not kinds.** Each sheddable kind exposes the same small view to
+  the guard: load estimate (and whether it is measured or estimated), eligibility now
+  (`shed_allowed`, override, freshness, drawing), the saving of its next step down and
+  whether that step may happen yet, the extra load of its next step up and whether it may
+  happen yet, and its credit while shed. The kind-specific rules (setpoint cap; amps, raise
+  step, pause limits) live behind that view in the kind's module. The guard's ordering,
+  credit, banking, hysteresis, stagger and unreachable-limit logic is written once.
+- **Power is measured or estimated.** Device power in status carries a flag, because the heat
+  pump (via IR) will only ever be estimated, and so are floors before their first report.
+- **One charger with the `easee` driver** (config validation; the credentials stay on the
+  device, env vars unchanged). Core itself has no limit on chargers. Floors and monitors can be
+  many.
+- **Status:** `zones` and `charger` become one `devices` list in `Status`, a tagged
+  `{"id", "name", "kind", "priority", …kind fields}` per device. This changes
+  `energybrain/status`, `/api/state`, the stored event JSON, `/metrics` labels (`zone` →
+  `device`) and the web app.
+- **MQTT/HomeKit:** `energybrain/device/<id>/shed_allowed` (+ `/set`) and
+  `energybrain/device/<id>/shed` for every sheddable device (the charger's `ev/limited`
+  becomes `device/<id>/shed`). `energybrain/mode` is unchanged. Nothing in HomeKit uses the
+  old topics yet.
+- **Store migration 4:** `zones` → `devices` (floor columns, keyed by device id, so learned
+  bases and heater power survive when ids stay the same), `zone_hourly_energy` →
+  `device_hourly_energy`, `zone_samples` → `device_samples`, stored events' `zone` field →
+  `device` (SQLite JSON functions), indexed column renamed. The charger's data has no id
+  today (`settings` keys, `samples` columns, charger events): it is moved to the configured
+  charger's id on the first open, which needs the config, so it happens in the store's open
+  step rather than the SQL migration. If that gets fiddly, losing the charger's minute history
+  is acceptable (user); its persisted write expires by TTL anyway. Hourly energy and the
+  current month's peaks must survive.
+- **Heat pump, for the model (not built here).** An IR blaster can control it but not read it:
+  no echo, no confirmation, no override detection (the remote is invisible), no power
+  reading. The pattern will be periodic re-sends of the full state, like the Easee TTL
+  refresh, and power estimated per state or learned from the meter's step right after a
+  command (noisy: inverter ramps, defrost). Shedding it may cost more than it saves if
+  floors make up for it (COP 2–4), so it will likely sit late in the order, or step down a few
+  degrees rather than off. The ladder view must allow an estimated load and steps that
+  cannot be confirmed.
+
+### Milestones
+Each ends with `just check` green and a commit.
+
+**D1 — Core device model.** `DeviceId`, `Device` enum, `Floor` (today's `Zone`), `Charger`
+keyed by id, per-floor settings on `FloorConfig`, `Status::devices` with the
+measured/estimated flag, inputs/outputs keyed by device. Engine config takes a device list.
+Config still parses the old format and maps it (temporary). Snapshots updated.
+
+**D2 — The ladder.** Guard rewritten over the ladder view, one priority order across kinds,
+no mixing, reverse-order release. Scenario tests for: charger first (today's behaviour), two
+floors then the car, car last, a partially shed car restored before lower priorities. The
+proptest carries over.
+
+**D3 — `[[device]]` config.** Kinds with driver sub-tables, the old sections removed, every
+key documented in `example.toml`, `dev.toml`/`sim.toml` and the sim's dev-config test
+updated, one-easee-charger validation.
+
+**D4 — Adapters and store.** MQTT translator routes by driver (`zwave_thermostat` topics) and
+publishes `device/<id>/…`; the Easee link takes the device id; store migration 4 plus the
+charger adoption step, tested against a database built with migration 3.
+
+**D5 — `monitor` kind.** `mqtt` driver (power topic in W, energy topic in kWh, plain
+numbers); readings in status, samples and hourly energy; the breakdown counts them.
+
+**D6 — Presentation and docs.** View/web: one device list on the day page (floors, charger,
+monitors), metrics labels, the simulator's config, `system.d2`/`engine.d2` (`just arch`),
+`docs/`, the CLAUDE.md decision log, and §2/§6/§9 marked where §11 supersedes them.

@@ -73,7 +73,8 @@ keep it up to date if a decision changes.
 - Runtime host: Docker on amd64. No metrics stack: Grafana/VictoriaMetrics dropped from
   compose; observe mode is reviewed via `/api/events`.
 - Other big loads: Easee Charge Lite EV charger (WiFi/cloud API; controlled since E4 when
-  `[ev]` is configured, PLAN.md §9), heat pump (not controllable, only in the meter reading).
+  `[ev]` is configured, PLAN.md §9), heat pump (not controllable yet, only in the meter reading; an IR blaster is on its way,
+  model unknown: write-only, no readings, power will be estimated).
 - EV: Jaguar I-Pace on the Easee, charging **1-phase** (10 A ≈ 2.2–2.3 kW; 6 A min ≈ 1.4 kW,
   32 A max ≈ 7.4 kW). Usually run at 10–15 A from the Easee app. No departure target needed
   yet: the charger may be shed freely. Easee/Tibber smart charging is off (no competing
@@ -314,3 +315,10 @@ keep it up to date if a decision changes.
   `/api/day` and `/api/month` are gone. Loading a day or month for a page
   (`energybrain_http::day_page`/`month_page`: default today, date validation, blocking store
   read) stays in the gated http crate; the server functions only call them.
+- Devices (PLAN.md §11, user decision 2026-11-28): one `[[device]]` list with a `kind` (one
+  interface per kind) and a driver sub-table (`[device.easee]`, `[device.zwave_thermostat]`).
+  Drivers implement exactly one kind's interface, never kind × driver code. One priority
+  order across kinds, a device's steps are not interleaved with others', releases in reverse.
+  Every device setting lives on the device (defaults allowed, documented per kind); old config
+  format, HomeKit topics and status shape are broken deliberately (one user). One `easee`
+  charger for now.
