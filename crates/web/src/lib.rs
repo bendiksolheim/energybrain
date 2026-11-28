@@ -10,6 +10,7 @@ pub mod app;
 mod chart;
 mod header;
 mod pages;
+mod plan;
 #[cfg(feature = "ssr")]
 mod server;
 

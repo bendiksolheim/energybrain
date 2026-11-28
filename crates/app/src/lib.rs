@@ -5,6 +5,7 @@
 //! tick interval and the shutdown signal, and fans the engine's outputs out to MQTT, the
 //! Easee link, the store thread, the HTTP state and the logs.
 
+use energybrain_house::House;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,7 +21,7 @@ use energybrain_http::{
     SiteDevice,
 };
 use energybrain_mqtt::{Decoded, Link, Publisher, Translator, TransportEvent, connect};
-use energybrain_store::{SqliteStore, Store, StoreError};
+use energybrain_store::{SqliteStore, Store, StoreError, StoredPlan};
 use jiff::{SignedDuration, Timestamp};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -100,6 +101,7 @@ fn site(config: &Config) -> Site {
                 kind: DeviceKind::of(d),
             })
             .collect(),
+        placements: config.placements.clone(),
     }
 }
 
@@ -126,6 +128,20 @@ pub struct Runtime {
     pub charger: Option<energybrain_easee::Link>,
     /// The web app's browser bundle (`pkg/`), built by `cargo leptos build`.
     pub site_root: std::path::PathBuf,
+    /// The house plan at startup ([`stored_house`]).
+    pub house: Option<House>,
+}
+
+/// The house plan from [`SqliteStore::latest_plan`], if there is one and it parses (PLAN.md
+/// §12). A plan that doesn't parse (e.g. written for a newer format) or can't be read is
+/// logged and left out: the front page then shows no plan.
+pub fn stored_house(latest: Result<Option<StoredPlan>, StoreError>) -> Option<House> {
+    let plan = latest
+        .inspect_err(|e| warn!(error = %e, "cannot read the house plan"))
+        .ok()??;
+    energybrain_house::parse(&plan.text)
+        .inspect_err(|e| warn!(id = plan.id, error = %e, "the stored house plan does not parse"))
+        .ok()
 }
 
 /// Hours older than this are not loaded; the ledger only needs the current month.
@@ -156,6 +172,7 @@ async fn serve(
         retry_delay,
         charger,
         site_root,
+        house,
     } = rt;
     let now = clock.now();
     let persisted = store.load(now - HISTORY)?;
@@ -180,6 +197,7 @@ async fn serve(
             site: Arc::new(site(&config)),
             max_status_age: SignedDuration::from_secs(30)
                 .max(SignedDuration::try_from(tick * 3).unwrap_or_default()),
+            house: watch::channel(house.map(Arc::new)).1,
         },
         &site_root,
     );

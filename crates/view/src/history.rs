@@ -19,6 +19,7 @@ use energybrain_core::peaks::{DayPeak, MonthLedger};
 use energybrain_core::tariff::{CapacityTariff, Tier};
 use energybrain_core::time::{HourStart, LocalCalendar, LocalMonth};
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
+use energybrain_house::Placement;
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
@@ -67,6 +68,8 @@ pub struct Site {
     pub target: Kw,
     /// The configured devices, in configuration order.
     pub devices: Vec<SiteDevice>,
+    /// Where devices are drawn on the house plan, in configuration order.
+    pub placements: Vec<Placement>,
 }
 
 /// A configured device, as the views need it.
@@ -712,12 +715,13 @@ pub mod fixtures {
     use energybrain_core::io::{DeviceSample, SampleDetail};
     use energybrain_core::tariff::Step;
     use energybrain_core::units::Kr;
+    use energybrain_house::{Point, RoomId};
     use jiff::tz::TimeZone;
 
     use super::{
         CapacityTariff, Celsius, ChargerSample, DeviceId, DeviceKind, FloorSample, GuardStatus,
-        History, HourEnergy, HourStart, Kw, Kwh, LocalCalendar, Mode, Quality, Sample, Site,
-        SiteDevice, Timestamp,
+        History, HourEnergy, HourStart, Kw, Kwh, LocalCalendar, Mode, Placement, Quality, Sample,
+        Site, SiteDevice, Timestamp,
     };
 
     pub fn ts(s: &str) -> Timestamp {
@@ -747,6 +751,20 @@ pub mod fixtures {
                 device("car", "Car", DeviceKind::EvCharger),
                 device("heat_pump", "Heat pump", DeviceKind::Monitor),
             ],
+            placements: vec![
+                placement("bathroom", "bathroom", None),
+                placement("basement", "basement", None),
+                placement("car", "driveway", Some(Point::new(12.5, 8.0))),
+                placement("heat_pump", "laundry", None),
+            ],
+        }
+    }
+
+    pub fn placement(device: &str, room: &str, position: Option<Point>) -> Placement {
+        Placement {
+            device: id(device),
+            room: RoomId::new(room).unwrap(),
+            position,
         }
     }
 

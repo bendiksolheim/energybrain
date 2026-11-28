@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 axum = "0.8.9"
 energybrain-core = { version = "0.1.0", path = "../core" }
+energybrain-house = { version = "0.1.0", path = "../house" }
 energybrain-view = { version = "0.1.0", path = "../view" }
 futures-util = { version = "0.3.34", default-features = false }
 jiff = "1.0.0"

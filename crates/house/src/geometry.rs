@@ -12,6 +12,10 @@ use energybrain_core::units::{Metre, SquareMetre};
 
 /// The smallest outline area accepted: anything smaller is a drawing mistake, not a room.
 const MIN_AREA: f64 = 0.01;
+/// Grid cells along the longer side when looking for a label point.
+const LABEL_GRID: f64 = 40.0;
+/// Label candidates this close to the deepest one count as equally deep.
+const LABEL_TIE: f64 = 0.01;
 
 /// A point on a storey, in metres: x grows to the right, y downwards (as on the drawing).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -165,6 +169,51 @@ impl Polygon {
             .map(|(a, b)| segment_distance(p, a, b))
             .fold(f64::INFINITY, f64::min);
         Metre::new(nearest)
+    }
+
+    /// A point well inside the outline, for its label and icons: of a 40 × 40 grid over the
+    /// bounds, the points inside that are (within 1 cm) furthest from the outline, and of
+    /// those the one nearest the centroid, so a rectangle gets its centre. The centroid when no
+    /// grid point lands inside (a sliver).
+    pub fn label_point(&self) -> Point {
+        let Bounds { min, max } = self.bounds();
+        let (x0, y0) = min.raw();
+        let step = (max.x.value() - x0).max(max.y.value() - y0) / LABEL_GRID;
+        let mut inside = Vec::new();
+        let mut y = y0 + step / 2.0;
+        while y < max.y.value() {
+            let mut x = x0 + step / 2.0;
+            while x < max.x.value() {
+                let p = Point::new(x, y);
+                if self.contains(p) {
+                    inside.push((self.distance_to_outline(p).value(), p));
+                }
+                x += step;
+            }
+            y += step;
+        }
+        let centroid = self.centroid();
+        let deepest = inside.iter().map(|&(d, _)| d).fold(0.0, f64::max);
+        let (cx, cy) = centroid.raw();
+        let off = |p: Point| (p.x.value() - cx).hypot(p.y.value() - cy);
+        inside
+            .into_iter()
+            .filter(|&(d, _)| d >= deepest - LABEL_TIE)
+            .map(|(_, p)| p)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+            .unwrap_or(centroid)
+    }
+
+    /// The centre of mass of the enclosed area.
+    pub fn centroid(&self) -> Point {
+        let (mut cx, mut cy, mut twice) = (0.0, 0.0, 0.0);
+        for ((x1, y1), (x2, y2)) in self.edges() {
+            let c = x1 * y2 - x2 * y1;
+            twice += c;
+            cx += (x1 + x2) * c;
+            cy += (y1 + y2) * c;
+        }
+        Point::new(cx / (3.0 * twice), cy / (3.0 * twice))
     }
 
     /// The smallest box holding every point.
@@ -402,6 +451,26 @@ mod tests {
         assert_eq!(l.distance_to_outline(Point::new(2.0, 2.0)), Metre::new(1.0));
         // Nearest to a corner.
         assert_eq!(l.distance_to_outline(Point::new(7.0, 5.0)), Metre::new(5.0));
+    }
+
+    #[test]
+    fn label_points_sit_well_inside() {
+        assert_eq!(rect().centroid(), Point::new(1.0, 1.5));
+        // A 40 × 40 grid over a 2 × 3 box: cells of 7.5 cm, the centre is a cell corner.
+        let p = rect().label_point();
+        assert!(
+            (p.x.value() - 1.0).abs() < 0.04 && (p.y.value() - 1.5).abs() < 0.04,
+            "{p}"
+        );
+        // The L's centroid is in its corner, outside; the label goes into an arm.
+        let l = ell();
+        assert!(!l.contains(l.centroid()));
+        let p = l.label_point();
+        assert!(l.contains(p), "{p}");
+        assert!(l.distance_to_outline(p) >= Metre::new(0.45), "{p}");
+        // A sliver no grid point lands in falls back to its centroid.
+        let sliver = poly(&[(0.0, 0.0), (10.0, 0.0), (10.0, 0.002)]).unwrap();
+        assert_eq!(sliver.label_point(), sliver.centroid());
     }
 
     #[test]

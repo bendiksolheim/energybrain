@@ -107,6 +107,7 @@ async fn runtime(cfg: Config, store: Box<dyn Store>, events: EventQuery) -> (Run
         retry_delay: Duration::from_millis(50),
         charger: None,
         site_root: "target/site".into(),
+        house: None,
     };
     (rt, port)
 }
@@ -595,4 +596,20 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     let car = &state.devices[&energybrain_core::ids::DeviceId::new("car").unwrap()];
     assert_eq!(car.shed_allowed, Some(false));
     assert_eq!(car.charger_write, None);
+}
+
+#[test]
+fn the_stored_house_plan_is_used_only_if_it_parses() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    assert_eq!(stored_house(store.latest_plan()), None);
+    store.save_plan(ts(NOW), "version = 2").unwrap();
+    assert_eq!(stored_house(store.latest_plan()), None);
+    let example = include_str!("../../../config/house.example.toml");
+    store.save_plan(ts(NOW), example).unwrap();
+    let house = stored_house(store.latest_plan()).unwrap();
+    assert_eq!(house, energybrain_house::parse(example).unwrap());
+    assert_eq!(
+        stored_house(Err(StoreError::Corrupt("unreadable".to_owned()))),
+        None
+    );
 }

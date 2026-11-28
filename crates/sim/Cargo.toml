@@ -13,6 +13,7 @@ energybrain-config = { version = "0.1.0", path = "../config" }
 energybrain-core = { version = "0.1.0", path = "../core" }
 energybrain-easee = { version = "0.1.0", path = "../easee" }
 energybrain-han = { version = "0.1.0", path = "../han" }
+energybrain-house = { version = "0.1.0", path = "../house" }
 energybrain-mqtt = { version = "0.1.0", path = "../mqtt" }
 energybrain-store = { version = "0.1.0", path = "../store" }
 jiff = "1.0.0"

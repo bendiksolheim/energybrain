@@ -3,6 +3,8 @@
 
 mod metrics;
 
+use energybrain_house::House;
+use energybrain_view::house::{PlanView, plan_view};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -58,6 +60,17 @@ pub struct AppState {
     pub site: Arc<Site>,
     /// A status older than this means the engine loop has stalled.
     pub max_status_age: SignedDuration,
+    /// The house plan, if one has been uploaded and parses (PLAN.md §12).
+    pub house: watch::Receiver<Option<Arc<House>>>,
+}
+
+/// The house plan as the front page draws it (`None` without a plan).
+pub fn house_plan(state: &AppState) -> Option<PlanView> {
+    state
+        .house
+        .borrow()
+        .as_deref()
+        .map(|h| plan_view(h, &state.site))
 }
 
 /// The HTTP routes.
@@ -282,6 +295,7 @@ mod tests {
             history,
             site: Arc::new(history::fixtures::site()),
             max_status_age: SignedDuration::from_secs(30),
+            house: watch::channel(None).1,
         };
         Rig {
             status,
@@ -302,6 +316,19 @@ mod tests {
         let code = res.status();
         let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
         (code, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[test]
+    fn the_house_plan_is_drawn_from_the_state() {
+        let mut state = rig(no_events()).state;
+        assert_eq!(house_plan(&state), None);
+        let house =
+            energybrain_house::parse(include_str!("../../../config/house.example.toml")).unwrap();
+        state.house = watch::channel(Some(Arc::new(house))).1;
+        let plan = house_plan(&state).unwrap();
+        assert_eq!(plan.storeys.len(), 3);
+        // The fixture site's car is pinned on the ground floor.
+        assert_eq!(plan.storeys[0].pins[0].icon.device, "car");
     }
 
     #[test]

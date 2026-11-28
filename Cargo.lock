@@ -835,6 +835,7 @@ dependencies = [
  "energybrain-config",
  "energybrain-core",
  "energybrain-easee",
+ "energybrain-house",
  "energybrain-http",
  "energybrain-mqtt",
  "energybrain-store",
@@ -917,6 +918,7 @@ version = "0.1.0"
 dependencies = [
  "axum 0.8.9",
  "energybrain-core",
+ "energybrain-house",
  "energybrain-view",
  "futures-util",
  "insta",
@@ -954,6 +956,7 @@ dependencies = [
  "energybrain-core",
  "energybrain-easee",
  "energybrain-han",
+ "energybrain-house",
  "energybrain-mqtt",
  "energybrain-store",
  "insta",
@@ -986,6 +989,7 @@ name = "energybrain-view"
 version = "0.1.0"
 dependencies = [
  "energybrain-core",
+ "energybrain-house",
  "insta",
  "jiff",
  "serde",

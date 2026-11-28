@@ -179,6 +179,14 @@ const MIGRATIONS: &[&str] = &[
         WHERE json_extract(json, '$.kind.zone') IS NOT NULL;
     ALTER TABLE events RENAME COLUMN zone TO device;
 ",
+    // 5: house plans (PLAN.md §12), every uploaded version as it was uploaded.
+    "
+    CREATE TABLE house_plans (
+        id INTEGER PRIMARY KEY,
+        at INTEGER NOT NULL,
+        text TEXT NOT NULL
+    );
+",
 ];
 
 /// Event kinds that had no device before migration 4: the charger's.
@@ -330,6 +338,18 @@ pub struct Adopted {
     pub settings: usize,
 }
 
+/// A stored house plan: the uploaded `house.toml` text, as it was uploaded (the caller parses
+/// it, so a plan stays readable when the format moves on).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPlan {
+    /// Increases with every upload.
+    pub id: i64,
+    /// When it was uploaded.
+    pub at: Timestamp,
+    /// The file's text.
+    pub text: String,
+}
+
 /// The `SQLite` store.
 #[derive(Debug)]
 pub struct SqliteStore {
@@ -434,6 +454,39 @@ impl SqliteStore {
     pub fn with_sample_retention(mut self, retention: SignedDuration) -> Self {
         self.sampler.retention = retention;
         self
+    }
+
+    /// Stores a new version of the house plan; it becomes the latest.
+    pub fn save_plan(&self, at: Timestamp, text: &str) -> Result<StoredPlan, StoreError> {
+        self.conn.execute(
+            "INSERT INTO house_plans (at, text) VALUES (?1, ?2)",
+            params![at.as_second(), text],
+        )?;
+        Ok(StoredPlan {
+            id: self.conn.last_insert_rowid(),
+            at,
+            text: text.to_owned(),
+        })
+    }
+
+    /// The latest house plan, if one was ever saved.
+    pub fn latest_plan(&self) -> Result<Option<StoredPlan>, StoreError> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT id, at, text FROM house_plans ORDER BY id DESC LIMIT 1",
+                [],
+                read_plan,
+            )
+            .optional()?;
+        row.map(|(id, at, text)| {
+            Ok(StoredPlan {
+                id,
+                at: timestamp(at)?,
+                text,
+            })
+        })
+        .transpose()
     }
 
     /// The schema version of the open database.
@@ -921,6 +974,10 @@ fn attach(samples: &mut [Sample], at: i64, device: DeviceSample) -> Result<(), S
 }
 
 fn read_device_hour(r: &Row<'_>) -> rusqlite::Result<(String, i64, f64)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+}
+
+fn read_plan(r: &Row<'_>) -> rusqlite::Result<(i64, i64, String)> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
 }
 
@@ -1444,7 +1501,7 @@ mod tests {
             tx.commit().unwrap();
         }
         let s = SqliteStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 4);
+        assert_eq!(s.schema_version().unwrap(), 5);
         let samples = s.samples(Timestamp::MIN, Timestamp::MAX).unwrap();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].power, Some(Kw::new(6.1)));
@@ -1522,7 +1579,7 @@ mod tests {
         let path = dir.path().join("v3.db");
         v3_database(&path);
         let mut s = SqliteStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 4);
+        assert_eq!(s.schema_version().unwrap(), 5);
         // Without a charger configured, its old data waits.
         assert_eq!(s.adopt_charger(None).unwrap(), Adopted::default());
         let car = zone("car");
@@ -1851,12 +1908,38 @@ mod tests {
         let path = dir.path().join("eb.db");
         {
             let mut s = SqliteStore::open(&path).unwrap();
-            assert_eq!(s.schema_version().unwrap(), 4);
+            assert_eq!(s.schema_version().unwrap(), 5);
             s.apply(&outputs()).unwrap();
         }
         let s = SqliteStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 4);
+        assert_eq!(s.schema_version().unwrap(), 5);
         assert_eq!(s.load(ts(SINCE)).unwrap(), expected(ts(SINCE)));
+    }
+
+    #[test]
+    fn house_plans_keep_every_version() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        assert_eq!(s.latest_plan().unwrap(), None);
+        let first = s
+            .save_plan(ts("2026-11-28T10:00:00Z"), "version = 1")
+            .unwrap();
+        let second = s
+            .save_plan(ts("2026-11-28T11:00:00Z"), "version = 1 # b")
+            .unwrap();
+        assert!(second.id > first.id);
+        assert_eq!(s.latest_plan().unwrap(), Some(second));
+        let n: i64 = first_value(&s.conn, "SELECT count(*) FROM house_plans")
+            .unwrap()
+            .unwrap();
+        assert_eq!(n, 2);
+        // A corrupt time is reported; a missing table fails both calls.
+        s.conn
+            .execute("UPDATE house_plans SET at = ?1", [i64::MAX])
+            .unwrap();
+        assert!(matches!(s.latest_plan(), Err(StoreError::Corrupt(_))));
+        s.conn.execute_batch("DROP TABLE house_plans").unwrap();
+        assert!(s.latest_plan().is_err());
+        assert!(s.save_plan(ts("2026-11-28T12:00:00Z"), "").is_err());
     }
 
     #[test]
@@ -1871,7 +1954,7 @@ mod tests {
         let err = SqliteStore::open(&path).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "database schema version 99 is newer than this build knows (4)"
+            "database schema version 99 is newer than this build knows (5)"
         );
     }
 

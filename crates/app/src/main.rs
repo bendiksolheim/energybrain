@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use energybrain::{Runtime, SystemClock, run, sqlite_events, sqlite_history};
+use energybrain::{Runtime, SystemClock, run, sqlite_events, sqlite_history, stored_house};
 use energybrain_store::SqliteStore;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
@@ -27,6 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The charger's data from before migration 4 had no device id (PLAN.md §11).
     let adopted = store.adopt_charger(config.easee.as_ref().map(|e| &e.device))?;
     tracing::info!(?adopted, "store opened");
+    let house = stored_house(store.latest_plan());
     let events = sqlite_events(config.store_path.clone());
     let history = sqlite_history(config.store_path.clone());
     let listener = tokio::net::TcpListener::bind(config.http_listen).await?;
@@ -56,6 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         site_root: std::env::var("ENERGYBRAIN_SITE_ROOT")
             .unwrap_or_else(|_| "target/site".to_owned())
             .into(),
+        house,
     };
     run(runtime, shutdown).await?;
     Ok(())

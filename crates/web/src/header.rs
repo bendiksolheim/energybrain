@@ -1,10 +1,13 @@
 //! The live header: the running hour against its limit, the status tiles and the zones.
 
+use energybrain_view::house::PlanView;
 use energybrain_view::status::{DeviceChip, DeviceState, HourBudget, StatusBar, Tile, Tone};
 use leptos::prelude::*;
+use leptos_router::hooks::use_location;
 
-use crate::api::latest_status;
+use crate::api::{latest_status, load_plan};
 use crate::in_browser;
+use crate::plan::HousePlan;
 
 /// CSS class for a tone.
 pub fn tone(t: Tone) -> &'static str {
@@ -18,6 +21,14 @@ pub fn tone(t: Tone) -> &'static str {
 #[component]
 pub fn Header() -> impl IntoView {
     let status = Resource::new(|| (), |()| latest_status());
+    // The plan's geometry is fetched once; the live status colours it. Front page only.
+    let plan = Resource::new(|| (), |()| load_plan());
+    let location = use_location();
+    let front_plan = move || {
+        (location.pathname.get() == "/")
+            .then(|| plan.get().and_then(Result::ok).flatten())
+            .flatten()
+    };
     // Pushed by `/api/stream` once the page runs in the browser; until then (and on the
     // server) the header shows the status the page was rendered with.
     let live = RwSignal::new(None::<StatusBar>);
@@ -26,7 +37,7 @@ pub fn Header() -> impl IntoView {
         <header class="top">
             <Suspense fallback=|| view! { <Brand status=None/><p class="empty">"Loading…"</p> }>
                 {move || live.get().map(|s| Ok(Some(s))).or_else(|| status.get()).map(|r| match r {
-                    Ok(Some(s)) => view! { <Brand status=Some(s.clone())/><Status status=s/> }.into_any(),
+                    Ok(Some(s)) => view! { <Brand status=Some(s.clone())/><Status status=s plan=front_plan()/> }.into_any(),
                     Ok(None) => view! { <Brand status=None/><p class="empty">"No status from the engine yet."</p> }.into_any(),
                     Err(e) => view! { <Brand status=None/><p class="empty">"Status unavailable: " {e.to_string()}</p> }.into_any(),
                 })}
@@ -77,7 +88,7 @@ fn Brand(status: Option<StatusBar>) -> impl IntoView {
 }
 
 #[component]
-fn Status(status: StatusBar) -> impl IntoView {
+fn Status(status: StatusBar, plan: Option<PlanView>) -> impl IntoView {
     let StatusBar {
         hour,
         tiles,
@@ -87,6 +98,7 @@ fn Status(status: StatusBar) -> impl IntoView {
     view! {
         <Budget hour/>
         <div class="tiles">{tiles.into_iter().map(|t| view! { <TileView tile=t/> }).collect_view()}</div>
+        {plan.map(|p| view! { <HousePlan plan=p devices=devices.clone()/> })}
         <ul class="zones">{devices.into_iter().map(|d| view! { <Device chip=d/> }).collect_view()}</ul>
     }
 }
@@ -127,7 +139,8 @@ pub fn TileView(tile: Tile) -> impl IntoView {
     }
 }
 
-fn state_class(s: DeviceState) -> &'static str {
+/// CSS class for a device state (shared by the device list and the house plan).
+pub fn state_class(s: DeviceState) -> &'static str {
     match s {
         DeviceState::Idle => "idle",
         DeviceState::Drawing => "heating",

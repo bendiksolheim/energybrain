@@ -54,6 +54,8 @@ eb: energybrain process {
   loop -> easee: "WriteCharger\n(channel)"
   config -> loop: startup {style.stroke-dash: 3}
   config -> plan: "device room / position\n→ Placement"
+  view -> plan: "House → PlanView"
+  store -> loop: "latest house plan\nat startup" {style.stroke-dash: 3}
   loop -> store: "Persist* (channel)"
   store -> loop: "PersistedState\nat startup" {style.stroke-dash: 3}
   loop -> http: "Status (watch)\nwrite counters"
@@ -62,7 +64,7 @@ eb: energybrain process {
   web -> view: "chart geometry,\npresentation types"
 }
 
-db: "SQLite /data\nhours · devices · events · samples" {shape: cylinder; class: external}
+db: "SQLite /data\nhours · devices · events · samples\n· house plans" {shape: cylinder; class: external}
 browser: "Browser\nenergybrain-web as WASM\n(hydrated pages)" {class: external}
 
 house.pulse -> broker: "tibber\nHDLC frames"

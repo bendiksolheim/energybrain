@@ -5,6 +5,7 @@
 #![allow(clippy::unused_async, clippy::unused_async_trait_impl)]
 
 use energybrain_view::day::DayPage;
+use energybrain_view::house::PlanView;
 use energybrain_view::month::MonthPage;
 use energybrain_view::status::StatusBar;
 use leptos::prelude::*;
@@ -15,6 +16,12 @@ pub async fn latest_status() -> Result<Option<StatusBar>, ServerFnError> {
     let st = state()?;
     let status = st.status.borrow().clone();
     Ok(status.map(|s| energybrain_view::status::status_bar(&s, st.site.calendar.time_zone())))
+}
+
+/// The house plan (`None` until one is uploaded). Its colours come from the live status.
+#[server(prefix = "/fn")]
+pub async fn load_plan() -> Result<Option<PlanView>, ServerFnError> {
+    Ok(energybrain_http::house_plan(&state()?))
 }
 
 /// A day (`YYYY-MM-DD`; today when empty).

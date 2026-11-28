@@ -1341,8 +1341,10 @@ break the web app's "no JS" rule (§10). Decided with the user on 2026-11-28.
   (§10). Rooms are polygons, roughly to scale (±20 cm is plenty). Walls are just the shared
   edges: no wall thickness, doors or windows in format version 1.
 - **Colour = device state**, the four states the device list already uses
-  (`DeviceState::{Idle, Drawing, Shed, Overridden}`): idle neutral, drawing warm, shed cool,
-  overridden amber. A floor tints its room. A point device (EV charger, monitor) is an icon
+  (`DeviceState::{Idle, Drawing, Shed, Overridden}`), in the device list's colours: idle
+  neutral, drawing orange, shed light orange with a warning outline, overridden blue. A room
+  with several floors takes the most notable state (shed, overridden, drawing, idle). A floor
+  tints its room. A point device (EV charger, monitor) is an icon
   in its room's centre (several icons in one room are laid out side by side), or at its own
   `position`. The plan is look-only: no tapping and no detail card. It updates live through
   the SSE stream the header already uses.
@@ -1404,13 +1406,14 @@ Each ends with `just check` green and a commit.
 and `SquareMetre` in core, `room`/`position` on every device kind in the config
 (`Config::placements`), `config/house.example.toml`, and `example.toml` documenting the keys.
 
-**H2 — Drawing.** `energybrain-view::house`: fit each storey into its panel, room paths and
+**H2 — Drawing. ✅** `energybrain-view::house`: fit each storey into its panel, room paths and
 label positions, icon layout (room centre or `position`, side by side), colour per state,
-dashed outdoor rooms, insta snapshots. The front-page component, live over SSE. `just dev`
-loads the example house.
+dashed outdoor rooms, insta snapshots. The front-page component, live over SSE. Store
+migration 5 (`house_plans`, every version as uploaded text; moved here from H3 so `just dev`
+can seed the example house), read at startup. `just dev` loads the example house.
 
-**H3 — Upload.** Store migration 5 (plan versions); `/house/edit`: upload → errors, warnings
-and preview → save; the front page picks up the new plan without a restart.
+**H3 — Upload.** `/house/edit`: upload → errors, warnings and preview → save; the front page
+picks up the new plan without a restart.
 
 **H4 — The skill.** `skills/house-plan/SKILL.md` with the format, the area check and the
 worked example, plus a small Python renderer for the preview in the desktop app's sandbox,

@@ -395,3 +395,15 @@ keep it up to date if a decision changes.
   than 5 cm inside both outlines, so walls drawn twice don't count. An outline's closing
   point is dropped if it repeats the first. The config's `room`/`position` are plain fields on
   each `Raw*` device (serde `flatten` doesn't work with `deny_unknown_fields`).
+- H2: the plan is drawn in the header's status block, between the tiles and the device list,
+  on `/` only, so the streamed `StatusBar` colours it with no extra stream. Its geometry
+  (`PlanView`, from `load_plan`) is fetched once; `room_state`/`device_state` map chips to
+  colours. A storey is an SVG in cm view-box units inside a box with CSS `aspect-ratio`
+  (not stretched like the charts); labels and icons are HTML in percent. Label point =
+  `Polygon::label_point` (the deepest point of a 40 × 40 grid, ties go to the one nearest the
+  centroid). Store migration 5 `house_plans(id, at, text)` keeps every upload as raw text;
+  `energybrain::stored_house(store.latest_plan())` parses the latest at startup (a plan that
+  doesn't parse is logged and ignored) into `Runtime::house` → `AppState::house` (a `watch`).
+  The sim saves `config/house.example.toml` into the fresh dev database. The plan's components
+  return `AnyView`: otherwise the header's view type overflows the compiler's query depth in
+  the wasm build, which `cargo check` (`just wasm-check`) doesn't catch, only `just site`.

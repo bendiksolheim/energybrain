@@ -201,6 +201,43 @@ main { padding-bottom: 32px; display: grid; gap: 12px; }
 .heat a, .heat .cell { aspect-ratio: 1; border-radius: 2px; background: var(--heat-0); display: block; }
 .scale { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
 
+/* House plan (PLAN.md §12): one panel per storey. Colours match the device list's dots:
+   drawing orange, shed warn with a ring, overridden blue. */
+.plan {
+  display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  background: var(--surface); border: 1px solid var(--ring); border-radius: 12px;
+  padding: 10px 14px 14px;
+}
+.storey { margin: 0; min-width: 0; }
+.storey figcaption { color: var(--ink-2); font-size: 12px; margin-bottom: 6px; }
+.storey-plan { position: relative; width: 100%; }
+.storey-plan > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.room {
+  fill: var(--page); stroke: var(--axis); stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke; stroke-linejoin: round;
+}
+.room.heating { fill: color-mix(in srgb, var(--s2) 35%, var(--page)); }
+.room.shed { fill: var(--shed); stroke: var(--warn); stroke-width: 2px; }
+.room.overridden { fill: color-mix(in srgb, var(--s1) 28%, var(--page)); }
+.room.outdoor { fill: none; stroke-dasharray: 4 3; }
+.room-label, .pin {
+  position: absolute; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  pointer-events: none; text-align: center;
+}
+.room-name { font-size: 11px; line-height: 1.15; color: var(--ink-2); max-width: 9em; }
+.icons { display: flex; gap: 3px; }
+.icons:empty { display: none; }
+.icon {
+  width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--grid); color: var(--ink-2); pointer-events: auto;
+}
+.icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.icon.ev_charger svg { fill: currentColor; stroke: none; }
+.icon.heating { background: var(--s2); color: #fff; }
+.icon.shed { background: var(--warn); color: #fff; box-shadow: 0 0 0 3px var(--shed); }
+.icon.overridden { background: var(--s1); color: #fff; }
+
 @media (min-width: 720px) {
   .tiles { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
   .zones { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use energybrain::{Runtime, SystemClock, run, sqlite_events, sqlite_history};
+use energybrain::{Runtime, SystemClock, run, sqlite_events, sqlite_history, stored_house};
 use energybrain_config::EaseeConfig;
 use energybrain_core::clock::{Clock, ScaledClock};
 use energybrain_core::io::Output;
@@ -35,16 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     tracing::info!(start = %sim.start, factor = sim.factor.get(), "simulated time");
 
-    // The dev database is fresh each run (`just dev` deletes it); seed the starting mode.
-    std::fs::create_dir_all(config.store_path.parent().unwrap_or(Path::new(".")))?;
-    let mut store =
-        SqliteStore::open(&config.store_path)?.with_sample_retention(config.sample_retention);
-    let seed: Vec<Output> = sim
-        .initial_mode
-        .map(Output::PersistMode)
-        .into_iter()
-        .collect();
-    store.apply(&seed)?;
+    let (store, plan) = seed(&config, &sim, clock.now())?;
 
     let (house, _) = House::new(&sim);
     let mut house_mqtt = config.mqtt.clone();
@@ -118,6 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         site_root: std::env::var("ENERGYBRAIN_SITE_ROOT")
             .unwrap_or_else(|_| "target/site".to_owned())
             .into(),
+        house: plan,
     };
     run(runtime, async move {
         let _ = eb_stopped.changed().await;
@@ -125,4 +117,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
     house_task.await?;
     Ok(())
+}
+
+/// Opens the fresh dev database (`just dev` deletes it each run) and seeds the starting mode
+/// and the made-up house plan (PLAN.md §12), as if it had been uploaded.
+fn seed(
+    config: &energybrain_config::Config,
+    sim: &energybrain_sim::SimConfig,
+    now: jiff::Timestamp,
+) -> Result<(SqliteStore, Option<energybrain_house::House>), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(config.store_path.parent().unwrap_or(Path::new(".")))?;
+    let mut store =
+        SqliteStore::open(&config.store_path)?.with_sample_retention(config.sample_retention);
+    let seed: Vec<Output> = sim
+        .initial_mode
+        .map(Output::PersistMode)
+        .into_iter()
+        .collect();
+    store.apply(&seed)?;
+    store.save_plan(now, include_str!("../../../config/house.example.toml"))?;
+    let plan = stored_house(store.latest_plan());
+    Ok((store, plan))
 }

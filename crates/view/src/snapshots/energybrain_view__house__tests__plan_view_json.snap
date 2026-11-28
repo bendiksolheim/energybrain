@@ -1,0 +1,166 @@
+---
+source: crates/view/src/house.rs
+assertion_line: 242
+expression: "serde_json::to_string_pretty(&plan()).unwrap()"
+---
+{
+  "storeys": [
+    {
+      "id": "ground",
+      "name": "Ground floor",
+      "width": 1450.0,
+      "height": 950.0,
+      "rooms": [
+        {
+          "id": "living",
+          "name": "Living room",
+          "path": "M25 25L625 25L625 525L25 525Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 22.9,
+          "top": 28.7,
+          "icons": []
+        },
+        {
+          "id": "kitchen",
+          "name": "Kitchen",
+          "path": "M625 25L1025 25L1025 525L625 525Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 56.5,
+          "top": 28.3,
+          "icons": []
+        },
+        {
+          "id": "hallway",
+          "name": "Hallway",
+          "path": "M25 525L1025 525L1025 675L325 675L325 925L25 925Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 12.9,
+          "top": 69.7,
+          "icons": []
+        },
+        {
+          "id": "bathroom",
+          "name": "Bathroom",
+          "path": "M325 675L625 675L625 925L325 925Z",
+          "outdoor": false,
+          "floors": [
+            "bathroom"
+          ],
+          "left": 32.5,
+          "top": 84.1,
+          "icons": []
+        },
+        {
+          "id": "bedroom",
+          "name": "Bedroom",
+          "path": "M625 675L1025 675L1025 925L625 925Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 57.2,
+          "top": 84.2,
+          "icons": []
+        },
+        {
+          "id": "driveway",
+          "name": "Driveway",
+          "path": "M1125 425L1425 425L1425 925L1125 925Z",
+          "outdoor": true,
+          "floors": [],
+          "left": 87.5,
+          "top": 70.4,
+          "icons": []
+        }
+      ],
+      "pins": [
+        {
+          "icon": {
+            "device": "car",
+            "name": "Car",
+            "kind": "ev_charger"
+          },
+          "left": 87.9,
+          "top": 86.8
+        }
+      ]
+    },
+    {
+      "id": "basement",
+      "name": "Basement",
+      "width": 1050.0,
+      "height": 550.0,
+      "rooms": [
+        {
+          "id": "basement",
+          "name": "Family room",
+          "path": "M25 25L625 25L625 525L25 525Z",
+          "outdoor": false,
+          "floors": [
+            "basement"
+          ],
+          "left": 31.7,
+          "top": 49.5,
+          "icons": []
+        },
+        {
+          "id": "laundry",
+          "name": "Laundry",
+          "path": "M625 25L1025 25L1025 325L625 325Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 79.0,
+          "top": 30.9,
+          "icons": [
+            {
+              "device": "heat_pump",
+              "name": "Heat pump",
+              "kind": "monitor"
+            }
+          ]
+        },
+        {
+          "id": "storage",
+          "name": "Storage",
+          "path": "M625 325L1025 325L1025 525L625 525Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 79.0,
+          "top": 76.4,
+          "icons": []
+        }
+      ],
+      "pins": []
+    },
+    {
+      "id": "guest",
+      "name": "Guest unit",
+      "width": 850.0,
+      "height": 400.0,
+      "rooms": [
+        {
+          "id": "guest_1",
+          "name": "Guest room 1",
+          "path": "M25 25L425 25L425 375L25 375Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 25.9,
+          "top": 50.0,
+          "icons": []
+        },
+        {
+          "id": "guest_2",
+          "name": "Guest room 2",
+          "path": "M425 25L825 25L825 375L425 375Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 74.1,
+          "top": 50.0,
+          "icons": []
+        }
+      ],
+      "pins": []
+    }
+  ]
+}
