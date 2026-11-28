@@ -5,7 +5,7 @@
 #![allow(clippy::unused_async, clippy::unused_async_trait_impl)]
 
 use energybrain_view::day::DayPage;
-use energybrain_view::house::PlanView;
+use energybrain_view::house::{PlanCheck, PlanEditor, PlanView};
 use energybrain_view::month::MonthPage;
 use energybrain_view::status::StatusBar;
 use leptos::prelude::*;
@@ -22,6 +22,28 @@ pub async fn latest_status() -> Result<Option<StatusBar>, ServerFnError> {
 #[server(prefix = "/fn")]
 pub async fn load_plan() -> Result<Option<PlanView>, ServerFnError> {
     Ok(energybrain_http::house_plan(&state()?))
+}
+
+/// The plan editor, starting from the latest upload.
+#[server(prefix = "/fn")]
+pub async fn load_plan_editor() -> Result<PlanEditor, ServerFnError> {
+    energybrain_http::plan_editor(&state()?)
+        .await
+        .map_err(ServerFnError::new)
+}
+
+/// Checks a plan's text without saving it.
+#[server(prefix = "/fn")]
+pub async fn check_plan(text: String) -> Result<PlanCheck, ServerFnError> {
+    Ok(energybrain_http::check_plan_text(&state()?, &text))
+}
+
+/// Saves a plan and puts it on the front page (refused if it can't be used).
+#[server(prefix = "/fn")]
+pub async fn save_plan(text: String) -> Result<PlanEditor, ServerFnError> {
+    energybrain_http::save_plan(&state()?, text)
+        .await
+        .map_err(ServerFnError::new)
 }
 
 /// A day (`YYYY-MM-DD`; today when empty).

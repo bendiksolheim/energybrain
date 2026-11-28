@@ -5,7 +5,7 @@ use leptos_router::components::{A, Route, Router, Routes};
 use leptos_router::{SsrMode, path};
 
 use crate::header::Header;
-use crate::pages::{DayPage, MonthPage};
+use crate::pages::{DayPage, HouseEditPage, MonthPage};
 
 /// The HTML document around the app (server only).
 pub fn shell(options: LeptosOptions) -> impl IntoView {
@@ -34,6 +34,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 /// complete document. The data is local and quick, so streaming would only add markup.
 #[component]
 pub fn App() -> impl IntoView {
+    provide_context(PlanVersion(RwSignal::new(0)));
     view! {
         <Router>
             <Header/>
@@ -45,8 +46,13 @@ pub fn App() -> impl IntoView {
                 <Routes fallback=|| view! { <p class="empty">"Nothing here."</p> }>
                     <Route path=path!("/") view=DayPage ssr=SsrMode::Async/>
                     <Route path=path!("/month") view=MonthPage ssr=SsrMode::Async/>
+                    <Route path=path!("/house/edit") view=HouseEditPage ssr=SsrMode::Async/>
                 </Routes>
             </main>
         </Router>
     }
 }
+
+/// Bumped when a new house plan is saved, so the header fetches the plan again.
+#[derive(Clone, Copy)]
+pub struct PlanVersion(pub RwSignal<u32>);

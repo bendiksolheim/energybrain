@@ -8,10 +8,15 @@
 use std::fmt::Write;
 
 use energybrain_house::{House, Point};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::fmt::{LocalClock, short_date};
 use crate::history::{DeviceKind, Site};
 use crate::status::{DeviceChip, DeviceState};
+
+/// Plans larger than this are refused (the example is 3 KB).
+pub const MAX_PLAN_BYTES: usize = 256 * 1024;
 
 /// Space around each storey's rooms, in metres, so outlines and labels at the edge aren't cut.
 const MARGIN: f64 = 0.25;
@@ -206,6 +211,133 @@ fn path(frame: &Frame, points: &[Point]) -> String {
     d
 }
 
+/// A stored plan, as the editor needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upload {
+    /// Increases with every upload.
+    pub id: i64,
+    /// When it was uploaded.
+    pub at: Timestamp,
+    /// The file's text.
+    pub text: String,
+}
+
+/// What a plan's text would look like on the front page, and what is wrong with it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanCheck {
+    /// Why the plan can't be used at all (it can't be saved).
+    pub error: Option<String>,
+    /// What looks wrong but can be saved.
+    pub warnings: Vec<String>,
+    /// Devices on the plan, in configuration order.
+    pub placed: Vec<Placed>,
+    /// Devices without a `room` (only in the device list).
+    pub unplaced: Vec<String>,
+    /// The plan as the front page would draw it.
+    pub preview: Option<PlanView>,
+}
+
+/// A device and where the plan puts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    /// Device name.
+    pub device: String,
+    /// Room name.
+    pub room: String,
+    /// Storey name.
+    pub storey: String,
+}
+
+/// The plan editor: the text to edit (the latest upload, or the example's layout for a first
+/// one), when it was saved, and its check.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanEditor {
+    /// The plan's text (empty before the first upload).
+    pub text: String,
+    /// "Version 3, saved Sat 28 20:31", or `None` before the first upload.
+    pub saved: Option<String>,
+    /// The text's check.
+    pub check: PlanCheck,
+}
+
+/// Checks a plan's text against the configured devices. Returns the parsed plan too when it
+/// can be saved.
+pub fn check_plan(text: &str, site: &Site) -> (PlanCheck, Option<House>) {
+    let mut check = PlanCheck {
+        error: None,
+        warnings: Vec::new(),
+        placed: Vec::new(),
+        unplaced: site
+            .devices
+            .iter()
+            .filter(|d| site.placements.iter().all(|p| p.device != d.id))
+            .map(|d| d.name.clone())
+            .collect(),
+        preview: None,
+    };
+    if text.len() > MAX_PLAN_BYTES {
+        check.error = Some(format!(
+            "the plan is {} KB; at most {} KB is accepted",
+            text.len() / 1024,
+            MAX_PLAN_BYTES / 1024
+        ));
+        return (check, None);
+    }
+    let house = match energybrain_house::parse(text) {
+        Ok(house) => house,
+        Err(e) => {
+            check.error = Some(e.to_string());
+            return (check, None);
+        }
+    };
+    check.warnings = house
+        .warnings(&site.placements)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    check.placed = site
+        .placements
+        .iter()
+        .filter_map(|p| {
+            let device = site.devices.iter().find(|d| d.id == p.device)?;
+            let (storey, room) = house.room(&p.room)?;
+            Some(Placed {
+                device: device.name.clone(),
+                room: room.name.clone(),
+                storey: storey.name.clone(),
+            })
+        })
+        .collect();
+    check.preview = Some(plan_view(&house, site));
+    (check, Some(house))
+}
+
+/// The editor for the latest upload (`None`: nothing uploaded yet).
+pub fn plan_editor(latest: Option<Upload>, site: &Site) -> PlanEditor {
+    let Some(upload) = latest else {
+        return PlanEditor {
+            text: String::new(),
+            saved: None,
+            check: PlanCheck {
+                error: Some("no plan yet: choose a house.toml file".to_owned()),
+                ..check_plan("", site).0
+            },
+        };
+    };
+    let tz = site.calendar.time_zone();
+    let clock = LocalClock::of(tz, &[upload.at]);
+    let day = short_date(site.calendar.local_date(upload.at));
+    PlanEditor {
+        saved: Some(format!(
+            "Version {}, saved {day} {}",
+            upload.id,
+            clock.hm(upload.at.as_second())
+        )),
+        check: check_plan(&upload.text, site).0,
+        text: upload.text,
+    }
+}
+
 /// A device's state in the live status (idle if the status doesn't have it).
 pub fn device_state(chips: &[DeviceChip], device: &str) -> DeviceState {
     chips
@@ -298,6 +430,86 @@ mod tests {
         assert_eq!(tinted, [("laundry", vec!["basement".to_owned()])]);
         assert!(rooms.iter().all(|r| r.icons.is_empty()));
         assert!(p.storeys.iter().all(|s| s.pins.is_empty()));
+    }
+
+    #[test]
+    fn checking_a_plan() {
+        let site = fixtures::site();
+        let (check, house) = check_plan(EXAMPLE, &site);
+        assert!(house.is_some());
+        assert_eq!(check.error, None);
+        assert_eq!(check.warnings, Vec::<String>::new());
+        assert_eq!(check.unplaced, Vec::<String>::new());
+        assert_eq!(
+            check.placed[0],
+            Placed {
+                device: "Bathroom".into(),
+                room: "Bathroom".into(),
+                storey: "Ground floor".into(),
+            }
+        );
+        assert_eq!(check.placed.len(), 4);
+        assert_eq!(check.preview, Some(plan()));
+
+        // A device in a missing room is a warning and isn't placed; one without a room is
+        // listed; a placement of an unknown device is ignored.
+        let mut site = fixtures::site();
+        site.placements = vec![
+            fixtures::placement("bathroom", "attic", None),
+            fixtures::placement("nobody", "bathroom", None),
+            fixtures::placement("car", "driveway", None),
+        ];
+        let (check, _) = check_plan(EXAMPLE, &site);
+        assert_eq!(
+            check.warnings,
+            ["device bathroom: the plan has no room attic"]
+        );
+        assert_eq!(
+            check.placed,
+            [Placed {
+                device: "Car".into(),
+                room: "Driveway".into(),
+                storey: "Ground floor".into(),
+            }]
+        );
+        assert_eq!(check.unplaced, ["Basement", "Heat pump"]);
+
+        let (check, house) = check_plan("version = 2", &fixtures::site());
+        assert!(house.is_none());
+        assert_eq!(
+            check.error.as_deref(),
+            Some("version 2 is not supported (this energybrain reads version 1)")
+        );
+        assert_eq!(check.preview, None);
+        let huge = "#".repeat(MAX_PLAN_BYTES + 1);
+        assert_eq!(
+            check_plan(&huge, &fixtures::site()).0.error.as_deref(),
+            Some("the plan is 256 KB; at most 256 KB is accepted")
+        );
+    }
+
+    #[test]
+    fn the_editor_starts_from_the_latest_upload() {
+        let site = fixtures::site();
+        let empty = plan_editor(None, &site);
+        assert_eq!(empty.text, "");
+        assert_eq!(empty.saved, None);
+        assert_eq!(
+            empty.check.error.as_deref(),
+            Some("no plan yet: choose a house.toml file")
+        );
+        let upload = Upload {
+            id: 3,
+            at: fixtures::ts("2026-11-28T19:31:00Z"),
+            text: EXAMPLE.to_owned(),
+        };
+        let editor = plan_editor(Some(upload), &site);
+        assert_eq!(
+            editor.saved.as_deref(),
+            Some("Version 3, saved Sat 28 20:31")
+        );
+        assert_eq!(editor.text, EXAMPLE);
+        assert_eq!(editor.check, check_plan(EXAMPLE, &site).0);
     }
 
     fn chip(id: &str, state: DeviceState) -> DeviceChip {

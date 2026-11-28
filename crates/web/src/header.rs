@@ -6,6 +6,7 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_location;
 
 use crate::api::{latest_status, load_plan};
+use crate::app::PlanVersion;
 use crate::in_browser;
 use crate::plan::HousePlan;
 
@@ -21,14 +22,13 @@ pub fn tone(t: Tone) -> &'static str {
 #[component]
 pub fn Header() -> impl IntoView {
     let status = Resource::new(|| (), |()| latest_status());
-    // The plan's geometry is fetched once; the live status colours it. Front page only.
-    let plan = Resource::new(|| (), |()| load_plan());
+    // The plan's geometry is fetched once (again after a save); the live status colours it.
+    // Front page only.
+    let version = use_context::<PlanVersion>().map(|v| v.0);
+    let plan = Resource::new(move || version.map(|v| v.get()), |_| load_plan());
     let location = use_location();
-    let front_plan = move || {
-        (location.pathname.get() == "/")
-            .then(|| plan.get().and_then(Result::ok).flatten())
-            .flatten()
-    };
+    let front = move || location.pathname.get() == "/";
+    let front_plan = move || plan.get().and_then(Result::ok).flatten();
     // Pushed by `/api/stream` once the page runs in the browser; until then (and on the
     // server) the header shows the status the page was rendered with.
     let live = RwSignal::new(None::<StatusBar>);
@@ -37,7 +37,7 @@ pub fn Header() -> impl IntoView {
         <header class="top">
             <Suspense fallback=|| view! { <Brand status=None/><p class="empty">"Loading…"</p> }>
                 {move || live.get().map(|s| Ok(Some(s))).or_else(|| status.get()).map(|r| match r {
-                    Ok(Some(s)) => view! { <Brand status=Some(s.clone())/><Status status=s plan=front_plan()/> }.into_any(),
+                    Ok(Some(s)) => view! { <Brand status=Some(s.clone())/><Status status=s front=front() plan=front_plan()/> }.into_any(),
                     Ok(None) => view! { <Brand status=None/><p class="empty">"No status from the engine yet."</p> }.into_any(),
                     Err(e) => view! { <Brand status=None/><p class="empty">"Status unavailable: " {e.to_string()}</p> }.into_any(),
                 })}
@@ -88,7 +88,7 @@ fn Brand(status: Option<StatusBar>) -> impl IntoView {
 }
 
 #[component]
-fn Status(status: StatusBar, plan: Option<PlanView>) -> impl IntoView {
+fn Status(status: StatusBar, front: bool, plan: Option<PlanView>) -> impl IntoView {
     let StatusBar {
         hour,
         tiles,
@@ -98,7 +98,13 @@ fn Status(status: StatusBar, plan: Option<PlanView>) -> impl IntoView {
     view! {
         <Budget hour/>
         <div class="tiles">{tiles.into_iter().map(|t| view! { <TileView tile=t/> }).collect_view()}</div>
-        {plan.map(|p| view! { <HousePlan plan=p devices=devices.clone()/> })}
+        {front.then(|| match plan {
+            Some(p) => view! {
+                <HousePlan plan=p devices=devices.clone()/>
+                <a class="plan-edit" href="/house/edit">"Change the house plan"</a>
+            }.into_any(),
+            None => view! { <a class="plan-edit" href="/house/edit">"Add a house plan"</a> }.into_any(),
+        })}
         <ul class="zones">{devices.into_iter().map(|d| view! { <Device chip=d/> }).collect_view()}</ul>
     }
 }

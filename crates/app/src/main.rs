@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use energybrain::{Runtime, SystemClock, run, sqlite_events, sqlite_history, stored_house};
+use energybrain::{
+    Runtime, SystemClock, run, sqlite_events, sqlite_history, sqlite_plans, stored_house,
+};
 use energybrain_store::SqliteStore;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
@@ -30,6 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let house = stored_house(store.latest_plan());
     let events = sqlite_events(config.store_path.clone());
     let history = sqlite_history(config.store_path.clone());
+    let plans = sqlite_plans(config.store_path.clone());
     let listener = tokio::net::TcpListener::bind(config.http_listen).await?;
     let mut terminate = signal(SignalKind::terminate())?;
     let shutdown = async move {
@@ -58,6 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|_| "target/site".to_owned())
             .into(),
         house,
+        plans,
     };
     run(runtime, shutdown).await?;
     Ok(())

@@ -407,3 +407,14 @@ keep it up to date if a decision changes.
   The sim saves `config/house.example.toml` into the fresh dev database. The plan's components
   return `AnyView`: otherwise the header's view type overflows the compiler's query depth in
   the wasm build, which `cargo check` (`just wasm-check`) doesn't catch, only `just site`.
+- H3: `/house/edit` (linked under the plan on `/`, or "Add a house plan" without one). The
+  browser reads the chosen file with `FileReader` (web-sys features, no new crates) into a
+  textarea, so pasting also works. Check and Save are server functions (`check_plan`,
+  `save_plan`) called with `spawn_local` from event handlers, which never run on the server.
+  The logic is in gated crates: `energybrain_view::house::{check_plan, plan_editor}` (errors,
+  warnings, devices placed or without a room, preview; plans over 256 KB refused) and
+  `energybrain_http::{plan_editor, check_plan_text, save_plan}`. `AppState::house` is an
+  `Arc<watch::Sender>`: a save replaces the plan for every new page load, and the editor
+  bumps the `PlanVersion` context so the header refetches it. `AppState::plans`
+  (`PlanStore { latest, save }`, `energybrain::sqlite_plans`) opens a connection per call,
+  like `/api/events`. Saving is open to the LAN, with no auth (user decision).

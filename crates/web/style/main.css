@@ -313,3 +313,22 @@ main { padding-bottom: 32px; display: grid; gap: 12px; }
 .heat .cell.heat-6, .sw.heat-6 { background: var(--heat-6); }
 .heat .cell.heat-7, .sw.heat-7 { background: var(--heat-7); }
 .scale span { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---- house plan editor (PLAN.md §12) ---------------------------------------------- */
+
+.plan-edit { font-size: 13px; justify-self: end; }
+.plan-editor { display: grid; gap: 8px; }
+.plan-editor .sub, .plan-editor .note { margin: 0; }
+.file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.ghost.primary { background: var(--ink); color: var(--page); border-color: var(--ink); font-weight: 600; }
+.ghost:disabled { opacity: 0.4; cursor: not-allowed; }
+.message { margin: 0; color: var(--ink-2); }
+.plan-text textarea {
+  width: 100%; margin-top: 8px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--page); color: var(--ink); border: 1px solid var(--ring); border-radius: 8px; padding: 8px;
+}
+.problem p, .problem ul { margin: 6px 0 0; }
+.problem ul { padding-left: 18px; }
+.problem.error { border-left: 4px solid var(--alert); }
+.problem.warning { border-left: 4px solid var(--warn); }
+.placed { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }

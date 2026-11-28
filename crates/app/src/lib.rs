@@ -17,8 +17,8 @@ use energybrain_core::clock::Clock;
 use energybrain_core::engine::Engine;
 use energybrain_core::io::{Input, Output, Status};
 use energybrain_http::{
-    AppState, Detail, DeviceKind, EventQuery, History, HistoryQuery, MAX_DAY_EVENTS, Metrics, Site,
-    SiteDevice,
+    AppState, Detail, DeviceKind, EventQuery, History, HistoryQuery, MAX_DAY_EVENTS, Metrics,
+    PlanStore, Site, SiteDevice, Upload,
 };
 use energybrain_mqtt::{Decoded, Link, Publisher, Translator, TransportEvent, connect};
 use energybrain_store::{SqliteStore, Store, StoreError, StoredPlan};
@@ -52,6 +52,35 @@ pub fn sqlite_events(path: PathBuf) -> EventQuery {
             .and_then(|s| s.events(since, limit))
             .map_err(|e| e.to_string())
     })
+}
+
+/// The stored house plans in the `SQLite` file at `path` (one connection per call, like
+/// [`sqlite_events`]).
+pub fn sqlite_plans(path: PathBuf) -> PlanStore {
+    let save_path = path.clone();
+    PlanStore {
+        latest: Arc::new(move || {
+            SqliteStore::open(&path)
+                .and_then(|s| s.latest_plan())
+                .map(|p| p.map(upload))
+                .map_err(|e| e.to_string())
+        }),
+        save: Arc::new(move |at, text| {
+            SqliteStore::open(&save_path)
+                .and_then(|s| s.save_plan(at, &text))
+                .inspect(|p| info!(id = p.id, "house plan saved"))
+                .map(upload)
+                .map_err(|e| e.to_string())
+        }),
+    }
+}
+
+fn upload(p: StoredPlan) -> Upload {
+    Upload {
+        id: p.id,
+        at: p.at,
+        text: p.text,
+    }
 }
 
 /// The history behind `/api/day` and `/api/month`, from the `SQLite` file at `path` (one
@@ -130,6 +159,8 @@ pub struct Runtime {
     pub site_root: std::path::PathBuf,
     /// The house plan at startup ([`stored_house`]).
     pub house: Option<House>,
+    /// Stored house plans for the plan editor ([`sqlite_plans`]).
+    pub plans: PlanStore,
 }
 
 /// The house plan from [`SqliteStore::latest_plan`], if there is one and it parses (PLAN.md
@@ -173,6 +204,7 @@ async fn serve(
         charger,
         site_root,
         house,
+        plans,
     } = rt;
     let now = clock.now();
     let persisted = store.load(now - HISTORY)?;
@@ -197,7 +229,8 @@ async fn serve(
             site: Arc::new(site(&config)),
             max_status_age: SignedDuration::from_secs(30)
                 .max(SignedDuration::try_from(tick * 3).unwrap_or_default()),
-            house: watch::channel(house.map(Arc::new)).1,
+            house: Arc::new(watch::channel(house.map(Arc::new)).0),
+            plans,
         },
         &site_root,
     );

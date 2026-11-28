@@ -98,6 +98,7 @@ async fn runtime(cfg: Config, store: Box<dyn Store>, events: EventQuery) -> (Run
     let port = listener.local_addr().unwrap().port();
     let rt = Runtime {
         history: sqlite_history(cfg.store_path.clone()),
+        plans: sqlite_plans(cfg.store_path.clone()),
         config: cfg,
         clock: Arc::new(SimClock::new(ts(NOW))),
         store,
@@ -612,4 +613,18 @@ fn the_stored_house_plan_is_used_only_if_it_parses() {
         stored_house(Err(StoreError::Corrupt("unreadable".to_owned()))),
         None
     );
+}
+
+#[test]
+fn plans_are_stored_in_the_sqlite_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let plans = sqlite_plans(dir.path().join("eb.db"));
+    assert_eq!((plans.latest)().unwrap(), None);
+    let saved = (plans.save)(ts(NOW), "version = 1".to_owned()).unwrap();
+    assert_eq!(saved.text, "version = 1");
+    assert_eq!((plans.latest)().unwrap(), Some(saved));
+    // A directory is no database: both calls report it.
+    let broken = sqlite_plans(dir.path().to_owned());
+    assert!((broken.latest)().unwrap_err().starts_with("sqlite: "));
+    assert!((broken.save)(ts(NOW), String::new()).is_err());
 }

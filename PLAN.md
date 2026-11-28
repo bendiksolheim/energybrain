@@ -1412,7 +1412,7 @@ dashed outdoor rooms, insta snapshots. The front-page component, live over SSE. 
 migration 5 (`house_plans`, every version as uploaded text; moved here from H3 so `just dev`
 can seed the example house), read at startup. `just dev` loads the example house.
 
-**H3 — Upload.** `/house/edit`: upload → errors, warnings and preview → save; the front page
+**H3 — Upload. ✅** `/house/edit`: upload → errors, warnings and preview → save; the front page
 picks up the new plan without a restart.
 
 **H4 — The skill.** `skills/house-plan/SKILL.md` with the format, the area check and the

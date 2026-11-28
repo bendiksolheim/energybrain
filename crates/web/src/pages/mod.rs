@@ -1,9 +1,11 @@
 //! One module per page.
 
 mod day;
+mod house;
 mod month;
 
 pub use day::DayPage;
+pub use house::HouseEditPage;
 use leptos::prelude::*;
 pub use month::MonthPage;
 

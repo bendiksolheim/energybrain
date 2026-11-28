@@ -4,7 +4,8 @@
 mod metrics;
 
 use energybrain_house::House;
-use energybrain_view::house::{PlanView, plan_view};
+pub use energybrain_view::house::Upload;
+use energybrain_view::house::{PlanCheck, PlanEditor, PlanView, check_plan, plan_view};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -38,6 +39,15 @@ pub use metrics::Metrics;
 pub type EventQuery =
     Arc<dyn Fn(Option<Timestamp>, usize) -> Result<Vec<serde_json::Value>, String> + Send + Sync>;
 
+/// The stored house plans (each call runs on a blocking thread).
+#[derive(Clone)]
+pub struct PlanStore {
+    /// The latest upload, if any.
+    pub latest: Arc<dyn Fn() -> Result<Option<Upload>, String> + Send + Sync>,
+    /// Stores a new upload `(at, text)`; it becomes the latest.
+    pub save: Arc<dyn Fn(Timestamp, String) -> Result<Upload, String> + Send + Sync>,
+}
+
 /// Most events one request returns.
 pub const MAX_EVENTS: usize = 1000;
 
@@ -60,8 +70,37 @@ pub struct AppState {
     pub site: Arc<Site>,
     /// A status older than this means the engine loop has stalled.
     pub max_status_age: SignedDuration,
-    /// The house plan, if one has been uploaded and parses (PLAN.md §12).
-    pub house: watch::Receiver<Option<Arc<House>>>,
+    /// The house plan, if one has been uploaded and parses (PLAN.md §12). Saving a plan
+    /// replaces it.
+    pub house: Arc<watch::Sender<Option<Arc<House>>>>,
+    /// Where uploads are stored.
+    pub plans: PlanStore,
+}
+
+/// The plan editor, starting from the latest upload.
+pub async fn plan_editor(st: &AppState) -> Result<PlanEditor, String> {
+    let latest = st.plans.latest.clone();
+    let upload = blocking(move || latest()).await?;
+    Ok(energybrain_view::house::plan_editor(upload, &st.site))
+}
+
+/// Checks a plan's text without saving it.
+pub fn check_plan_text(st: &AppState, text: &str) -> PlanCheck {
+    check_plan(text, &st.site).0
+}
+
+/// Saves a plan that can be used (warnings allowed) and puts it on the front page. Returns the
+/// editor for the saved version, or why it can't be saved.
+pub async fn save_plan(st: &AppState, text: String) -> Result<PlanEditor, String> {
+    let (check, house) = check_plan(&text, &st.site);
+    let Some(house) = house else {
+        return Err(check.error.unwrap_or_default());
+    };
+    let save = st.plans.save.clone();
+    let at = st.clock.now();
+    let upload = blocking(move || save(at, text)).await?;
+    st.house.send_replace(Some(Arc::new(house)));
+    Ok(energybrain_view::house::plan_editor(Some(upload), &st.site))
 }
 
 /// The house plan as the front page draws it (`None` without a plan).
@@ -295,7 +334,8 @@ mod tests {
             history,
             site: Arc::new(history::fixtures::site()),
             max_status_age: SignedDuration::from_secs(30),
-            house: watch::channel(None).1,
+            house: Arc::new(watch::channel(None).0),
+            plans: memory_plans(),
         };
         Rig {
             status,
@@ -318,13 +358,76 @@ mod tests {
         (code, String::from_utf8(body.to_vec()).unwrap())
     }
 
+    /// Plans kept in memory, like the store keeps them.
+    fn memory_plans() -> PlanStore {
+        let saved: Arc<Mutex<Vec<Upload>>> = Arc::default();
+        let latest = saved.clone();
+        PlanStore {
+            latest: Arc::new(move || Ok(latest.lock().unwrap().last().cloned())),
+            save: Arc::new(move |at, text| {
+                let mut saved = saved.lock().unwrap();
+                let upload = Upload {
+                    id: i64::try_from(saved.len()).unwrap() + 1,
+                    at,
+                    text,
+                };
+                saved.push(upload.clone());
+                Ok(upload)
+            }),
+        }
+    }
+
+    const EXAMPLE_HOUSE: &str = include_str!("../../../config/house.example.toml");
+
+    #[tokio::test]
+    async fn plans_are_checked_saved_and_drawn() {
+        let state = rig(no_events()).state;
+        let empty = plan_editor(&state).await.unwrap();
+        assert_eq!((empty.text.as_str(), empty.saved), ("", None));
+        assert_eq!(
+            check_plan_text(&state, "version = 2").error.as_deref(),
+            Some("version 2 is not supported (this energybrain reads version 1)")
+        );
+        // An unusable plan is refused and changes nothing.
+        assert_eq!(
+            save_plan(&state, "version = 2".into()).await.unwrap_err(),
+            "version 2 is not supported (this energybrain reads version 1)"
+        );
+        assert_eq!(house_plan(&state), None);
+        assert_eq!(plan_editor(&state).await.unwrap().saved, None);
+
+        let saved = save_plan(&state, EXAMPLE_HOUSE.into()).await.unwrap();
+        assert_eq!(
+            saved.saved.as_deref(),
+            Some("Version 1, saved Sun 15 18:20")
+        );
+        assert_eq!(saved.check.error, None);
+        assert_eq!(plan_editor(&state).await.unwrap(), saved);
+        assert_eq!(house_plan(&state), saved.check.preview);
+    }
+
+    #[tokio::test]
+    async fn plan_store_failures_are_reported() {
+        let mut state = rig(no_events()).state;
+        state.plans = PlanStore {
+            latest: Arc::new(|| Err("database is locked".to_owned())),
+            save: Arc::new(|_, _| Err("disk full".to_owned())),
+        };
+        assert_eq!(plan_editor(&state).await.unwrap_err(), "database is locked");
+        assert_eq!(
+            save_plan(&state, EXAMPLE_HOUSE.into()).await.unwrap_err(),
+            "disk full"
+        );
+        assert_eq!(house_plan(&state), None);
+    }
+
     #[test]
     fn the_house_plan_is_drawn_from_the_state() {
-        let mut state = rig(no_events()).state;
+        let state = rig(no_events()).state;
         assert_eq!(house_plan(&state), None);
         let house =
             energybrain_house::parse(include_str!("../../../config/house.example.toml")).unwrap();
-        state.house = watch::channel(Some(Arc::new(house))).1;
+        state.house.send_replace(Some(Arc::new(house)));
         let plan = house_plan(&state).unwrap();
         assert_eq!(plan.storeys.len(), 3);
         // The fixture site's car is pinned on the ground floor.

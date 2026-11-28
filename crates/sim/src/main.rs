@@ -7,7 +7,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use energybrain::{Runtime, SystemClock, run, sqlite_events, sqlite_history, stored_house};
+use energybrain::{
+    Runtime, SystemClock, run, sqlite_events, sqlite_history, sqlite_plans, stored_house,
+};
 use energybrain_config::EaseeConfig;
 use energybrain_core::clock::{Clock, ScaledClock};
 use energybrain_core::io::Output;
@@ -95,6 +97,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let events = sqlite_events(config.store_path.clone());
     let history = sqlite_history(config.store_path.clone());
+    let plans = sqlite_plans(config.store_path.clone());
     let listener = tokio::net::TcpListener::bind(config.http_listen).await?;
     let runtime = Runtime {
         tick: clock.real(Duration::from_secs(10)),
@@ -110,6 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|_| "target/site".to_owned())
             .into(),
         house: plan,
+        plans,
     };
     run(runtime, async move {
         let _ = eb_stopped.changed().await;

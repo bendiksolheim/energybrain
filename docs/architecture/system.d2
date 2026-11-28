@@ -42,7 +42,7 @@ eb: energybrain process {
   config: "energybrain-config\nTOML [[device]] kind + driver → Config" {class: io}
   plan: "energybrain-house\nhouse.toml: storeys, rooms\n(polygons in m), warnings\npure" {class: pure}
   store: "energybrain-store\nSQLite, own thread" {class: io}
-  http: "energybrain-http\naxum: /api, /api/stream,\n/metrics, /healthz;\nday and month pages" {class: io}
+  http: "energybrain-http\naxum: /api, /api/stream,\n/metrics, /healthz;\nday and month pages,\nhouse plan editor (check · save)" {class: io}
   view: "energybrain-view\nhistory views, presentation\npure: native + wasm32" {class: pure}
   web: "energybrain-web\nLeptos: pages, server functions\n(server half)" {class: io}
 
@@ -74,7 +74,7 @@ house.homekit <-> broker: "energybrain/…\nset · retained status\n(device/<id>
 sim <-> broker: "same device topics\n+ sim/…" {style.stroke-dash: 4}
 broker <-> eb.mqtt.transport
 eb.store -> db
-eb.http -> db: "history queries" {style.stroke-dash: 3}
+eb.http -> db: "history queries,\nhouse plan uploads" {style.stroke-dash: 3}
 browser -> eb.web: "HTML · /fn · /pkg"
 browser -> eb.http: "/api · /metrics"
 eb.easee <-> easee_cloud: "HTTPS: login,\nobservations, commands"
