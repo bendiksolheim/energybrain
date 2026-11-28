@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use energybrain_config::TopicConfig;
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::ids::ZoneId;
+use energybrain_core::ids::DeviceId;
 use energybrain_core::io::{Input, Output, Status};
 use energybrain_core::mode::Mode;
 use energybrain_core::units::{Celsius, Kw, Kwh};
@@ -59,10 +59,10 @@ pub struct Translator {
     meter: String,
     prefix: String,
     tz: TimeZone,
-    zone_topics: HashMap<String, (ZoneId, ZoneValue)>,
-    setpoint_topics: HashMap<ZoneId, String>,
-    zones: Vec<ZoneId>,
-    ev: bool,
+    zone_topics: HashMap<String, (DeviceId, ZoneValue)>,
+    setpoint_topics: HashMap<DeviceId, String>,
+    zones: Vec<DeviceId>,
+    ev: Option<DeviceId>,
     retained: BTreeMap<String, String>,
 }
 
@@ -72,10 +72,10 @@ impl Translator {
         let mut zone_topics = HashMap::new();
         let mut setpoint_topics = HashMap::new();
         for z in &topics.zones {
-            zone_topics.insert(z.setpoint.clone(), (z.zone.clone(), ZoneValue::Setpoint));
-            zone_topics.insert(z.power.clone(), (z.zone.clone(), ZoneValue::Power));
-            zone_topics.insert(z.energy.clone(), (z.zone.clone(), ZoneValue::Energy));
-            setpoint_topics.insert(z.zone.clone(), z.setpoint.clone());
+            zone_topics.insert(z.setpoint.clone(), (z.device.clone(), ZoneValue::Setpoint));
+            zone_topics.insert(z.power.clone(), (z.device.clone(), ZoneValue::Power));
+            zone_topics.insert(z.energy.clone(), (z.device.clone(), ZoneValue::Energy));
+            setpoint_topics.insert(z.device.clone(), z.setpoint.clone());
         }
         Self {
             meter: topics.meter.clone(),
@@ -83,8 +83,8 @@ impl Translator {
             tz,
             zone_topics,
             setpoint_topics,
-            zones: topics.zones.iter().map(|z| z.zone.clone()).collect(),
-            ev: topics.ev,
+            zones: topics.zones.iter().map(|z| z.device.clone()).collect(),
+            ev: topics.ev.clone(),
             retained: BTreeMap::new(),
         }
     }
@@ -99,7 +99,7 @@ impl Translator {
         subs.push(format!("{p}/mode/set"));
         subs.push(format!("{p}/active/set"));
         subs.push(format!("{p}/zone/+/shed_allowed/set"));
-        if self.ev {
+        if self.ev.is_some() {
             subs.push(format!("{p}/ev/shed_allowed/set"));
         }
         subs
@@ -116,24 +116,24 @@ impl Translator {
         }
         let text = String::from_utf8_lossy(payload);
         let text = text.trim();
-        if let Some((zone, kind)) = self.zone_topics.get(topic) {
+        if let Some((device, kind)) = self.zone_topics.get(topic) {
             let Some(v) = number(text) else {
                 return invalid(format!("not a number: {text:?}"));
             };
-            let zone = zone.clone();
+            let device = device.clone();
             let input = match kind {
                 ZoneValue::Setpoint => Input::ThermostatSetpoint {
-                    zone,
+                    device,
                     at: now,
                     value: Celsius::new(v),
                 },
-                ZoneValue::Power => Input::ZonePower {
-                    zone,
+                ZoneValue::Power => Input::FloorPower {
+                    device,
                     at: now,
                     power: Kw::new(v / 1000.0),
                 },
-                ZoneValue::Energy => Input::ZoneEnergy {
-                    zone,
+                ZoneValue::Energy => Input::FloorEnergy {
+                    device,
                     at: now,
                     total: Kwh::new(v),
                 },
@@ -157,14 +157,18 @@ impl Translator {
             }),
             ["zone", id, "shed_allowed"] => match self.zones.iter().find(|z| z.as_str() == *id) {
                 Some(zone) => switch(text).map(|allowed| Input::SetShedAllowed {
-                    zone: zone.clone(),
+                    device: zone.clone(),
                     allowed,
                 }),
                 None => Err(format!("unknown zone {id:?}")),
             },
-            ["ev", "shed_allowed"] if self.ev => {
-                switch(text).map(|allowed| Input::SetChargerShedAllowed { allowed })
-            }
+            ["ev", "shed_allowed"] => match &self.ev {
+                Some(device) => switch(text).map(|allowed| Input::SetShedAllowed {
+                    device: device.clone(),
+                    allowed,
+                }),
+                None => return Decoded::Ignored,
+            },
             _ => return Decoded::Ignored,
         };
         control.map_or_else(invalid, |input| Decoded::Inputs(vec![input]))
@@ -193,9 +197,9 @@ impl Translator {
     /// What to publish for an engine output.
     pub fn encode(&mut self, output: &Output) -> Vec<Publish> {
         match output {
-            Output::WriteSetpoint { zone, value, .. } => self
+            Output::WriteSetpoint { device, value, .. } => self
                 .setpoint_topics
-                .get(zone)
+                .get(device)
                 .map(|t| Publish {
                     topic: format!("{t}/set"),
                     payload: value.value().to_string(),
@@ -205,17 +209,16 @@ impl Translator {
                 .collect(),
             Output::PublishStatus(status) => self.status(status),
             // Charger writes go to Easee, not MQTT (PLAN.md §9).
-            Output::WouldWrite { .. }
+            Output::WouldWriteSetpoint { .. }
             | Output::WriteCharger { .. }
             | Output::WouldWriteCharger { .. }
-            | Output::PersistChargerWrite(_)
-            | Output::PersistChargerShedAllowed(_)
+            | Output::PersistChargerWrite { .. }
             | Output::PersistHour(_)
-            | Output::PersistZoneWrite { .. }
-            | Output::PersistZoneBase { .. }
+            | Output::PersistFloorWrite { .. }
+            | Output::PersistFloorBase { .. }
             | Output::PersistOverride { .. }
-            | Output::PersistZoneHour { .. }
-            | Output::PersistZoneStats { .. }
+            | Output::PersistDeviceHour { .. }
+            | Output::PersistFloorStats { .. }
             | Output::PersistMode(_)
             | Output::PersistShedAllowed { .. }
             | Output::PersistEvent(_) => Vec::new(),
@@ -246,14 +249,14 @@ impl Translator {
             (format!("{p}/active"), flag(s.mode == Mode::Active)),
             (format!("{p}/peakguard/active"), flag(guard_active)),
         ];
-        for z in &s.zones {
-            topics.push((format!("{p}/zone/{}/shed", z.id), flag(z.shed)));
+        for (d, z) in s.floors() {
+            topics.push((format!("{p}/zone/{}/shed", d.id), flag(z.shed)));
             topics.push((
-                format!("{p}/zone/{}/shed_allowed", z.id),
+                format!("{p}/zone/{}/shed_allowed", d.id),
                 flag(z.shed_allowed),
             ));
         }
-        if let Some(c) = &s.charger {
+        if let Some((_, c)) = s.chargers().next() {
             topics.push((format!("{p}/ev/limited"), flag(c.limit.is_some())));
             topics.push((format!("{p}/ev/shed_allowed"), flag(c.shed_allowed)));
         }
@@ -293,7 +296,7 @@ fn switch(text: &str) -> Result<bool, String> {
 pub(crate) mod tests {
     use energybrain_config::ZoneTopics;
     use energybrain_core::energy::{Freshness, HourEnergy, Quality};
-    use energybrain_core::io::{Event, EventKind, ZoneStatus};
+    use energybrain_core::io::{Event, EventKind, FloorStatus, fixtures};
     use energybrain_core::peaks::{HourLimit, LimitBasis};
     use energybrain_core::tariff::{Tier, TierIndex};
     use energybrain_core::time::HourStart;
@@ -303,7 +306,7 @@ pub(crate) mod tests {
 
     pub(crate) fn topics() -> TopicConfig {
         let zone = |id: &str, dev: &str| ZoneTopics {
-            zone: ZoneId::new(id).unwrap(),
+            device: DeviceId::new(id).unwrap(),
             setpoint: format!("zwave/{dev}/67/1/setpoint/1"),
             power: format!("zwave/{dev}/50/1/value/66049"),
             energy: format!("zwave/{dev}/50/1/value/65537"),
@@ -315,7 +318,7 @@ pub(crate) mod tests {
                 zone("bathroom", "Bathroom/Floor_bathroom"),
                 zone("hallway", "Hallway/Floor_hallway"),
             ],
-            ev: false,
+            ev: None,
         }
     }
 
@@ -346,8 +349,8 @@ pub(crate) mod tests {
         translator().decode(topic, payload, ts(NOW))
     }
 
-    fn bathroom() -> ZoneId {
-        ZoneId::new("bathroom").unwrap()
+    fn bathroom() -> DeviceId {
+        DeviceId::new("bathroom").unwrap()
     }
 
     #[test]
@@ -444,23 +447,23 @@ pub(crate) mod tests {
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/67/1/setpoint/1", b"26.5"),
             Decoded::Inputs(vec![Input::ThermostatSetpoint {
-                zone: bathroom(),
+                device: bathroom(),
                 at: ts(NOW),
                 value: Celsius::new(26.5),
             }])
         );
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/50/1/value/66049", b" 1500\n"),
-            Decoded::Inputs(vec![Input::ZonePower {
-                zone: bathroom(),
+            Decoded::Inputs(vec![Input::FloorPower {
+                device: bathroom(),
                 at: ts(NOW),
                 power: Kw::new(1.5),
             }])
         );
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/50/1/value/65537", b"9558.2"),
-            Decoded::Inputs(vec![Input::ZoneEnergy {
-                zone: bathroom(),
+            Decoded::Inputs(vec![Input::FloorEnergy {
+                device: bathroom(),
                 at: ts(NOW),
                 total: Kwh::new(9558.2),
             }])
@@ -499,14 +502,14 @@ pub(crate) mod tests {
         assert_eq!(
             decode("energybrain/zone/bathroom/shed_allowed/set", b"off"),
             Decoded::Inputs(vec![Input::SetShedAllowed {
-                zone: bathroom(),
+                device: bathroom(),
                 allowed: false,
             }])
         );
         assert_eq!(
             decode("energybrain/zone/hallway/shed_allowed/set", b"ON"),
             Decoded::Inputs(vec![Input::SetShedAllowed {
-                zone: ZoneId::new("hallway").unwrap(),
+                device: DeviceId::new("hallway").unwrap(),
                 allowed: true,
             }])
         );
@@ -567,20 +570,13 @@ pub(crate) mod tests {
                 to: Some(Kw::new(2.0)),
                 price: Kr::new(131.0),
             },
-            zones: vec![ZoneStatus {
-                id: bathroom(),
-                name: "Bathroom".to_owned(),
-                base: None,
-                reported: None,
-                decision: None,
-                reasons: vec![],
-                shed,
-                shed_allowed: true,
-                override_until: None,
-                power: None,
-                heating_kw: None,
-            }],
-            charger: None,
+            devices: vec![fixtures::floor(
+                "bathroom",
+                FloorStatus {
+                    shed,
+                    ..fixtures::floor_status()
+                },
+            )],
         }
     }
 
@@ -594,8 +590,8 @@ pub(crate) mod tests {
     #[test]
     fn setpoint_writes_go_to_the_set_topic() {
         let mut t = translator();
-        let write = |zone: ZoneId, v: f64| Output::WriteSetpoint {
-            zone,
+        let write = |device: DeviceId, v: f64| Output::WriteSetpoint {
+            device,
             value: Celsius::new(v),
             reasons: vec![],
         };
@@ -609,7 +605,7 @@ pub(crate) mod tests {
         );
         assert_eq!(t.encode(&write(bathroom(), 18.0))[0].payload, "18");
         assert_eq!(
-            t.encode(&write(ZoneId::new("ghost").unwrap(), 18.0)),
+            t.encode(&write(DeviceId::new("ghost").unwrap(), 18.0)),
             Vec::<Publish>::new()
         );
     }
@@ -695,8 +691,8 @@ pub(crate) mod tests {
         let mut t = translator();
         let hour = HourStart::containing(ts(NOW));
         let outputs = [
-            Output::WouldWrite {
-                zone: bathroom(),
+            Output::WouldWriteSetpoint {
+                device: bathroom(),
                 value: Celsius::new(1.0),
                 reasons: vec![],
             },
@@ -705,37 +701,37 @@ pub(crate) mod tests {
                 kwh: Kwh::ZERO,
                 quality: Quality::Measured,
             }),
-            Output::PersistZoneWrite {
-                zone: bathroom(),
+            Output::PersistFloorWrite {
+                device: bathroom(),
                 value: Celsius::new(1.0),
                 at: ts(NOW),
             },
-            Output::PersistZoneBase {
-                zone: bathroom(),
+            Output::PersistFloorBase {
+                device: bathroom(),
                 value: Celsius::new(1.0),
             },
             Output::PersistOverride {
-                zone: bathroom(),
+                device: bathroom(),
                 manual: None,
             },
-            Output::PersistZoneHour {
-                zone: bathroom(),
+            Output::PersistDeviceHour {
+                device: bathroom(),
                 hour,
                 kwh: Kwh::ZERO,
             },
-            Output::PersistZoneStats {
-                zone: bathroom(),
+            Output::PersistFloorStats {
+                device: bathroom(),
                 heating_kw: Kw::ZERO,
             },
             Output::PersistMode(Mode::Off),
             Output::PersistShedAllowed {
-                zone: bathroom(),
+                device: bathroom(),
                 allowed: true,
             },
             Output::PersistEvent(Event {
                 at: ts(NOW),
                 mode: Mode::Off,
-                kind: EventKind::OverrideExpired { zone: bathroom() },
+                kind: EventKind::OverrideExpired { device: bathroom() },
             }),
         ];
         for o in &outputs {
@@ -759,7 +755,7 @@ pub(crate) mod tests {
         // With one: a switch like a zone's, and two retained state topics.
         let mut t = Translator::new(
             &TopicConfig {
-                ev: true,
+                ev: Some(DeviceId::new("car").unwrap()),
                 ..topics()
             },
             TimeZone::get("Europe/Oslo").unwrap(),
@@ -770,21 +766,27 @@ pub(crate) mod tests {
         );
         assert_eq!(
             t.decode("energybrain/ev/shed_allowed/set", set, now),
-            Decoded::Inputs(vec![Input::SetChargerShedAllowed { allowed: false }])
+            Decoded::Inputs(vec![Input::SetShedAllowed {
+                device: DeviceId::new("car").unwrap(),
+                allowed: false
+            }])
         );
         assert!(matches!(
             t.decode("energybrain/ev/shed_allowed/set", b"maybe", now),
             Decoded::Invalid { .. }
         ));
         let mut st = status(Mode::Active, GuardStatus::Shedding, false);
-        st.charger = Some(ChargerStatus {
-            freshness: Freshness::Fresh,
-            available: true,
-            reading: None,
-            limit: Some(ChargerTarget::Limit(Ampere::new(8.0))),
-            shed_allowed: true,
-            override_until: None,
-        });
+        st.devices.push(fixtures::charger(
+            "car",
+            ChargerStatus {
+                freshness: Freshness::Fresh,
+                available: true,
+                reading: None,
+                limit: Some(ChargerTarget::Limit(Ampere::new(8.0))),
+                shed_allowed: true,
+                override_until: None,
+            },
+        ));
         let published = t.encode(&Output::PublishStatus(Box::new(st)));
         let ev: Vec<_> = topics_of(&published)
             .into_iter()

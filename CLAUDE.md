@@ -322,3 +322,14 @@ keep it up to date if a decision changes.
   Every device setting lives on the device (defaults allowed, documented per kind); old config
   format, HomeKit topics and status shape are broken deliberately (one user). One `easee`
   charger for now.
+- D1 (PLAN.md §11): `DeviceId` replaces `ZoneId`, `Floor`/`FloorConfig` replace `Zone`/`ZoneConfig`,
+  `enum Device { Floor, Charger }` / `enum DeviceConfig` in `core::device`, `EngineConfig::devices`
+  in configuration order. `ZoneSettings` and `ActuatorConfig` merged into a per-floor
+  `FloorSettings` (echo tolerance, override, heating threshold, learn rate, `min_shed_duration`,
+  `settle`, deadband, `min_interval`); `GuardConfig` keeps only `release_margin` and
+  `restore_stagger`. Shed permission is one generic `Input::SetShedAllowed { device }` /
+  `Output::PersistShedAllowed { device }` for every kind (the charger-only variants are gone).
+  `PersistedState::devices` holds one flat `PersistedDevice` per id (each kind uses its own
+  fields). `Status::devices` is `{"id","name","priority","load":{"power","estimated"},"kind",…}`
+  (serde-flattened, internally tagged `DeviceDetail`); `Status::floors()`/`chargers()` iterate
+  one kind. `ChargerConfig::default()` is a charger called `car`, priority 0.

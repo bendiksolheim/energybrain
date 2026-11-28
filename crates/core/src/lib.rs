@@ -1,5 +1,5 @@
-//! Pure domain for energybrain: units, clock, time, tariff, energy accounting, peaks, zones,
-//! the EV charger, policies, arbiter, actuator and engine.
+//! Pure domain for energybrain: units, clock, time, tariff, energy accounting, peaks, devices
+//! (floors, EV chargers), policies, arbiter, actuator and engine.
 //!
 //! No async, no I/O, and no reading of the system clock: time always comes in as an argument.
 
@@ -10,8 +10,10 @@ pub mod actuator;
 pub mod arbiter;
 pub mod charger;
 pub mod clock;
+pub mod device;
 pub mod energy;
 pub mod engine;
+pub mod floor;
 pub mod guard;
 pub mod ids;
 pub mod io;
@@ -23,4 +25,3 @@ mod scenarios;
 pub mod tariff;
 pub mod time;
 pub mod units;
-pub mod zone;

@@ -3,9 +3,9 @@
 //! `Base` (required; without it the zone is left alone) → plus the sum of `Adjust` → at most
 //! the lowest `Cap` → replaced by `Override` → clamped to `[min_setpoint, max_setpoint]`.
 
+use crate::floor::FloorConfig;
 use crate::policy::{Proposal, ProposalKind, Reason};
 use crate::units::{Celsius, CelsiusDelta};
-use crate::zone::ZoneConfig;
 
 /// The setpoint a zone should have, and why.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,7 +18,7 @@ pub struct Decision {
 
 /// Decides one zone's setpoint from the proposals addressed to it.
 pub fn arbitrate<'a>(
-    zone: &ZoneConfig,
+    zone: &FloorConfig,
     proposals: impl IntoIterator<Item = &'a Proposal>,
 ) -> Option<Decision> {
     let mut base = None;
@@ -49,12 +49,12 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::floor::tests::config;
     use crate::policy::PolicyName;
-    use crate::zone::tests::config;
 
     fn p(kind: ProposalKind) -> Proposal {
         Proposal {
-            zone: crate::ids::ZoneId::new("bathroom").unwrap(),
+            zone: crate::ids::DeviceId::new("bathroom").unwrap(),
             kind,
             reason: Reason {
                 policy: PolicyName::UserSetpointBase,

@@ -31,33 +31,28 @@ use std::collections::BTreeMap;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::charger::{Charger, ChargerMode, ChargerReading, ChargerTarget};
+use crate::device::Device;
 use crate::energy::{Freshness, MeterSnapshot};
-use crate::ids::ZoneId;
+use crate::floor::Floor;
+use crate::ids::DeviceId;
 use crate::peaks::HourLimit;
 use crate::time::HourStart;
 use crate::units::{Ampere, Kw, Kwh};
-use crate::zone::{Zone, ZoneSettings};
 
 /// Guard tuning.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GuardConfig {
     /// Hysteresis: release only below `limit − release_margin`.
     pub release_margin: Kwh,
-    /// A zone stays shed at least this long (unless it stops being sheddable).
-    pub min_shed_duration: SignedDuration,
     /// At most one staggered release per this interval.
     pub restore_stagger: SignedDuration,
-    /// How long a fresh shed is credited before the meter is trusted to show it.
-    pub settle: SignedDuration,
 }
 
 impl Default for GuardConfig {
     fn default() -> Self {
         Self {
             release_margin: Kwh::new(0.3),
-            min_shed_duration: SignedDuration::from_mins(5),
             restore_stagger: SignedDuration::from_mins(2),
-            settle: SignedDuration::from_secs(90),
         }
     }
 }
@@ -65,8 +60,8 @@ impl Default for GuardConfig {
 /// A zone the guard has shed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shed {
-    /// The zone.
-    pub zone: ZoneId,
+    /// The floor.
+    pub device: DeviceId,
     /// When it was shed.
     pub since: Timestamp,
     /// Its load estimate when shed; the expected reduction and comeback load.
@@ -81,6 +76,8 @@ const EFFECT_TOLERANCE: Kw = Kw::new(0.3);
 /// The charger while the guard limits it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChargerShed {
+    /// The charger.
+    pub device: DeviceId,
     /// The limit in force.
     pub target: ChargerTarget,
     /// When the guard first limited it.
@@ -159,10 +156,10 @@ pub enum ReleaseReason {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GuardEvent {
-    /// A zone was shed.
+    /// A floor was shed.
     Shed {
-        /// The zone.
-        zone: ZoneId,
+        /// The floor.
+        device: DeviceId,
         /// Its load estimate.
         load: Kw,
         /// Projection (after credits) that triggered it.
@@ -170,15 +167,17 @@ pub enum GuardEvent {
         /// Effective limit.
         limit: Kwh,
     },
-    /// A zone was released.
+    /// A floor was released.
     Release {
-        /// The zone.
-        zone: ZoneId,
+        /// The floor.
+        device: DeviceId,
         /// Why.
         reason: ReleaseReason,
     },
     /// The charger's limit was set or changed (0 A is a pause).
     ChargerLimit {
+        /// The charger.
+        device: DeviceId,
         /// The new limit.
         current: Ampere,
         /// The drop in the car's draw this is expected to give (negative for a raise).
@@ -190,6 +189,8 @@ pub enum GuardEvent {
     },
     /// The charger's limit was removed.
     ChargerRelease {
+        /// The charger.
+        device: DeviceId,
         /// Why.
         reason: ReleaseReason,
     },
@@ -213,14 +214,25 @@ pub struct GuardInput<'a> {
     pub meter: &'a MeterSnapshot,
     /// The running hour's limit.
     pub limit: &'a HourLimit,
-    /// All zones.
-    pub zones: &'a BTreeMap<ZoneId, Zone>,
-    /// Zone settings (heating threshold).
-    pub settings: &'a ZoneSettings,
-    /// The EV charger, if there is one.
-    pub charger: Option<&'a Charger>,
+    /// All devices.
+    pub devices: &'a BTreeMap<DeviceId, Device>,
     /// False when the mode is `Off`.
     pub enabled: bool,
+}
+
+impl<'a> GuardInput<'a> {
+    fn floor(&self, id: &DeviceId) -> Option<&'a Floor> {
+        self.devices.get(id).and_then(Device::as_floor)
+    }
+
+    fn floors(&self) -> impl Iterator<Item = &'a Floor> {
+        self.devices.values().filter_map(Device::as_floor)
+    }
+
+    /// The first charger (the guard handles one; PLAN.md §11 D2 generalises it).
+    fn charger(&self) -> Option<&'a Charger> {
+        self.devices.values().find_map(Device::as_charger)
+    }
 }
 
 /// The guard's mutable state. Owned by the engine.
@@ -243,8 +255,8 @@ pub struct GuardState {
 
 impl GuardState {
     /// Whether `zone` is currently shed.
-    pub fn is_shed(&self, zone: &ZoneId) -> bool {
-        self.shed.iter().any(|s| &s.zone == zone)
+    pub fn is_shed(&self, zone: &DeviceId) -> bool {
+        self.shed.iter().any(|s| &s.device == zone)
     }
 
     /// Re-evaluates the guard and returns what changed.
@@ -263,13 +275,13 @@ impl GuardState {
         };
         let (keep, dropped): (Vec<Shed>, Vec<Shed>) =
             std::mem::take(&mut self.shed).into_iter().partition(|s| {
-                input.enabled && input.zones.get(&s.zone).is_some_and(|z| z.sheddable(now))
+                input.enabled && input.floor(&s.device).is_some_and(|z| z.sheddable(now))
             });
         self.shed = keep;
         for s in dropped {
             self.bank(input, &s);
             events.push(GuardEvent::Release {
-                zone: s.zone,
+                device: s.device,
                 reason,
             });
         }
@@ -294,15 +306,14 @@ impl GuardState {
             .shed
             .iter()
             .map(|s| {
-                let drawing = input
-                    .zones
-                    .get(&s.zone)
-                    .is_some_and(|z| z.is_drawing(input.settings));
+                let floor = input.floor(&s.device);
+                let drawing = floor.is_some_and(Floor::is_drawing);
+                let settle = floor.map_or(SignedDuration::ZERO, |f| f.config.settings.settle);
                 if drawing {
                     // Nothing of the shed shows in the meter (observe mode, or a thermostat
                     // that did not react): credit the whole saving since the shed.
                     s.load * hour.end().duration_since(s.since.max(hour.start()))
-                } else if now.duration_since(s.since) < cfg.settle {
+                } else if now.duration_since(s.since) < settle {
                     // Really off, but the moving average has not caught up yet.
                     s.load.for_one_hour() * remaining
                 } else {
@@ -318,7 +329,10 @@ impl GuardState {
             self.shed_more(input, projected, limit, remaining, &mut events);
         } else if let Some(last) = self.shed.last() {
             let comeback = last.load.for_one_hour() * remaining;
-            if now.duration_since(last.since) >= cfg.min_shed_duration
+            let min_shed = input.floor(&last.device).map_or(SignedDuration::ZERO, |f| {
+                f.config.settings.min_shed_duration
+            });
+            if now.duration_since(last.since) >= min_shed
                 && projected + comeback < limit - cfg.release_margin
             {
                 self.release_staggered(cfg, input, ReleaseReason::BelowLimit, &mut events);
@@ -343,13 +357,12 @@ impl GuardState {
     ) {
         let now = input.now;
         let charger = self.limit_charger(input, projected, limit, events);
-        let mut candidates: Vec<&Zone> = input
-            .zones
-            .values()
-            .filter(|z| z.sheddable(now) && !self.is_shed(z.id()) && z.is_drawing(input.settings))
+        let mut candidates: Vec<&Floor> = input
+            .floors()
+            .filter(|z| z.sheddable(now) && !self.is_shed(z.id()) && z.is_drawing())
             .collect();
         candidates.sort_by_key(|z| (z.config.priority, z.id().clone()));
-        let reduction = |z: &Zone| z.load().for_one_hour() * remaining;
+        let reduction = |z: &Floor| z.load().for_one_hour() * remaining;
         let available = charger + candidates.iter().map(|z| reduction(z)).sum::<Kwh>();
         let mut excess = projected - limit - charger;
         let unreachable = available < projected - limit;
@@ -359,13 +372,13 @@ impl GuardState {
             }
             excess -= reduction(z);
             self.shed.push(Shed {
-                zone: z.id().clone(),
+                device: z.id().clone(),
                 since: now,
                 load: z.load(),
                 reason: format!("projected {projected:.2} > limit {limit:.2}"),
             });
             events.push(GuardEvent::Shed {
-                zone: z.id().clone(),
+                device: z.id().clone(),
                 load: z.load(),
                 projected,
                 limit,
@@ -403,7 +416,7 @@ impl GuardState {
             self.last_release = Some(now);
             self.bank(input, &s);
             events.push(GuardEvent::Release {
-                zone: s.zone,
+                device: s.device,
                 reason,
             });
         } else if self.charger.is_some() {
@@ -414,10 +427,7 @@ impl GuardState {
 
     /// Banks the saving of a zone released while still drawing.
     fn bank(&mut self, input: &GuardInput<'_>, s: &Shed) {
-        let drawing = input
-            .zones
-            .get(&s.zone)
-            .is_some_and(|z| z.is_drawing(input.settings));
+        let drawing = input.floor(&s.device).is_some_and(Floor::is_drawing);
         if drawing {
             let hour = input.meter.hour;
             self.add_banked(
@@ -434,7 +444,7 @@ impl GuardState {
 
     /// The charger and its latest reading, if both exist.
     fn ev<'a>(input: &GuardInput<'a>) -> Option<(&'a Charger, ChargerReading)> {
-        input.charger.and_then(|c| c.reading.map(|r| (c, r)))
+        input.charger().and_then(|c| c.reading.map(|r| (c, r)))
     }
 
     /// Why a limited charger must be released now, if it must. `off_reason` applies when
@@ -444,13 +454,13 @@ impl GuardState {
         match Self::ev(input) {
             _ if !input.enabled => Some(off_reason),
             // Just restarted: no poll yet. Keep our limit while it is still in force.
-            None if input.charger.is_some_and(|c| {
+            None if input.charger().is_some_and(|c| {
                 c.reading.is_none() && c.last_write.is_some_and(|w| w.until > now)
             }) =>
             {
                 None
             }
-            None if input.charger.is_some() => Some(ReleaseReason::ChargerUnavailable),
+            None if input.charger().is_some() => Some(ReleaseReason::ChargerUnavailable),
             None => Some(ReleaseReason::NotSheddable),
             Some((c, _)) if !c.sheddable(now) => Some(off_reason),
             Some((_, r)) if !r.mode.car_connected() => Some(ReleaseReason::CarDisconnected),
@@ -466,8 +476,11 @@ impl GuardState {
         events: &mut Vec<GuardEvent>,
     ) {
         self.bank_charger(input);
-        self.charger = None;
-        events.push(GuardEvent::ChargerRelease { reason });
+        let released = self.charger.take().map(|s| GuardEvent::ChargerRelease {
+            device: s.device,
+            reason,
+        });
+        events.extend(released);
     }
 
     /// Credit for the charger's limit while the meter can't show it yet (see the module docs).
@@ -559,6 +572,7 @@ impl GuardState {
             self.pauses = Some((hour, pauses + 1));
         }
         self.charger = Some(ChargerShed {
+            device: c.id().clone(),
             target,
             since: limited.map_or(now, |s| s.since),
             changed: now,
@@ -566,6 +580,7 @@ impl GuardState {
             reason: format!("projected {projected:.2} > limit {limit:.2}"),
         });
         events.push(GuardEvent::ChargerLimit {
+            device: c.id().clone(),
             current: target.current(),
             saving,
             projected,
@@ -628,6 +643,7 @@ impl GuardState {
         let step = est - draw(next);
         self.bank_charger(input);
         self.charger = Some(ChargerShed {
+            device: c.id().clone(),
             target: ChargerTarget::Limit(next),
             since: s.since,
             changed: now,
@@ -635,6 +651,7 @@ impl GuardState {
             reason: format!("projected {projected:.2} leaves room under {limit:.2}"),
         });
         events.push(GuardEvent::ChargerLimit {
+            device: c.id().clone(),
             current: next,
             saving: step,
             projected,
@@ -681,10 +698,10 @@ mod tests {
 
     use super::*;
     use crate::energy::Basis;
+    use crate::floor::Override;
+    use crate::floor::tests::{config, ts};
     use crate::peaks::LimitBasis;
     use crate::units::Celsius;
-    use crate::zone::Override;
-    use crate::zone::tests::{config, ts};
 
     const HOUR: &str = "2026-11-15T17:00:00Z";
 
@@ -713,36 +730,58 @@ mod tests {
     }
 
     /// Zones heating at `kw` each, with a base of 22 °C.
-    fn zones(spec: &[(&str, u8, f64)]) -> BTreeMap<ZoneId, Zone> {
+    fn zones(spec: &[(&str, u8, f64)]) -> BTreeMap<DeviceId, Device> {
         spec.iter()
             .map(|&(id, prio, kw)| {
-                let mut z = Zone::new(config(id, prio));
+                let mut z = Floor::new(config(id, prio));
                 z.base = Some(Celsius::new(22.0));
                 z.power = Some((Kw::new(kw), ts(HOUR)));
-                (z.id().clone(), z)
+                (z.id().clone(), Device::Floor(z))
             })
             .collect()
     }
 
     struct Rig {
         cfg: GuardConfig,
-        settings: ZoneSettings,
-        zones: BTreeMap<ZoneId, Zone>,
+        zones: BTreeMap<DeviceId, Device>,
         state: GuardState,
         limit: HourLimit,
-        charger: Option<Charger>,
     }
 
     impl Rig {
         fn new(spec: &[(&str, u8, f64)]) -> Self {
             Self {
                 cfg: GuardConfig::default(),
-                settings: ZoneSettings::default(),
                 zones: zones(spec),
                 state: GuardState::default(),
                 limit: limit(4.7),
-                charger: None,
             }
+        }
+
+        fn zone_mut(&mut self, id: &str) -> &mut Floor {
+            self.zones
+                .get_mut(&DeviceId::new(id).unwrap())
+                .unwrap()
+                .as_floor_mut()
+                .unwrap()
+        }
+
+        fn zone(&self, id: &DeviceId) -> &Floor {
+            self.zones[id].as_floor().unwrap()
+        }
+
+        fn set_charger(&mut self, c: Option<Charger>) {
+            self.zones.retain(|_, d| d.as_charger().is_none());
+            if let Some(c) = c {
+                self.zones.insert(c.id().clone(), Device::Charger(c));
+            }
+        }
+
+        fn charger_mut(&mut self) -> &mut Charger {
+            self.zones
+                .values_mut()
+                .find_map(Device::as_charger_mut)
+                .unwrap()
         }
 
         fn step(&mut self, now: Timestamp, projected: f64) -> Vec<GuardEvent> {
@@ -759,21 +798,18 @@ mod tests {
                 now,
                 meter: m,
                 limit: &self.limit,
-                zones: &self.zones,
-                settings: &self.settings,
-                charger: self.charger.as_ref(),
+                devices: &self.zones,
                 enabled,
             };
             self.state.update(&self.cfg, &input)
         }
 
         fn shed_ids(&self) -> Vec<&str> {
-            self.state.shed.iter().map(|s| s.zone.as_str()).collect()
+            self.state.shed.iter().map(|s| s.device.as_str()).collect()
         }
 
         fn stop_drawing(&mut self, id: &str) {
-            let z = self.zones.get_mut(&ZoneId::new(id).unwrap()).unwrap();
-            z.power = Some((Kw::new(0.01), ts(HOUR)));
+            self.zone_mut(id).power = Some((Kw::new(0.01), ts(HOUR)));
         }
     }
 
@@ -781,7 +817,7 @@ mod tests {
         events
             .iter()
             .filter_map(|e| match e {
-                GuardEvent::Release { zone, reason } => Some((zone.as_str(), *reason)),
+                GuardEvent::Release { device, reason } => Some((device.as_str(), *reason)),
                 _ => None,
             })
             .collect()
@@ -803,9 +839,7 @@ mod tests {
     fn default_config() {
         let c = GuardConfig::default();
         assert_eq!(c.release_margin, Kwh::new(0.3));
-        assert_eq!(c.min_shed_duration, SignedDuration::from_mins(5));
         assert_eq!(c.restore_stagger, SignedDuration::from_mins(2));
-        assert_eq!(c.settle, SignedDuration::from_secs(90));
     }
 
     #[test]
@@ -828,10 +862,10 @@ mod tests {
         assert_eq!(ev.len(), 2);
         assert_eq!(released(&ev), Vec::<(&str, ReleaseReason)>::new());
         assert!(
-            matches!(&ev[0], GuardEvent::Shed { zone, load, .. } if zone.as_str() == "bathroom" && *load == Kw::new(1.0))
+            matches!(&ev[0], GuardEvent::Shed { device, load, .. } if device.as_str() == "bathroom" && *load == Kw::new(1.0))
         );
         assert_eq!(r.state.status, GuardStatus::Shedding);
-        assert!(r.state.is_shed(&ZoneId::new("bathroom").unwrap()));
+        assert!(r.state.is_shed(&DeviceId::new("bathroom").unwrap()));
         assert!(
             r.state.shed[0]
                 .reason
@@ -983,15 +1017,11 @@ mod tests {
     fn override_or_disabled_shedding_releases_immediately() {
         let mut r = Rig::new(&[("bathroom", 1, 1.0), ("hallway", 3, 1.0)]);
         r.step(at(30, 0), 6.0);
-        let hallway = ZoneId::new("hallway").unwrap();
-        r.zones.get_mut(&hallway).unwrap().manual = Some(Override {
+        r.zone_mut("hallway").manual = Some(Override {
             value: Celsius::new(25.0),
             until: at(150, 0),
         });
-        r.zones
-            .get_mut(&ZoneId::new("bathroom").unwrap())
-            .unwrap()
-            .shed_allowed_override = Some(false);
+        r.zone_mut("bathroom").shed_allowed_override = Some(false);
         let ev = r.step(at(30, 10), 6.0);
         assert_eq!(
             released(&ev),
@@ -1007,7 +1037,7 @@ mod tests {
     fn unknown_zone_is_released() {
         let mut r = Rig::new(&[("bathroom", 1, 1.0)]);
         r.state.shed.push(Shed {
-            zone: ZoneId::new("removed").unwrap(),
+            device: DeviceId::new("removed").unwrap(),
             since: at(0, 0),
             load: Kw::new(1.0),
             reason: String::new(),
@@ -1049,7 +1079,7 @@ mod tests {
             let spec_ref: Vec<(&str, u8, f64)> = spec.iter().map(|(s, p, k)| (s.as_str(), *p, *k)).collect();
             let mut r = Rig::new(&spec_ref);
             for (i, &(allowed, overridden, _, _)) in zones.iter().enumerate() {
-                let z = r.zones.get_mut(&ZoneId::new(&format!("z{i}")).unwrap()).unwrap();
+                let z = r.zone_mut(&format!("z{i}"));
                 z.shed_allowed_override = Some(allowed);
                 if overridden {
                     z.manual = Some(Override { value: Celsius::new(23.0), until: at(600, 0) });
@@ -1059,7 +1089,7 @@ mod tests {
                 let now = at(0, 0) + SignedDuration::from_secs(i64::try_from(i).unwrap() * 30);
                 r.step(now, *load);
                 for s in &r.state.shed {
-                    let z = &r.zones[&s.zone];
+                    let z = r.zone(&s.device);
                     prop_assert!(z.shed_allowed() && z.active_override(now).is_none());
                 }
             }
@@ -1087,7 +1117,7 @@ mod tests {
     }
 
     fn poll(r: &mut Rig, at: Timestamp, kw: f64) {
-        let c = r.charger.as_mut().unwrap();
+        let c = r.charger_mut();
         let mut reading = c.reading.unwrap();
         reading.at = at;
         reading.power = Kw::new(kw);
@@ -1099,7 +1129,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 GuardEvent::ChargerLimit { current, .. } => Some(format!("limit {current}")),
-                GuardEvent::ChargerRelease { reason } => Some(format!("release {reason:?}")),
+                GuardEvent::ChargerRelease { reason, .. } => Some(format!("release {reason:?}")),
                 _ => None,
             })
             .collect()
@@ -1108,7 +1138,7 @@ mod tests {
     #[test]
     fn a_stale_meter_releases_the_floors_first_and_the_charger_last() {
         let mut r = Rig::new(&[("bathroom", 1, 1.0)]);
-        r.charger = Some(charging(ChargerConfig::default(), at(29, 50), 3.68));
+        r.set_charger(Some(charging(ChargerConfig::default(), at(29, 50), 3.68)));
         r.step(at(30, 0), 9.0);
         assert_eq!(r.shed_ids(), ["bathroom"]);
         assert_eq!(
@@ -1130,6 +1160,7 @@ mod tests {
     #[test]
     fn a_charger_without_readings_is_kept_only_while_our_limit_is_in_force() {
         let shed = ChargerShed {
+            device: DeviceId::new("car").unwrap(),
             target: ChargerTarget::Limit(Ampere::new(8.0)),
             since: at(0, 0),
             changed: at(0, 0),
@@ -1143,7 +1174,7 @@ mod tests {
             at: at(0, 0),
             until: at(10, 0),
         });
-        r.charger = Some(c);
+        r.set_charger(Some(c));
         r.state.charger = Some(shed.clone());
         // Just restarted, no poll yet: kept, and nothing to decide about it.
         assert_eq!(r.step(at(1, 0), 1.0), Vec::<GuardEvent>::new());
@@ -1154,7 +1185,7 @@ mod tests {
             ["release ChargerUnavailable"]
         );
         // No charger configured any more.
-        r.charger = None;
+        r.set_charger(None);
         r.state.charger = Some(shed);
         assert_eq!(
             charger_events(&r.step(at(11, 0), 1.0)),
@@ -1171,7 +1202,7 @@ mod tests {
             ..ChargerConfig::default()
         };
         let mut r = Rig::new(&[]);
-        r.charger = Some(charging(cfg, at(4, 50), 3.68));
+        r.set_charger(Some(charging(cfg, at(4, 50), 3.68)));
         assert_eq!(charger_events(&r.step(at(5, 0), 8.0)), ["limit 0 A"]);
         poll(&mut r, at(5, 30), 0.0);
         // Room again: back to 6 A, then up in steps.
@@ -1193,7 +1224,7 @@ mod tests {
         ) {
             let cfg = ChargerConfig { pause_allowed, ..ChargerConfig::default() };
             let mut r = Rig::new(&[("bathroom", 1, 1.0)]);
-            r.charger = Some(charging(cfg, at(0, 0), 3.0));
+            r.set_charger(Some(charging(cfg.clone(), at(0, 0), 3.0)));
             let mut last_change: Option<Timestamp> = None;
             for (i, &(load, car)) in steps.iter().enumerate() {
                 let now = at(0, 0) + SignedDuration::from_secs(i64::try_from(i).unwrap() * 30);

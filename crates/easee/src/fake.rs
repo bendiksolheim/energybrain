@@ -157,6 +157,7 @@ pub async fn start() -> (EaseeConfig, Shared) {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let cfg = EaseeConfig {
+        device: energybrain_core::ids::DeviceId::new("car").unwrap(),
         serial: SERIAL.to_owned(),
         username: USER.to_owned(),
         password: PASSWORD.to_owned(),

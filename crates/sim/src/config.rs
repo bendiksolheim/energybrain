@@ -394,7 +394,7 @@ impl RawEv {
 fn floors(raw: Vec<RawFloor>, eb: &Config) -> Result<Vec<FloorSpec>, SimConfigError> {
     let mut given = BTreeMap::new();
     for (i, f) in raw.into_iter().enumerate() {
-        if !eb.topics.zones.iter().any(|z| z.zone.as_str() == f.zone) {
+        if !eb.topics.zones.iter().any(|z| z.device.as_str() == f.zone) {
             return Err(invalid(
                 format!("floor[{i}].zone"),
                 format!("{:?} is not a zone in the energybrain config", f.zone),
@@ -411,11 +411,16 @@ fn floors(raw: Vec<RawFloor>, eb: &Config) -> Result<Vec<FloorSpec>, SimConfigEr
     eb.topics
         .zones
         .iter()
-        .zip(&eb.engine.zones)
+        .zip(
+            eb.engine
+                .devices
+                .iter()
+                .filter_map(energybrain_core::device::DeviceConfig::as_floor),
+        )
         .map(|(topics, zone)| {
             let (i, f) = given
-                .remove(topics.zone.as_str())
-                .unwrap_or_else(|| (0, RawFloor::defaults(topics.zone.as_str())));
+                .remove(topics.device.as_str())
+                .unwrap_or_else(|| (0, RawFloor::defaults(topics.device.as_str())));
             let key = |k: &str| format!("floor[{i}].{k}");
             let setpoint = finite(&key("setpoint"), f.setpoint)?;
             if !(SETPOINT_MIN.value()..=SETPOINT_MAX.value()).contains(&setpoint) {
@@ -501,7 +506,7 @@ pub(crate) mod tests {
         assert_eq!(c.meter_topic, "tibber");
         assert_eq!(c.tz.iana_name(), Some("Europe/Oslo"));
         // Every zone gets a floor, in the energybrain order, with its nominal power.
-        let ids: Vec<_> = c.floors.iter().map(|f| f.topics.zone.as_str()).collect();
+        let ids: Vec<_> = c.floors.iter().map(|f| f.topics.device.as_str()).collect();
         assert_eq!(
             ids,
             [
@@ -745,10 +750,20 @@ pub(crate) mod tests {
         assert_eq!(dev.topics.zones, real.topics.zones);
         assert_eq!(dev.topics.meter, real.topics.meter);
         assert_eq!(dev.topics.prefix, real.topics.prefix);
-        assert!(dev.topics.ev && dev.easee.is_some());
-        assert_eq!(dev.engine.charger, Some(ChargerConfig::default()));
+        assert!(dev.topics.ev.is_some() && dev.easee.is_some());
+        let (charger, floors): (Vec<_>, Vec<_>) = dev
+            .engine
+            .devices
+            .iter()
+            .partition(|d| d.as_charger().is_some());
+        assert_eq!(
+            charger,
+            [&energybrain_core::device::DeviceConfig::Charger(
+                ChargerConfig::default()
+            )]
+        );
         assert_eq!(sim.charger_limit, Ampere::new(16.0));
-        assert_eq!(dev.engine.zones, real.engine.zones);
+        assert_eq!(floors, real.engine.devices.iter().collect::<Vec<_>>());
         assert_eq!(dev.engine.tariff, real.engine.tariff);
         assert_eq!(dev.engine.target, real.engine.target);
     }

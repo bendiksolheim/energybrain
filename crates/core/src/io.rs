@@ -6,15 +6,15 @@ use crate::charger::{
     ChargerReading, ChargerStatus, ChargerTarget, ChargerWrite, ChargerWriteRecord,
 };
 use crate::energy::{Freshness, HourEnergy};
+use crate::floor::Override;
 use crate::guard::{GuardEvent, GuardStatus};
-use crate::ids::ZoneId;
+use crate::ids::DeviceId;
 use crate::mode::Mode;
 use crate::peaks::{DayPeak, HourLimit};
 use crate::policy::Reason;
 use crate::tariff::Tier;
 use crate::time::HourStart;
 use crate::units::{Ampere, Celsius, Kw, Kwh};
-use crate::zone::Override;
 
 /// Something that happened in the outside world.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,39 +33,39 @@ pub enum Input {
         /// Power.
         power: Kw,
     },
-    /// A thermostat reported its setpoint.
+    /// A floor's thermostat reported its setpoint.
     ThermostatSetpoint {
-        /// Zone.
-        zone: ZoneId,
+        /// The floor.
+        device: DeviceId,
         /// Receive time.
         at: Timestamp,
         /// Reported setpoint.
         value: Celsius,
     },
-    /// A thermostat reported its power.
-    ZonePower {
-        /// Zone.
-        zone: ZoneId,
+    /// A floor reported its power.
+    FloorPower {
+        /// The floor.
+        device: DeviceId,
         /// Receive time.
         at: Timestamp,
         /// Power.
         power: Kw,
     },
-    /// A thermostat reported its cumulative energy counter.
-    ZoneEnergy {
-        /// Zone.
-        zone: ZoneId,
+    /// A floor reported its cumulative energy counter.
+    FloorEnergy {
+        /// The floor.
+        device: DeviceId,
         /// Receive time.
         at: Timestamp,
         /// Counter value.
         total: Kwh,
     },
-    /// A poll of the EV charger.
-    Charger(ChargerReading),
-    /// The user allowed or forbade limiting the charger.
-    SetChargerShedAllowed {
-        /// Whether limiting is allowed.
-        allowed: bool,
+    /// A poll of an EV charger.
+    Charger {
+        /// The charger.
+        device: DeviceId,
+        /// What it reported.
+        reading: ChargerReading,
     },
     /// The user changed the mode.
     SetMode {
@@ -74,10 +74,10 @@ pub enum Input {
         /// New mode.
         mode: Mode,
     },
-    /// The user allowed or forbade shedding a zone.
+    /// The user allowed or forbade shedding a device.
     SetShedAllowed {
-        /// Zone.
-        zone: ZoneId,
+        /// The device.
+        device: DeviceId,
         /// Whether shedding is allowed.
         allowed: bool,
     },
@@ -91,26 +91,28 @@ pub enum Input {
 /// A side effect the engine asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Output {
-    /// Write a setpoint to a thermostat (active mode only).
+    /// Write a setpoint to a floor's thermostat (active mode only).
     WriteSetpoint {
-        /// Zone.
-        zone: ZoneId,
+        /// The floor.
+        device: DeviceId,
         /// Setpoint.
         value: Celsius,
         /// Why.
         reasons: Vec<Reason>,
     },
-    /// Observe mode: this write would have happened.
-    WouldWrite {
-        /// Zone.
-        zone: ZoneId,
+    /// Observe mode: this setpoint write would have happened.
+    WouldWriteSetpoint {
+        /// The floor.
+        device: DeviceId,
         /// Setpoint.
         value: Celsius,
         /// Why.
         reasons: Vec<Reason>,
     },
-    /// Set the charger's dynamic current (active mode only).
+    /// Set a charger's dynamic current (active mode only).
     WriteCharger {
+        /// The charger.
+        device: DeviceId,
         /// The limit and its time to live.
         write: ChargerWrite,
         /// Why.
@@ -118,64 +120,69 @@ pub enum Output {
     },
     /// Observe mode: this charger write would have happened.
     WouldWriteCharger {
+        /// The charger.
+        device: DeviceId,
         /// The limit and its time to live.
         write: ChargerWrite,
         /// Why.
         reason: String,
     },
-    /// Store our last charger write, or clear it once released.
-    PersistChargerWrite(Option<ChargerWriteRecord>),
-    /// Store the charger's runtime shed permission.
-    PersistChargerShedAllowed(bool),
+    /// Store our last write to a charger, or clear it once released.
+    PersistChargerWrite {
+        /// The charger.
+        device: DeviceId,
+        /// The write, or `None` once released.
+        write: Option<ChargerWriteRecord>,
+    },
     /// Publish the current status (MQTT, HTTP, metrics).
     PublishStatus(Box<Status>),
     /// Store an hour's energy (upsert).
     PersistHour(HourEnergy),
-    /// Store our last write to a zone.
-    PersistZoneWrite {
-        /// Zone.
-        zone: ZoneId,
+    /// Store our last write to a floor.
+    PersistFloorWrite {
+        /// The floor.
+        device: DeviceId,
         /// Setpoint written.
         value: Celsius,
         /// When.
         at: Timestamp,
     },
-    /// Store a zone's learned base setpoint.
-    PersistZoneBase {
-        /// Zone.
-        zone: ZoneId,
+    /// Store a floor's learned base setpoint.
+    PersistFloorBase {
+        /// The floor.
+        device: DeviceId,
         /// Base.
         value: Celsius,
     },
-    /// Store or clear a zone's override.
+    /// Store or clear a floor's override.
     PersistOverride {
-        /// Zone.
-        zone: ZoneId,
+        /// The floor.
+        device: DeviceId,
         /// The override, or `None` when it ended.
         manual: Option<Override>,
     },
-    /// Store a zone's energy for one hour (from its own counter).
-    PersistZoneHour {
-        /// Zone.
-        zone: ZoneId,
+    /// Store a device's energy for one hour (from its own counter).
+    PersistDeviceHour {
+        /// The device.
+        device: DeviceId,
         /// Hour.
         hour: HourStart,
         /// Energy.
         kwh: Kwh,
     },
-    /// Store a zone's learned heating power.
-    PersistZoneStats {
-        /// Zone.
-        zone: ZoneId,
+    /// Store a floor's learned heating power.
+    PersistFloorStats {
+        /// The floor.
+        device: DeviceId,
         /// Learned power while heating.
         heating_kw: Kw,
     },
     /// Store the mode.
     PersistMode(Mode),
-    /// Store a zone's runtime shed permission.
+    /// Store a device's runtime shed permission.
     PersistShedAllowed {
-        /// Zone.
-        zone: ZoneId,
+        /// The device.
+        device: DeviceId,
         /// Whether shedding is allowed.
         allowed: bool,
     },
@@ -203,10 +210,10 @@ pub enum EventKind {
         /// What the guard did.
         event: GuardEvent,
     },
-    /// The user overrode a shed zone.
+    /// The user overrode a shed floor.
     Override {
-        /// Zone.
-        zone: ZoneId,
+        /// The floor.
+        device: DeviceId,
         /// The user's setpoint (`setpoint` in JSON, which would otherwise read
         /// `"value": {"value": …}`).
         #[serde(rename = "setpoint")]
@@ -214,8 +221,10 @@ pub enum EventKind {
         /// When it ends.
         until: Timestamp,
     },
-    /// The user set a temporary limit on the charger: the guard leaves it alone.
+    /// The user set a temporary limit on a charger: the guard leaves it alone.
     ChargerOverride {
+        /// The charger.
+        device: DeviceId,
         /// The user's limit.
         current: Ampere,
         /// When it ends.
@@ -223,8 +232,8 @@ pub enum EventKind {
     },
     /// An override ended.
     OverrideExpired {
-        /// Zone.
-        zone: ZoneId,
+        /// The floor.
+        device: DeviceId,
     },
     /// The mode changed.
     ModeChanged {
@@ -264,19 +273,94 @@ pub struct Status {
     pub top_average: Kw,
     /// The tier that average falls in.
     pub tier: Tier,
-    /// Per-zone state.
-    pub zones: Vec<ZoneStatus>,
-    /// The EV charger, if one is configured.
-    pub charger: Option<ChargerStatus>,
+    /// Every configured device, in configuration order.
+    pub devices: Vec<DeviceStatus>,
 }
 
-/// One zone's part of [`Status`].
+impl Status {
+    /// The floors, in configuration order.
+    pub fn floors(&self) -> impl Iterator<Item = (&DeviceStatus, &FloorStatus)> {
+        self.devices.iter().filter_map(|d| match &d.detail {
+            DeviceDetail::Floor(f) => Some((d, f)),
+            DeviceDetail::Charger(_) => None,
+        })
+    }
+
+    /// The chargers, in configuration order.
+    pub fn chargers(&self) -> impl Iterator<Item = (&DeviceStatus, &ChargerStatus)> {
+        self.devices.iter().filter_map(|d| match &d.detail {
+            DeviceDetail::Floor(_) => None,
+            DeviceDetail::Charger(c) => Some((d, c)),
+        })
+    }
+}
+
+/// A device's current load: measured, or the best estimate (a floor before its first power
+/// report, later an IR-controlled heat pump).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct Load {
+    /// The power.
+    pub power: Kw,
+    /// Whether it is an estimate rather than a reading.
+    pub estimated: bool,
+}
+
+/// One device's part of [`Status`]: `{"id", "name", "priority", "load", "kind", …kind
+/// fields}` in JSON.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct ZoneStatus {
-    /// Zone.
-    pub id: ZoneId,
+pub struct DeviceStatus {
+    /// The device.
+    pub id: DeviceId,
     /// Display name.
     pub name: String,
+    /// Shed priority (lower sheds first).
+    pub priority: u8,
+    /// Its current load, if known.
+    pub load: Option<Load>,
+    /// What its kind reports.
+    #[serde(flatten)]
+    pub detail: DeviceDetail,
+}
+
+/// Whether a sheddable device is shed, and whether it may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShedState {
+    /// The guard sheds it (a floor at its cap, a charger limited).
+    pub shed: bool,
+    /// Shedding is allowed.
+    pub allowed: bool,
+}
+
+impl DeviceStatus {
+    /// The device's shed state, if it can be shed.
+    pub fn shed_state(&self) -> Option<ShedState> {
+        match &self.detail {
+            DeviceDetail::Floor(f) => Some(ShedState {
+                shed: f.shed,
+                allowed: f.shed_allowed,
+            }),
+            DeviceDetail::Charger(c) => Some(ShedState {
+                shed: c.limit.is_some(),
+                allowed: c.shed_allowed,
+            }),
+        }
+    }
+}
+
+/// The kind-specific part of a [`DeviceStatus`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeviceDetail {
+    /// A floor.
+    Floor(FloorStatus),
+    /// An EV charger.
+    #[serde(rename = "ev_charger")]
+    Charger(ChargerStatus),
+}
+
+/// A floor's part of [`Status`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct FloorStatus {
     /// The user's setpoint.
     pub base: Option<Celsius>,
     /// What the thermostat reports.
@@ -317,9 +401,9 @@ pub struct Sample {
     pub allowed: Kwh,
     /// What the guard acts on.
     pub limit: Kwh,
-    /// Per-zone part, in status order.
-    pub zones: Vec<ZoneSample>,
-    /// The EV charger's part, if one is configured.
+    /// Per-floor part, in status order.
+    pub zones: Vec<FloorSample>,
+    /// The (first) EV charger's part, if one is configured.
     pub charger: Option<ChargerSample>,
 }
 
@@ -355,11 +439,11 @@ impl ChargerSample {
     }
 }
 
-/// One zone's part of a [`Sample`].
+/// One floor's part of a [`Sample`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct ZoneSample {
-    /// Zone.
-    pub id: ZoneId,
+pub struct FloorSample {
+    /// The floor.
+    pub id: DeviceId,
     /// The user's setpoint.
     pub base: Option<Celsius>,
     /// What the thermostat reports.
@@ -387,10 +471,9 @@ impl Sample {
             allowed: status.limit.allowed,
             limit: status.limit.effective,
             zones: status
-                .zones
-                .iter()
-                .map(|z| ZoneSample {
-                    id: z.id.clone(),
+                .floors()
+                .map(|(d, z)| FloorSample {
+                    id: d.id.clone(),
                     base: z.base,
                     reported: z.reported,
                     decision: z.decision,
@@ -399,7 +482,51 @@ impl Sample {
                     overridden: z.override_until.is_some(),
                 })
                 .collect(),
-            charger: status.charger.as_ref().map(ChargerSample::of),
+            charger: status.chargers().next().map(|(_, c)| ChargerSample::of(c)),
+        }
+    }
+}
+
+/// Status building blocks for tests in downstream crates.
+#[cfg(feature = "test-support")]
+#[allow(clippy::unwrap_used, clippy::missing_panics_doc)]
+pub mod fixtures {
+    use super::{ChargerStatus, DeviceDetail, DeviceId, DeviceStatus, FloorStatus};
+
+    /// A floor that has reported nothing yet, with shedding allowed.
+    pub fn floor_status() -> FloorStatus {
+        FloorStatus {
+            base: None,
+            reported: None,
+            decision: None,
+            reasons: vec![],
+            shed: false,
+            shed_allowed: true,
+            override_until: None,
+            power: None,
+            heating_kw: None,
+        }
+    }
+
+    /// A floor's entry, named after its id, with no load.
+    pub fn floor(id: &str, status: FloorStatus) -> DeviceStatus {
+        DeviceStatus {
+            id: DeviceId::new(id).unwrap(),
+            name: id.to_owned(),
+            priority: 1,
+            load: None,
+            detail: DeviceDetail::Floor(status),
+        }
+    }
+
+    /// A charger's entry, named after its id, with no load.
+    pub fn charger(id: &str, status: ChargerStatus) -> DeviceStatus {
+        DeviceStatus {
+            id: DeviceId::new(id).unwrap(),
+            name: id.to_owned(),
+            priority: 0,
+            load: None,
+            detail: DeviceDetail::Charger(status),
         }
     }
 }
@@ -411,16 +538,16 @@ mod tests {
     use super::*;
     use crate::charger::ChargerMode;
     use crate::energy::Quality;
+    use crate::floor::tests::ts;
     use crate::guard::ReleaseReason;
     use crate::peaks::LimitBasis;
     use crate::policy::PolicyName;
     use crate::tariff::TierIndex;
     use crate::units::Ampere;
     use crate::units::Kr;
-    use crate::zone::tests::ts;
 
-    fn zone() -> ZoneId {
-        ZoneId::new("bathroom").unwrap()
+    fn zone() -> DeviceId {
+        DeviceId::new("bathroom").unwrap()
     }
 
     fn json<T: serde::Serialize>(v: &T) -> String {
@@ -458,46 +585,90 @@ mod tests {
                 to: Some(Kw::new(10.0)),
                 price: Kr::new(397.0),
             },
-            zones: vec![ZoneStatus {
-                id: zone(),
-                name: "Bathroom".to_owned(),
-                base: Some(Celsius::new(26.5)),
-                reported: Some(Celsius::new(26.5)),
-                decision: Some(Celsius::new(22.5)),
-                reasons: vec![Reason {
-                    policy: PolicyName::PeakGuard,
-                    detail: "shed to 22.5 °C".to_owned(),
-                }],
-                shed: true,
-                shed_allowed: true,
-                override_until: None,
-                power: Some(Kw::new(1.5)),
-                heating_kw: Some(Kw::new(1.45)),
-            }],
-            charger: Some(ChargerStatus {
-                freshness: Freshness::Fresh,
-                available: true,
-                reading: Some(ChargerReading {
-                    at: ts("2026-11-15T17:19:40Z"),
-                    mode: ChargerMode::Charging,
-                    power: Kw::new(2.3),
-                    session: Kwh::new(4.1),
-                    dynamic_current: None,
-                    max_current: Some(Ampere::new(15.0)),
-                    offered: Ampere::new(10.0),
-                    connected: true,
-                }),
-                limit: Some(ChargerTarget::Limit(Ampere::new(10.0))),
-                shed_allowed: true,
-                override_until: None,
-            }),
+            devices: vec![
+                DeviceStatus {
+                    id: zone(),
+                    name: "Bathroom".to_owned(),
+                    priority: 2,
+                    load: Some(Load {
+                        power: Kw::new(1.5),
+                        estimated: false,
+                    }),
+                    detail: DeviceDetail::Floor(bathroom()),
+                },
+                DeviceStatus {
+                    id: DeviceId::new("car").unwrap(),
+                    name: "Car".to_owned(),
+                    priority: 1,
+                    load: Some(Load {
+                        power: Kw::new(2.3),
+                        estimated: false,
+                    }),
+                    detail: DeviceDetail::Charger(ChargerStatus {
+                        freshness: Freshness::Fresh,
+                        available: true,
+                        reading: Some(ChargerReading {
+                            at: ts("2026-11-15T17:19:40Z"),
+                            mode: ChargerMode::Charging,
+                            power: Kw::new(2.3),
+                            session: Kwh::new(4.1),
+                            dynamic_current: None,
+                            max_current: Some(Ampere::new(15.0)),
+                            offered: Ampere::new(10.0),
+                            connected: true,
+                        }),
+                        limit: Some(ChargerTarget::Limit(Ampere::new(10.0))),
+                        shed_allowed: true,
+                        override_until: None,
+                    }),
+                },
+            ],
         }
+    }
+
+    fn bathroom() -> FloorStatus {
+        FloorStatus {
+            base: Some(Celsius::new(26.5)),
+            reported: Some(Celsius::new(26.5)),
+            decision: Some(Celsius::new(22.5)),
+            reasons: vec![Reason {
+                policy: PolicyName::PeakGuard,
+                detail: "shed to 22.5 °C".to_owned(),
+            }],
+            shed: true,
+            shed_allowed: true,
+            override_until: None,
+            power: Some(Kw::new(1.5)),
+            heating_kw: Some(Kw::new(1.45)),
+        }
+    }
+
+    fn charger(s: &Status) -> ChargerStatus {
+        *s.chargers().next().unwrap().1
     }
 
     #[test]
     fn status_json() {
         let status = status();
         insta::assert_snapshot!(json(&status));
+        let shed: Vec<_> = status
+            .devices
+            .iter()
+            .map(DeviceStatus::shed_state)
+            .collect();
+        assert_eq!(
+            shed,
+            [
+                Some(ShedState {
+                    shed: true,
+                    allowed: true
+                }),
+                Some(ShedState {
+                    shed: true,
+                    allowed: true
+                })
+            ]
+        );
         let tier_bound = json(&LimitBasis::TierBound);
         assert_eq!(tier_bound, "{\n  \"type\": \"tier_bound\"\n}");
     }
@@ -505,7 +676,10 @@ mod tests {
     #[test]
     fn a_sample_keeps_what_the_graphs_need() {
         let mut status = status();
-        status.zones[0].override_until = Some(ts("2026-11-15T19:00:00Z"));
+        status.devices[0].detail = DeviceDetail::Floor(FloorStatus {
+            override_until: Some(ts("2026-11-15T19:00:00Z")),
+            ..bathroom()
+        });
         let sample = Sample::of(&status);
         assert_eq!(
             sample,
@@ -518,7 +692,7 @@ mod tests {
                 projected: Some(Kwh::new(5.2)),
                 allowed: Kwh::new(7.0),
                 limit: Kwh::new(6.7),
-                zones: vec![ZoneSample {
+                zones: vec![FloorSample {
                     id: zone(),
                     base: Some(Celsius::new(26.5)),
                     reported: Some(Celsius::new(26.5)),
@@ -540,7 +714,7 @@ mod tests {
 
     #[test]
     fn a_charger_sample_leaves_out_stale_readings() {
-        let mut charger = status().charger.unwrap();
+        let mut charger = charger(&status());
         charger.freshness = Freshness::Stale;
         charger.limit = Some(ChargerTarget::Pause);
         charger.override_until = Some(ts("2026-11-15T19:00:00Z"));
@@ -562,7 +736,7 @@ mod tests {
         let kinds = vec![
             EventKind::Guard {
                 event: GuardEvent::Shed {
-                    zone: zone(),
+                    device: zone(),
                     load: Kw::new(1.5),
                     projected: Kwh::new(5.2),
                     limit: Kwh::new(4.7),
@@ -570,7 +744,7 @@ mod tests {
             },
             EventKind::Guard {
                 event: GuardEvent::Release {
-                    zone: zone(),
+                    device: zone(),
                     reason: ReleaseReason::BelowLimit,
                 },
             },
@@ -582,13 +756,14 @@ mod tests {
                 },
             },
             EventKind::Override {
-                zone: zone(),
+                device: zone(),
                 value: Celsius::new(27.0),
                 until: ts("2026-11-15T19:20:00Z"),
             },
-            EventKind::OverrideExpired { zone: zone() },
+            EventKind::OverrideExpired { device: zone() },
             EventKind::Guard {
                 event: GuardEvent::ChargerLimit {
+                    device: DeviceId::new("car").unwrap(),
                     current: Ampere::new(9.0),
                     saving: Kw::new(1.4),
                     projected: Kwh::new(5.4),
@@ -597,10 +772,12 @@ mod tests {
             },
             EventKind::Guard {
                 event: GuardEvent::ChargerRelease {
+                    device: DeviceId::new("car").unwrap(),
                     reason: ReleaseReason::CarDisconnected,
                 },
             },
             EventKind::ChargerOverride {
+                device: DeviceId::new("car").unwrap(),
                 current: Ampere::new(8.0),
                 until: ts("2026-11-15T19:20:00Z"),
             },

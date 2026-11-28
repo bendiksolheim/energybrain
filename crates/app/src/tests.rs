@@ -218,8 +218,8 @@ fn history_reads_what_each_view_needs() {
                 kwh: Kwh::new(4.2),
                 quality: Quality::Measured,
             }),
-            Output::PersistZoneHour {
-                zone: energybrain_core::ids::ZoneId::new("bathroom").unwrap(),
+            Output::PersistDeviceHour {
+                device: energybrain_core::ids::DeviceId::new("bathroom").unwrap(),
                 hour,
                 kwh: Kwh::new(1.1),
             },
@@ -333,7 +333,7 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
         .load(ts("2026-11-01T00:00:00Z"))
         .unwrap();
     assert_eq!(state.mode, Some(Mode::Active));
-    let bathroom = &state.zones[&energybrain_core::ids::ZoneId::new("bathroom").unwrap()];
+    let bathroom = &state.devices[&energybrain_core::ids::DeviceId::new("bathroom").unwrap()];
     assert_eq!(bathroom.base, Some(Celsius::new(26.5)));
     assert_eq!(
         bathroom.last_write.map(|(v, _)| v),
@@ -510,8 +510,8 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
         &|_| None,
     )
     .unwrap();
-    cfg.engine.charger = ev.engine.charger;
-    cfg.topics.ev = true;
+    cfg.engine.devices = ev.engine.devices.clone();
+    cfg.topics.ev = ev.topics.ev.clone();
     let link = energybrain_easee::Link::with_timing(
         ev.easee.unwrap(),
         energybrain_easee::Timing {
@@ -582,6 +582,7 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
         .unwrap()
         .load(ts("2026-11-01T00:00:00Z"))
         .unwrap();
-    assert_eq!(state.charger.shed_allowed, Some(false));
-    assert_eq!(state.charger.last_write, None);
+    let car = &state.devices[&energybrain_core::ids::DeviceId::new("car").unwrap()];
+    assert_eq!(car.shed_allowed, Some(false));
+    assert_eq!(car.charger_write, None);
 }

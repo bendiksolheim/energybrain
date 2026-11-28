@@ -17,4 +17,5 @@ thiserror = "2.0.21"
 workspace = true
 
 [dev-dependencies]
+energybrain-core = { path = "../core", features = ["test-support"] }
 tempfile = "3.27.0"

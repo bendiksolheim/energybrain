@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use energybrain_core::energy::{HourEnergy, Quality};
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::ids::ZoneId;
-use energybrain_core::io::{ChargerSample, Sample, ZoneSample};
+use energybrain_core::ids::DeviceId;
+use energybrain_core::io::{ChargerSample, FloorSample, Sample};
 use energybrain_core::mode::Mode;
 use energybrain_core::peaks::{DayPeak, MonthLedger};
 use energybrain_core::tariff::{CapacityTariff, Tier};
@@ -30,7 +30,7 @@ pub struct History {
     /// Hourly energy, oldest first.
     pub hours: Vec<HourEnergy>,
     /// Hourly energy per zone.
-    pub zone_hours: Vec<(ZoneId, HourStart, Kwh)>,
+    pub zone_hours: Vec<(DeviceId, HourStart, Kwh)>,
     /// Stored events (JSON) with their time, newest first.
     pub events: Vec<(Timestamp, serde_json::Value)>,
 }
@@ -65,7 +65,7 @@ pub struct Site {
     /// Target tier's upper bound.
     pub target: Kw,
     /// Zones as `(id, display name)`, in configuration order.
-    pub zones: Vec<(ZoneId, String)>,
+    pub zones: Vec<(DeviceId, String)>,
 }
 
 impl Site {
@@ -160,7 +160,7 @@ pub struct HourColumns {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ZoneHours {
     /// Zone.
-    pub id: ZoneId,
+    pub id: DeviceId,
     /// Display name.
     pub name: String,
     /// Energy per hour.
@@ -216,7 +216,7 @@ pub struct EvColumns {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ZoneColumns {
     /// Zone.
-    pub id: ZoneId,
+    pub id: DeviceId,
     /// Display name.
     pub name: String,
     /// The user's setpoint.
@@ -445,11 +445,11 @@ fn sample_columns(site: &Site, samples: &[Sample]) -> SampleColumns {
         .zones
         .iter()
         .map(|(id, name)| {
-            let parts: Vec<Option<&ZoneSample>> = rows
+            let parts: Vec<Option<&FloorSample>> = rows
                 .iter()
                 .map(|(_, s)| s.and_then(|s| s.zones.iter().find(|z| &z.id == id)))
                 .collect();
-            let col = |unit, f: &dyn Fn(&ZoneSample) -> Option<f64>| {
+            let col = |unit, f: &dyn Fn(&FloorSample) -> Option<f64>| {
                 Series::new(unit, parts.iter().map(|z| z.and_then(f)))
             };
             ZoneColumns {
@@ -588,16 +588,16 @@ pub mod fixtures {
     use jiff::tz::TimeZone;
 
     use super::{
-        CapacityTariff, Celsius, GuardStatus, History, HourEnergy, HourStart, Kw, Kwh,
-        LocalCalendar, Mode, Quality, Sample, Site, Timestamp, ZoneId, ZoneSample,
+        CapacityTariff, Celsius, DeviceId, FloorSample, GuardStatus, History, HourEnergy,
+        HourStart, Kw, Kwh, LocalCalendar, Mode, Quality, Sample, Site, Timestamp,
     };
 
     pub fn ts(s: &str) -> Timestamp {
         s.parse().unwrap()
     }
 
-    pub fn id(s: &str) -> ZoneId {
-        ZoneId::new(s).unwrap()
+    pub fn id(s: &str) -> DeviceId {
+        DeviceId::new(s).unwrap()
     }
 
     pub fn site() -> Site {
@@ -643,7 +643,7 @@ pub mod fixtures {
             allowed: Kwh::new(5.0),
             limit: Kwh::new(4.7),
             zones: vec![
-                ZoneSample {
+                FloorSample {
                     id: id("bathroom"),
                     base: Some(Celsius::new(26.5)),
                     reported: Some(Celsius::new(if shed { 22.5 } else { 26.5 })),
@@ -653,7 +653,7 @@ pub mod fixtures {
                     overridden: false,
                 },
                 // A zone that is not configured any more: ignored.
-                ZoneSample {
+                FloorSample {
                     id: id("gone"),
                     base: None,
                     reported: None,

@@ -188,6 +188,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router(requests)).await.unwrap() });
         energybrain_easee::Client::new(energybrain_config::EaseeConfig {
+            device: energybrain_core::ids::DeviceId::new("car").unwrap(),
             serial: "EH-SIM".to_owned(),
             username: "sim".to_owned(),
             password: "sim".to_owned(),

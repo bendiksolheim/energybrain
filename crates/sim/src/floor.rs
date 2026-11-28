@@ -162,7 +162,7 @@ fn hours(d: SignedDuration) -> f64 {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use energybrain_core::ids::ZoneId;
+    use energybrain_core::ids::DeviceId;
 
     use super::*;
 
@@ -170,7 +170,7 @@ pub(crate) mod tests {
         let device = format!("zwave/{id}");
         FloorSpec {
             topics: ZoneTopics {
-                zone: ZoneId::new(id).unwrap(),
+                device: DeviceId::new(id).unwrap(),
                 setpoint: format!("{device}/67/1/setpoint/1"),
                 power: format!("{device}/50/1/value/66049"),
                 energy: format!("{device}/50/1/value/65537"),

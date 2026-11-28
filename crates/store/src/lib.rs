@@ -12,15 +12,15 @@ use std::path::Path;
 
 use energybrain_core::charger::ChargerWriteRecord;
 use energybrain_core::energy::{HourEnergy, Quality};
-use energybrain_core::engine::{PersistedState, PersistedZone};
+use energybrain_core::engine::{PersistedDevice, PersistedState};
+use energybrain_core::floor::Override;
 use energybrain_core::guard::GuardEvent;
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::ids::ZoneId;
-use energybrain_core::io::{ChargerSample, Event, EventKind, Output, Sample, Status, ZoneSample};
+use energybrain_core::ids::DeviceId;
+use energybrain_core::io::{ChargerSample, Event, EventKind, FloorSample, Output, Sample, Status};
 use energybrain_core::mode::Mode;
 use energybrain_core::time::HourStart;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
-use energybrain_core::zone::Override;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::FromSql;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -342,7 +342,7 @@ impl SqliteStore {
         &self,
         from: Timestamp,
         to: Timestamp,
-    ) -> Result<Vec<(ZoneId, HourStart, Kwh)>, StoreError> {
+    ) -> Result<Vec<(DeviceId, HourStart, Kwh)>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT zone, hour_start_utc, kwh FROM zone_hourly_energy
              WHERE hour_start_utc >= ?1 AND hour_start_utc < ?2 ORDER BY hour_start_utc, zone",
@@ -389,19 +389,20 @@ impl Store for SqliteStore {
         let rows = stmt.query_map([], ZoneRow::read)?;
         for row in rows {
             let (zone, persisted) = row?.into_persisted()?;
-            state.zones.insert(zone, persisted);
+            state.devices.insert(zone, persisted);
         }
 
-        let write: Option<String> = first_value(
-            &self.conn,
-            "SELECT value FROM settings WHERE key = 'charger_write'",
+        let mut stmt = self.conn.prepare(
+            "SELECT substr(key, 15), value FROM settings WHERE key LIKE 'charger_write:%'",
         )?;
-        state.charger.last_write = write.as_deref().map(charger_write).transpose()?;
-        let allowed: Option<String> = first_value(
-            &self.conn,
-            "SELECT value FROM settings WHERE key = 'charger_shed_allowed'",
-        )?;
-        state.charger.shed_allowed = allowed.as_deref().map(flag).transpose()?;
+        for row in stmt.query_map([], read_setting)? {
+            let (device, write) = row?;
+            state
+                .devices
+                .entry(zone_id(&device)?)
+                .or_default()
+                .charger_write = Some(charger_write(&write)?);
+        }
         Ok(state)
     }
 
@@ -420,7 +421,7 @@ impl Store for SqliteStore {
 
 fn upsert_zone(
     tx: &Transaction<'_>,
-    zone: &ZoneId,
+    zone: &DeviceId,
     sets: &str,
     values: &[&dyn rusqlite::ToSql],
 ) -> Result<(), StoreError> {
@@ -452,55 +453,61 @@ fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
                 params![e.hour.start().as_second(), e.kwh.value(), quality_str(e.quality)],
             )?;
         }
-        Output::PersistZoneWrite { zone, value, at } => {
+        Output::PersistFloorWrite { device, value, at } => {
             upsert_zone(
                 tx,
-                zone,
+                device,
                 "last_write, last_write_at",
                 &[&value.value(), &at.as_second()],
             )?;
         }
-        Output::PersistZoneBase { zone, value } => {
-            upsert_zone(tx, zone, "base", &[&value.value()])?;
+        Output::PersistFloorBase { device, value } => {
+            upsert_zone(tx, device, "base", &[&value.value()])?;
         }
-        Output::PersistOverride { zone, manual } => {
+        Output::PersistOverride { device, manual } => {
             let value = manual.map(|o| o.value.value());
             let until = manual.map(|o| o.until.as_second());
             upsert_zone(
                 tx,
-                zone,
+                device,
                 "override_value, override_until",
                 &[&value, &until],
             )?;
         }
-        Output::PersistZoneStats { zone, heating_kw } => {
-            upsert_zone(tx, zone, "heating_kw", &[&heating_kw.value()])?;
+        Output::PersistFloorStats { device, heating_kw } => {
+            upsert_zone(tx, device, "heating_kw", &[&heating_kw.value()])?;
         }
-        Output::PersistShedAllowed { zone, allowed } => {
-            upsert_zone(tx, zone, "shed_allowed", &[allowed])?;
+        Output::PersistShedAllowed { device, allowed } => {
+            upsert_zone(tx, device, "shed_allowed", &[allowed])?;
         }
-        Output::PersistZoneHour { zone, hour, kwh } => {
+        Output::PersistDeviceHour { device, hour, kwh } => {
             tx.execute(
                 "INSERT INTO zone_hourly_energy (zone, hour_start_utc, kwh) VALUES (?1, ?2, ?3)
                  ON CONFLICT (zone, hour_start_utc) DO UPDATE SET kwh = excluded.kwh",
-                params![zone.as_str(), hour.start().as_second(), kwh.value()],
+                params![device.as_str(), hour.start().as_second(), kwh.value()],
             )?;
         }
         Output::PersistMode(mode) => set_setting(tx, "mode", mode.as_str())?,
-        Output::PersistChargerWrite(Some(w)) => {
+        Output::PersistChargerWrite {
+            device,
+            write: Some(w),
+        } => {
             let value = format!(
                 "{} {} {}",
                 w.current.value(),
                 w.at.as_second(),
                 w.until.as_second()
             );
-            set_setting(tx, "charger_write", &value)?;
+            set_setting(tx, &format!("charger_write:{device}"), &value)?;
         }
-        Output::PersistChargerWrite(None) => {
-            tx.execute("DELETE FROM settings WHERE key = 'charger_write'", [])?;
-        }
-        Output::PersistChargerShedAllowed(allowed) => {
-            set_setting(tx, "charger_shed_allowed", if *allowed { "1" } else { "0" })?;
+        Output::PersistChargerWrite {
+            device,
+            write: None,
+        } => {
+            tx.execute(
+                "DELETE FROM settings WHERE key = ?1",
+                [format!("charger_write:{device}")],
+            )?;
         }
         Output::PersistEvent(e) => {
             let (kind, zone) = event_index(e);
@@ -509,11 +516,11 @@ fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
             let json = serde_json::to_string(e).expect("event serializes");
             tx.execute(
                 "INSERT INTO events (at, kind, zone, json) VALUES (?1, ?2, ?3, ?4)",
-                params![e.at.as_second(), kind, zone.map(ZoneId::as_str), json],
+                params![e.at.as_second(), kind, zone.map(DeviceId::as_str), json],
             )?;
         }
         Output::WriteSetpoint { .. }
-        | Output::WouldWrite { .. }
+        | Output::WouldWriteSetpoint { .. }
         | Output::WriteCharger { .. }
         | Output::WouldWriteCharger { .. }
         | Output::PublishStatus(_) => {}
@@ -522,18 +529,18 @@ fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
 }
 
 /// Event kind name and zone, for indexing.
-fn event_index(e: &Event) -> (&'static str, Option<&ZoneId>) {
+fn event_index(e: &Event) -> (&'static str, Option<&DeviceId>) {
     match &e.kind {
         EventKind::Guard { event } => match event {
-            GuardEvent::Shed { zone, .. } => ("shed", Some(zone)),
-            GuardEvent::Release { zone, .. } => ("release", Some(zone)),
-            GuardEvent::ChargerLimit { .. } => ("charger_limit", None),
-            GuardEvent::ChargerRelease { .. } => ("charger_release", None),
+            GuardEvent::Shed { device, .. } => ("shed", Some(device)),
+            GuardEvent::Release { device, .. } => ("release", Some(device)),
+            GuardEvent::ChargerLimit { device, .. } => ("charger_limit", Some(device)),
+            GuardEvent::ChargerRelease { device, .. } => ("charger_release", Some(device)),
             GuardEvent::LimitUnreachable { .. } => ("limit_unreachable", None),
         },
-        EventKind::ChargerOverride { .. } => ("charger_override", None),
-        EventKind::Override { zone, .. } => ("override", Some(zone)),
-        EventKind::OverrideExpired { zone } => ("override_expired", Some(zone)),
+        EventKind::ChargerOverride { device, .. } => ("charger_override", Some(device)),
+        EventKind::Override { device, .. } => ("override", Some(device)),
+        EventKind::OverrideExpired { device } => ("override_expired", Some(device)),
         EventKind::ModeChanged { .. } => ("mode_changed", None),
     }
 }
@@ -563,7 +570,7 @@ impl ZoneRow {
         })
     }
 
-    fn into_persisted(self) -> Result<(ZoneId, PersistedZone), StoreError> {
+    fn into_persisted(self) -> Result<(DeviceId, PersistedDevice), StoreError> {
         let last_write = match (self.last_write, self.last_write_at) {
             (Some(v), Some(at)) => Some((Celsius::new(v), timestamp(at)?)),
             _ => None,
@@ -577,12 +584,13 @@ impl ZoneRow {
         };
         Ok((
             zone_id(&self.zone)?,
-            PersistedZone {
+            PersistedDevice {
                 base: self.base.map(Celsius::new),
                 last_write,
                 heating_kw: self.heating_kw.map(Kw::new),
                 shed_allowed: self.shed_allowed,
                 manual,
+                charger_write: None,
             },
         ))
     }
@@ -706,10 +714,10 @@ impl ZoneSampleRow {
         })
     }
 
-    fn into_zone_sample(self) -> Result<(i64, ZoneSample), StoreError> {
+    fn into_zone_sample(self) -> Result<(i64, FloorSample), StoreError> {
         Ok((
             self.at,
-            ZoneSample {
+            FloorSample {
                 id: zone_id(&self.zone)?,
                 base: self.base.map(Celsius::new),
                 reported: self.reported.map(Celsius::new),
@@ -723,7 +731,7 @@ impl ZoneSampleRow {
 }
 
 /// Adds a zone's part to the sample taken at `at` (`samples` is sorted by time).
-fn attach(samples: &mut [Sample], at: i64, zone: ZoneSample) -> Result<(), StoreError> {
+fn attach(samples: &mut [Sample], at: i64, zone: FloorSample) -> Result<(), StoreError> {
     let i = samples
         .binary_search_by_key(&at, |s| s.at.as_second())
         .map_err(|_| StoreError::Corrupt(format!("zone sample at {at} has no sample")))?;
@@ -777,16 +785,12 @@ fn charger_write(s: &str) -> Result<ChargerWriteRecord, StoreError> {
     })
 }
 
-fn flag(s: &str) -> Result<bool, StoreError> {
-    match s {
-        "1" => Ok(true),
-        "0" => Ok(false),
-        other => Err(StoreError::Corrupt(format!("flag {other:?}"))),
-    }
+fn read_setting(r: &Row<'_>) -> rusqlite::Result<(String, String)> {
+    Ok((r.get(0)?, r.get(1)?))
 }
 
-fn zone_id(s: &str) -> Result<ZoneId, StoreError> {
-    ZoneId::new(s).map_err(|e| StoreError::Corrupt(e.to_string()))
+fn zone_id(s: &str) -> Result<DeviceId, StoreError> {
+    DeviceId::new(s).map_err(|e| StoreError::Corrupt(e.to_string()))
 }
 
 fn quality_str(q: Quality) -> &'static str {
@@ -840,7 +844,7 @@ mod tests {
     };
     use energybrain_core::energy::Freshness;
     use energybrain_core::guard::ReleaseReason;
-    use energybrain_core::io::ZoneStatus;
+    use energybrain_core::io::{FloorStatus, fixtures};
     use energybrain_core::peaks::{HourLimit, LimitBasis};
     use energybrain_core::tariff::{Tier, TierIndex};
     use energybrain_core::units::Kr;
@@ -851,8 +855,8 @@ mod tests {
         s.parse().unwrap()
     }
 
-    fn zone(id: &str) -> ZoneId {
-        ZoneId::new(id).unwrap()
+    fn zone(id: &str) -> DeviceId {
+        DeviceId::new(id).unwrap()
     }
 
     fn hour(s: &str) -> HourStart {
@@ -881,54 +885,60 @@ mod tests {
             e("2026-11-15T17:00:00Z", 4.0, Quality::Estimated),
             e("2026-11-15T17:00:00Z", 4.2, Quality::Measured),
             e("2026-11-15T18:00:00Z", 2.0, Quality::Interpolated),
-            Output::PersistZoneBase {
-                zone: zone("bathroom"),
+            Output::PersistFloorBase {
+                device: zone("bathroom"),
                 value: Celsius::new(26.5),
             },
-            Output::PersistZoneWrite {
-                zone: zone("bathroom"),
+            Output::PersistFloorWrite {
+                device: zone("bathroom"),
                 value: Celsius::new(22.5),
                 at: ts("2026-11-15T17:20:00Z"),
             },
-            Output::PersistZoneStats {
-                zone: zone("bathroom"),
+            Output::PersistFloorStats {
+                device: zone("bathroom"),
                 heating_kw: Kw::new(1.45),
             },
             Output::PersistShedAllowed {
-                zone: zone("guest_1"),
+                device: zone("guest_1"),
                 allowed: false,
             },
             Output::PersistOverride {
-                zone: zone("hallway"),
+                device: zone("hallway"),
                 manual: Some(Override {
                     value: Celsius::new(24.0),
                     until: ts("2026-11-15T19:00:00Z"),
                 }),
             },
             Output::PersistOverride {
-                zone: zone("basement"),
+                device: zone("basement"),
                 manual: Some(Override {
                     value: Celsius::new(18.0),
                     until: ts("2026-11-15T19:00:00Z"),
                 }),
             },
             Output::PersistOverride {
-                zone: zone("basement"),
+                device: zone("basement"),
                 manual: None,
             },
-            Output::PersistZoneHour {
-                zone: zone("bathroom"),
+            Output::PersistDeviceHour {
+                device: zone("bathroom"),
                 hour: hour("2026-11-15T17:00:00Z"),
                 kwh: Kwh::new(1.2),
             },
             Output::PersistMode(Mode::Observe),
             Output::PersistMode(Mode::Active),
-            Output::PersistChargerWrite(Some(ChargerWriteRecord {
-                current: Ampere::new(7.0),
-                at: ts("2026-11-15T17:20:00Z"),
-                until: ts("2026-11-15T17:30:00Z"),
-            })),
-            Output::PersistChargerShedAllowed(false),
+            Output::PersistChargerWrite {
+                device: zone("car"),
+                write: Some(ChargerWriteRecord {
+                    current: Ampere::new(7.0),
+                    at: ts("2026-11-15T17:20:00Z"),
+                    until: ts("2026-11-15T17:30:00Z"),
+                }),
+            },
+            Output::PersistShedAllowed {
+                device: zone("car"),
+                allowed: false,
+            },
         ]
     }
 
@@ -938,7 +948,7 @@ mod tests {
                 "2026-11-15T17:20:00Z",
                 EventKind::Guard {
                     event: GuardEvent::Shed {
-                        zone: zone("bathroom"),
+                        device: zone("bathroom"),
                         load: Kw::new(1.5),
                         projected: Kwh::new(5.2),
                         limit: Kwh::new(4.7),
@@ -949,7 +959,7 @@ mod tests {
                 "2026-11-15T17:40:00Z",
                 EventKind::Guard {
                     event: GuardEvent::Release {
-                        zone: zone("bathroom"),
+                        device: zone("bathroom"),
                         reason: ReleaseReason::BelowLimit,
                     },
                 },
@@ -967,7 +977,7 @@ mod tests {
             event(
                 "2026-11-15T17:42:00Z",
                 EventKind::Override {
-                    zone: zone("hallway"),
+                    device: zone("hallway"),
                     value: Celsius::new(24.0),
                     until: ts("2026-11-15T19:00:00Z"),
                 },
@@ -975,7 +985,7 @@ mod tests {
             event(
                 "2026-11-15T17:43:00Z",
                 EventKind::OverrideExpired {
-                    zone: zone("hallway"),
+                    device: zone("hallway"),
                 },
             ),
             event(
@@ -989,6 +999,7 @@ mod tests {
                 "2026-11-15T17:45:00Z",
                 EventKind::Guard {
                     event: GuardEvent::ChargerLimit {
+                        device: DeviceId::new("car").unwrap(),
                         current: Ampere::new(7.0),
                         saving: Kw::new(1.8),
                         projected: Kwh::new(5.5),
@@ -1000,6 +1011,7 @@ mod tests {
                 "2026-11-15T17:46:00Z",
                 EventKind::Guard {
                     event: GuardEvent::ChargerRelease {
+                        device: DeviceId::new("car").unwrap(),
                         reason: ReleaseReason::BelowLimit,
                     },
                 },
@@ -1007,6 +1019,7 @@ mod tests {
             event(
                 "2026-11-15T17:47:00Z",
                 EventKind::ChargerOverride {
+                    device: DeviceId::new("car").unwrap(),
                     current: Ampere::new(8.0),
                     until: ts("2026-11-15T19:47:00Z"),
                 },
@@ -1020,16 +1033,17 @@ mod tests {
         all.extend(event_outputs());
         all.extend([
             Output::WriteSetpoint {
-                zone: zone("bathroom"),
+                device: zone("bathroom"),
                 value: Celsius::new(22.5),
                 reasons: vec![],
             },
-            Output::WouldWrite {
-                zone: zone("bathroom"),
+            Output::WouldWriteSetpoint {
+                device: zone("bathroom"),
                 value: Celsius::new(22.5),
                 reasons: vec![],
             },
             Output::WriteCharger {
+                device: DeviceId::new("car").unwrap(),
                 write: ChargerWrite {
                     current: Ampere::new(7.0),
                     ttl: SignedDuration::from_mins(10),
@@ -1037,6 +1051,7 @@ mod tests {
                 reason: String::new(),
             },
             Output::WouldWriteCharger {
+                device: DeviceId::new("car").unwrap(),
                 write: ChargerWrite {
                     current: Ampere::new(7.0),
                     ttl: SignedDuration::from_mins(10),
@@ -1051,13 +1066,15 @@ mod tests {
     fn a_released_charger_write_is_forgotten() {
         let mut s = SqliteStore::open_in_memory().unwrap();
         s.apply(&state_outputs()).unwrap();
-        assert!(s.load(ts(SINCE)).unwrap().charger.last_write.is_some());
-        s.apply(&[Output::PersistChargerWrite(None)]).unwrap();
-        let loaded = s.load(ts(SINCE)).unwrap();
-        assert_eq!(loaded.charger.last_write, None);
-        assert_eq!(loaded.charger.shed_allowed, Some(false));
-        s.apply(&[Output::PersistChargerShedAllowed(true)]).unwrap();
-        assert_eq!(s.load(ts(SINCE)).unwrap().charger.shed_allowed, Some(true));
+        let car = |s: &SqliteStore| s.load(ts(SINCE)).unwrap().devices[&zone("car")].clone();
+        assert!(car(&s).charger_write.is_some());
+        s.apply(&[Output::PersistChargerWrite {
+            device: zone("car"),
+            write: None,
+        }])
+        .unwrap();
+        assert_eq!(car(&s).charger_write, None);
+        assert_eq!(car(&s).shed_allowed, Some(false));
     }
 
     /// What the engine itself would hold after the same outputs.
@@ -1084,7 +1101,7 @@ mod tests {
             2,
             "the October hour is outside the window"
         );
-        assert_eq!(loaded.zones[&zone("basement")].manual, None);
+        assert_eq!(loaded.devices[&zone("basement")].manual, None);
     }
 
     #[test]
@@ -1123,9 +1140,9 @@ mod tests {
                 "override:hallway",
                 "override_expired:hallway",
                 "mode_changed:-",
-                "charger_limit:-",
-                "charger_release:-",
-                "charger_override:-"
+                "charger_limit:car",
+                "charger_release:car",
+                "charger_override:car"
             ]
         );
         assert_eq!(s.prune_events(ts("2026-11-15T17:42:00Z")).unwrap(), 3);
@@ -1153,19 +1170,7 @@ mod tests {
     /// A status at `at` with one fully known zone and one that has reported nothing.
     fn status(at: &str) -> Status {
         let at = ts(at);
-        let z = |id: &str, name: &str| ZoneStatus {
-            id: zone(id),
-            name: name.to_owned(),
-            base: None,
-            reported: None,
-            decision: None,
-            reasons: vec![],
-            shed: false,
-            shed_allowed: true,
-            override_until: None,
-            power: None,
-            heating_kw: None,
-        };
+
         Status {
             at,
             mode: Mode::Observe,
@@ -1189,19 +1194,21 @@ mod tests {
                 to: Some(Kw::new(5.0)),
                 price: Kr::new(233.0),
             },
-            zones: vec![
-                ZoneStatus {
-                    base: Some(Celsius::new(26.5)),
-                    reported: Some(Celsius::new(22.5)),
-                    decision: Some(Celsius::new(22.5)),
-                    shed: true,
-                    override_until: Some(at),
-                    power: Some(Kw::new(1.4)),
-                    ..z("bathroom", "Bathroom")
-                },
-                z("basement", "Basement"),
+            devices: vec![
+                fixtures::floor(
+                    "bathroom",
+                    FloorStatus {
+                        base: Some(Celsius::new(26.5)),
+                        reported: Some(Celsius::new(22.5)),
+                        decision: Some(Celsius::new(22.5)),
+                        shed: true,
+                        override_until: Some(at),
+                        power: Some(Kw::new(1.4)),
+                        ..fixtures::floor_status()
+                    },
+                ),
+                fixtures::floor("basement", fixtures::floor_status()),
             ],
-            charger: None,
         }
     }
 
@@ -1280,8 +1287,10 @@ mod tests {
         later.guard = GuardStatus::Idle;
         later.power = None;
         later.projected = None;
-        later.zones.reverse();
-        later.charger = Some(charger_status());
+        later.devices.reverse();
+        later
+            .devices
+            .push(fixtures::charger("car", charger_status()));
         publish(
             &mut s,
             &[first.clone(), status("2026-11-15T17:20:55Z"), later.clone()],
@@ -1450,18 +1459,18 @@ mod tests {
         for bad in ["", "7 1", "7 1 2 3", "x 1 2", "7 x 2", "7 1 x"] {
             assert_eq!(
                 corrupt(&format!(
-                    "INSERT INTO settings VALUES ('charger_write', '{bad}')"
+                    "INSERT INTO settings VALUES ('charger_write:car', '{bad}')"
                 )),
                 format!("corrupt store: charger write {bad:?}")
             );
         }
         assert!(
-            corrupt("INSERT INTO settings VALUES ('charger_write', '7 1 9223372036854775807')")
+            corrupt("INSERT INTO settings VALUES ('charger_write:car', '7 1 9223372036854775807')")
                 .starts_with("corrupt store: timestamp")
         );
-        assert_eq!(
-            corrupt("INSERT INTO settings VALUES ('charger_shed_allowed', 'yes')"),
-            "corrupt store: flag \"yes\""
+        assert!(
+            corrupt("INSERT INTO settings VALUES ('charger_write:Car', '7 1 2')")
+                .starts_with("corrupt store: device id")
         );
     }
 
@@ -1482,7 +1491,7 @@ mod tests {
         );
         assert!(
             corrupt("INSERT INTO zones (zone) VALUES ('Bad Zone')")
-                .starts_with("corrupt store: zone id")
+                .starts_with("corrupt store: device id")
         );
         assert!(corrupt("INSERT INTO zones (zone, last_write, last_write_at) VALUES ('bathroom', 1, 9223372036854775807)")
             .starts_with("corrupt store: timestamp"));
@@ -1540,7 +1549,7 @@ mod tests {
             "{} INSERT INTO zone_samples VALUES (1794848400, 'Bad Zone', 0, NULL, NULL, NULL, NULL, 0, 0)",
             sample("observe", "idle")
         ))
-        .starts_with("corrupt store: zone id"));
+        .starts_with("corrupt store: device id"));
         assert_eq!(
             corrupt_sample(&format!(
                 "{} INSERT INTO zone_samples VALUES (1794848460, 'bathroom', 0, NULL, NULL, NULL, NULL, 0, 0)",
@@ -1580,14 +1589,20 @@ mod tests {
             let ignored = matches!(
                 o,
                 Output::WriteSetpoint { .. }
-                    | Output::WouldWrite { .. }
+                    | Output::WouldWriteSetpoint { .. }
                     | Output::WriteCharger { .. }
                     | Output::WouldWriteCharger { .. }
                     | Output::PublishStatus(_)
             );
             assert_eq!(s.apply(&[o]).is_err(), !ignored);
         }
-        assert!(s.apply(&[Output::PersistChargerWrite(None)]).is_err());
+        assert!(
+            s.apply(&[Output::PersistChargerWrite {
+                device: zone("car"),
+                write: None,
+            }])
+            .is_err()
+        );
         assert!(s.load(ts(SINCE)).is_err());
         assert!(s.events(None, 1).is_err());
         assert!(s.zone_hours(Timestamp::MIN, Timestamp::MAX).is_err());
@@ -1612,7 +1627,7 @@ mod tests {
         assert_eq!(failing("DROP TABLE zone_samples", st.clone()), (true, true));
         // Without zones the insert succeeds and pruning trips over the missing table.
         let no_zones = Status {
-            zones: vec![],
+            devices: vec![],
             ..st
         };
         assert_eq!(failing("DROP TABLE zone_samples", no_zones), (true, true));

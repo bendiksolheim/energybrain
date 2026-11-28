@@ -7,19 +7,19 @@
 
 use std::collections::BTreeMap;
 
-use crate::actuator::ActuatorConfig;
 use crate::charger::{ChargerConfig, ChargerMode, ChargerReading};
+use crate::device::DeviceConfig;
 use crate::energy::HourEnergy;
 use crate::energy::{MeterConfig, Quality};
 use crate::engine::{Engine, EngineConfig, PersistedState};
+use crate::floor::{FloorConfig, FloorSettings};
 use crate::guard::{GuardConfig, GuardEvent};
-use crate::ids::ZoneId;
+use crate::ids::DeviceId;
 use crate::io::{EventKind, Input, Output, Status};
 use crate::mode::Mode;
 use crate::tariff::{CapacityTariff, Step};
 use crate::time::{HourStart, LocalCalendar};
 use crate::units::{Ampere, Celsius, CelsiusDelta, Kr, Kw, Kwh};
-use crate::zone::{ZoneConfig, ZoneSettings};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -60,7 +60,7 @@ fn tensio() -> CapacityTariff {
 
 /// A simulated floor: draws `load` while it `needs_heat` and its setpoint is not lowered.
 struct Floor {
-    id: ZoneId,
+    id: DeviceId,
     priority: u8,
     load: f64,
     wanted: f64,
@@ -90,7 +90,7 @@ fn floors() -> Vec<Floor> {
     ];
     spec.iter()
         .map(|&(id, priority, load, wanted, needs_heat)| Floor {
-            id: ZoneId::new(id).unwrap(),
+            id: DeviceId::new(id).unwrap(),
             priority,
             load,
             wanted,
@@ -189,22 +189,23 @@ fn config(floors: &[Floor], charger: Option<ChargerConfig>) -> EngineConfig {
         safety_margin: Kwh::new(0.3),
         meter: MeterConfig::default(),
         guard: GuardConfig::default(),
-        actuator: ActuatorConfig::default(),
-        zone_settings: ZoneSettings::default(),
-        zones: floors
+        devices: floors
             .iter()
-            .map(|f| ZoneConfig {
-                id: f.id.clone(),
-                name: f.id.as_str().to_owned(),
-                priority: f.priority,
-                shed_delta: CelsiusDelta::new(4.0),
-                min_setpoint: Celsius::new(5.0),
-                max_setpoint: Celsius::new(35.0),
-                shed_allowed: true,
-                nominal_kw: Kw::new(1.0),
+            .map(|f| {
+                DeviceConfig::Floor(FloorConfig {
+                    id: f.id.clone(),
+                    name: f.id.as_str().to_owned(),
+                    priority: f.priority,
+                    shed_delta: CelsiusDelta::new(4.0),
+                    min_setpoint: Celsius::new(5.0),
+                    max_setpoint: Celsius::new(35.0),
+                    shed_allowed: true,
+                    nominal_kw: Kw::new(1.0),
+                    settings: FloorSettings::default(),
+                })
             })
+            .chain(charger.map(DeviceConfig::Charger))
             .collect(),
-        charger,
     }
 }
 
@@ -246,7 +247,7 @@ impl Sim {
         persisted.mode = Some(mode);
         let now = ts(start);
         let floors = floors();
-        let engine = Engine::new(config(&floors, charger), persisted.clone(), now);
+        let engine = Engine::new(config(&floors, charger.clone()), persisted.clone(), now);
         let mut sim = Self {
             engine,
             floors,
@@ -273,12 +274,12 @@ impl Sim {
                 (f.id.clone(), f.setpoint, f.power())
             };
             self.feed(Input::ThermostatSetpoint {
-                zone: id.clone(),
+                device: id.clone(),
                 at: self.now,
                 value: Celsius::new(setpoint),
             });
-            self.feed(Input::ZonePower {
-                zone: id,
+            self.feed(Input::FloorPower {
+                device: id,
                 at: self.now,
                 power: Kw::new(power),
             });
@@ -316,8 +317,8 @@ impl Sim {
             if let Some(line) = describe(self.now, &o) {
                 self.log.push(line);
             }
-            if let Output::WriteSetpoint { zone, value, .. } = &o {
-                self.thermostat_write(zone, value.value());
+            if let Output::WriteSetpoint { device, value, .. } = &o {
+                self.thermostat_write(device, value.value());
             }
             if let Output::WriteCharger { write, .. } = &o {
                 self.ev.dynamic = Some((write.current.value(), self.now + write.ttl));
@@ -330,19 +331,19 @@ impl Sim {
     }
 
     /// A thermostat receives a write: it echoes it and reports power if its relay changed.
-    fn thermostat_write(&mut self, zone: &ZoneId, value: f64) {
+    fn thermostat_write(&mut self, zone: &DeviceId, value: f64) {
         let f = self.floors.iter_mut().find(|f| &f.id == zone).unwrap();
         let was = f.heating();
         f.setpoint = value;
         let (changed, power) = (was != f.heating(), f.power());
         self.feed(Input::ThermostatSetpoint {
-            zone: zone.clone(),
+            device: zone.clone(),
             at: self.now,
             value: Celsius::new(value),
         });
         if changed {
-            self.feed(Input::ZonePower {
-                zone: zone.clone(),
+            self.feed(Input::FloorPower {
+                device: zone.clone(),
                 at: self.now,
                 power: Kw::new(power),
             });
@@ -351,7 +352,7 @@ impl Sim {
 
     /// The user changes a setpoint in the Home app.
     fn user_sets(&mut self, zone: &str, value: f64) {
-        let id = ZoneId::new(zone).unwrap();
+        let id = DeviceId::new(zone).unwrap();
         self.log
             .push(format!("{} user sets {zone} to {value}", hm(self.now)));
         let f = self.floors.iter_mut().find(|f| f.id == id).unwrap();
@@ -359,12 +360,12 @@ impl Sim {
         f.setpoint = value;
         let power = f.power();
         self.feed(Input::ThermostatSetpoint {
-            zone: id.clone(),
+            device: id.clone(),
             at: self.now,
             value: Celsius::new(value),
         });
-        self.feed(Input::ZonePower {
-            zone: id,
+        self.feed(Input::FloorPower {
+            device: id,
             at: self.now,
             power: Kw::new(power),
         });
@@ -394,7 +395,11 @@ impl Sim {
                 });
             }
             if self.charger.is_some() && self.ev.polled && self.now.as_second() % 30 == 0 {
-                self.feed(Input::Charger(self.ev.reading(self.now)));
+                let device = self.charger.as_ref().unwrap().id.clone();
+                self.feed(Input::Charger {
+                    device,
+                    reading: self.ev.reading(self.now),
+                });
             }
             if self.now.as_second() % 10 == 0 {
                 self.feed(Input::Tick { at: self.now });
@@ -406,7 +411,7 @@ impl Sim {
     fn restart(&mut self) {
         self.log.push(format!("{} restart", hm(self.now)));
         self.engine = Engine::new(
-            config(&self.floors, self.charger),
+            config(&self.floors, self.charger.clone()),
             self.persisted.clone(),
             self.now,
         );
@@ -422,7 +427,7 @@ impl Sim {
     }
 
     fn would_writes(&self) -> usize {
-        self.count(|o| matches!(o, Output::WouldWrite { .. }))
+        self.count(|o| matches!(o, Output::WouldWriteSetpoint { .. }))
     }
 
     fn sheds(&self) -> usize {
@@ -459,8 +464,10 @@ fn hm(t: Timestamp) -> String {
 fn describe(now: Timestamp, o: &Output) -> Option<String> {
     let t = hm(now);
     match o {
-        Output::WriteSetpoint { zone, value, .. } => Some(format!("{t} write {zone} {value}")),
-        Output::WouldWrite { zone, value, .. } => Some(format!("{t} would write {zone} {value}")),
+        Output::WriteSetpoint { device, value, .. } => Some(format!("{t} write {device} {value}")),
+        Output::WouldWriteSetpoint { device, value, .. } => {
+            Some(format!("{t} would write {device} {value}"))
+        }
         Output::WriteCharger { write, .. } => Some(format!(
             "{t} write charger {} for {} min",
             write.current,
@@ -478,16 +485,16 @@ fn describe(now: Timestamp, o: &Output) -> Option<String> {
                 EventKind::Guard {
                     event:
                         GuardEvent::Shed {
-                            zone,
+                            device,
                             load,
                             projected,
                             limit,
                         },
-                } => format!("shed {zone} ({load:.2}; projected {projected:.2} > {limit:.2})"),
+                } => format!("shed {device} ({load:.2}; projected {projected:.2} > {limit:.2})"),
                 EventKind::Guard {
-                    event: GuardEvent::Release { zone, reason },
+                    event: GuardEvent::Release { device, reason },
                 } => {
-                    format!("release {zone} ({reason:?})")
+                    format!("release {device} ({reason:?})")
                 }
                 EventKind::Guard {
                     event:
@@ -496,14 +503,15 @@ fn describe(now: Timestamp, o: &Output) -> Option<String> {
                             saving,
                             projected,
                             limit,
+                            ..
                         },
                 } => format!(
                     "limit charger to {current} (saves {saving:.2}; projected {projected:.2}, limit {limit:.2})"
                 ),
                 EventKind::Guard {
-                    event: GuardEvent::ChargerRelease { reason },
+                    event: GuardEvent::ChargerRelease { reason, .. },
                 } => format!("release charger ({reason:?})"),
-                EventKind::ChargerOverride { current, until } => {
+                EventKind::ChargerOverride { current, until, .. } => {
                     format!("charger override at {current} until {}", hm(*until))
                 }
                 EventKind::Guard {
@@ -516,10 +524,14 @@ fn describe(now: Timestamp, o: &Output) -> Option<String> {
                 } => format!(
                     "limit unreachable (projected {projected:.2}, limit {limit:.2}, sheddable {available:.2})"
                 ),
-                EventKind::Override { zone, value, until } => {
-                    format!("override {zone} at {value} until {}", hm(*until))
+                EventKind::Override {
+                    device,
+                    value,
+                    until,
+                } => {
+                    format!("override {device} at {value} until {}", hm(*until))
                 }
-                EventKind::OverrideExpired { zone } => format!("override expired {zone}"),
+                EventKind::OverrideExpired { device } => format!("override expired {device}"),
                 EventKind::ModeChanged { from, to } => format!("mode {from} -> {to}"),
             }
         )),
@@ -531,15 +543,14 @@ fn describe(now: Timestamp, o: &Output) -> Option<String> {
         )),
         Output::PersistHour(_)
         | Output::PublishStatus(_)
-        | Output::PersistZoneWrite { .. }
-        | Output::PersistZoneBase { .. }
+        | Output::PersistFloorWrite { .. }
+        | Output::PersistFloorBase { .. }
         | Output::PersistOverride { .. }
-        | Output::PersistZoneHour { .. }
-        | Output::PersistZoneStats { .. }
+        | Output::PersistDeviceHour { .. }
+        | Output::PersistFloorStats { .. }
         | Output::PersistMode(_)
         | Output::PersistShedAllowed { .. }
-        | Output::PersistChargerWrite(_)
-        | Output::PersistChargerShedAllowed(_) => None,
+        | Output::PersistChargerWrite { .. } => None,
     }
 }
 
@@ -558,15 +569,15 @@ fn spike(mode: Mode, from: i64, dur: i64, extra: f64) -> Sim {
 #[test]
 fn sim_thermostat_reports_power_only_when_its_relay_changes() {
     let mut sim = Sim::new("2026-11-15T17:00:00Z", Mode::Active);
-    let bathroom = ZoneId::new("bathroom").unwrap();
+    let bathroom = DeviceId::new("bathroom").unwrap();
     let reported = |sim: &mut Sim| {
         sim.run(mins(1));
         let status = sim.last_status();
         status
-            .zones
-            .iter()
-            .find(|z| z.id == bathroom)
+            .floors()
+            .find(|(d, _)| d.id == bathroom)
             .unwrap()
+            .1
             .power
     };
     // Load changes silently; a write that keeps the relay on reports nothing.
@@ -596,8 +607,8 @@ fn s02_evening_spike_sheds_in_priority_order_and_restores_with_hysteresis() {
     let first = sim.log.iter().find(|l| l.contains("] shed")).unwrap();
     assert!(first.contains("shed bathroom"), "{first}");
     // Everything is back at base by the end of the hour.
-    for z in &sim.last_status().zones {
-        assert_eq!(z.decision, z.base, "{}", z.id);
+    for (d, z) in sim.last_status().floors() {
+        assert_eq!(z.decision, z.base, "{}", d.id);
         assert!(!z.shed);
     }
     insta::assert_snapshot!(sim.snapshot());
@@ -635,8 +646,8 @@ fn s05_stale_meter_mid_shed_restores_everything() {
     assert!(sim.sheds() >= 2);
     sim.meter_alive = false;
     sim.run(mins(10));
-    for z in &sim.last_status().zones {
-        assert!(!z.shed, "{}", z.id);
+    for (d, z) in sim.last_status().floors() {
+        assert!(!z.shed, "{}", d.id);
         assert_eq!(z.decision, z.base);
     }
     insta::assert_snapshot!(sim.snapshot());
@@ -648,24 +659,23 @@ fn s06_user_raising_a_shed_zone_overrides_it_for_two_hours() {
     sim.run(mins(20));
     sim.background += 2.5;
     sim.run(mins(5));
-    let bathroom = ZoneId::new("bathroom").unwrap();
+    let bathroom = DeviceId::new("bathroom").unwrap();
     assert!(
         sim.last_status()
-            .zones
-            .iter()
-            .any(|z| z.id == bathroom && z.shed)
+            .floors()
+            .any(|(d, z)| d.id == bathroom && z.shed)
     );
     sim.user_sets("bathroom", 27.0);
     sim.run(mins(30));
     let status = sim.last_status();
-    let z = status.zones.iter().find(|z| z.id == bathroom).unwrap();
+    let z = status.floors().find(|(d, _)| d.id == bathroom).unwrap().1;
     assert!(!z.shed);
     assert_eq!(z.base, Some(Celsius::new(27.0)));
     assert_eq!(z.override_until, Some(ts("2026-11-15T19:25:00Z")));
     // The load stays high; once the override expires, bathroom is sheddable again.
     sim.run(mins(110));
     let status = sim.last_status();
-    let z = status.zones.iter().find(|z| z.id == bathroom).unwrap();
+    let z = status.floors().find(|(d, _)| d.id == bathroom).unwrap().1;
     assert_eq!(z.override_until, None);
     assert!(z.shed, "sheddable again after the override");
     insta::assert_snapshot!(sim.snapshot());
@@ -786,12 +796,11 @@ fn s12_restart_mid_shed_continues_and_restores_later() {
     sim.run(mins(5));
     let shed_before: Vec<_> = sim
         .last_status()
-        .zones
-        .iter()
-        .filter(|z| z.shed)
-        .map(|z| z.id.clone())
+        .floors()
+        .filter(|(_, z)| z.shed)
+        .map(|(d, _)| d.id.clone())
         .collect();
-    assert_ne!(shed_before, Vec::<ZoneId>::new());
+    assert_ne!(shed_before, Vec::<DeviceId>::new());
     let writes_before = sim.writes();
     sim.restart();
     sim.run(mins(1));
@@ -802,19 +811,17 @@ fn s12_restart_mid_shed_continues_and_restores_later() {
     );
     let shed_after: Vec<_> = sim
         .last_status()
-        .zones
-        .iter()
-        .filter(|z| z.shed)
-        .map(|z| z.id.clone())
+        .floors()
+        .filter(|(_, z)| z.shed)
+        .map(|(d, _)| d.id.clone())
         .collect();
     assert_eq!(shed_before, shed_after);
     sim.background -= 2.5;
     sim.run(mins(30));
     assert!(
         sim.last_status()
-            .zones
-            .iter()
-            .all(|z| !z.shed && z.decision == z.base)
+            .floors()
+            .all(|(_, z)| !z.shed && z.decision == z.base)
     );
     insta::assert_snapshot!(sim.snapshot());
 }
@@ -875,8 +882,10 @@ fn hour_energy(sim: &Sim, hour: &str) -> f64 {
 
 fn charger_limit(sim: &Sim) -> Option<f64> {
     sim.last_status()
-        .charger
+        .chargers()
+        .next()
         .unwrap()
+        .1
         .limit
         .map(|l| l.current().value())
 }
@@ -932,7 +941,7 @@ fn s16_floors_are_shed_only_after_the_charger_reaches_its_floor() {
     sim.run(mins(40));
     assert!(hour_energy(&sim, "2026-11-15T17:00:00Z") <= 5.0);
     assert_eq!(charger_limit(&sim), None, "released once there is room");
-    assert!(sim.last_status().zones.iter().all(|z| !z.shed));
+    assert!(sim.last_status().floors().all(|(_, z)| !z.shed));
     insta::assert_snapshot!(sim.snapshot());
 }
 
@@ -1045,7 +1054,10 @@ fn s20_unplugging_a_limited_car_needs_no_write() {
     sim.run(mins(30));
     assert_eq!(sim.charger_writes(), writes);
     assert_eq!(charger_limit(&sim), None);
-    assert_eq!(sim.persisted.charger.last_write, None);
+    assert_eq!(
+        sim.persisted.devices[&DeviceId::new("car").unwrap()].charger_write,
+        None
+    );
     insta::assert_snapshot!(sim.snapshot());
 }
 
@@ -1064,7 +1076,7 @@ fn s21_a_temporary_limit_from_the_app_is_an_override() {
     let writes = sim.charger_writes();
     sim.run(mins(30));
     assert_eq!(sim.charger_writes(), writes);
-    let status = sim.last_status().charger.unwrap();
+    let status = *sim.last_status().chargers().next().unwrap().1;
     assert_eq!(status.limit, None);
     assert_eq!(status.override_until, Some(ts("2026-11-15T19:10:30Z")));
     assert!(sim.sheds() > 0);

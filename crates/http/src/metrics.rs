@@ -6,15 +6,15 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use energybrain_core::charger::ChargerStatus;
-use energybrain_core::ids::ZoneId;
+use energybrain_core::ids::DeviceId;
 use energybrain_core::io::{Output, Status};
 use energybrain_core::mode::Mode;
 
 /// Write counters; everything else comes from the status at render time.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Metrics {
-    writes: BTreeMap<ZoneId, u64>,
-    would_writes: BTreeMap<ZoneId, u64>,
+    writes: BTreeMap<DeviceId, u64>,
+    would_writes: BTreeMap<DeviceId, u64>,
     charger_writes: u64,
     charger_would_writes: u64,
 }
@@ -23,23 +23,22 @@ impl Metrics {
     /// Counts the writes and would-writes among the engine's outputs.
     pub fn record(&mut self, output: &Output) {
         match output {
-            Output::WriteSetpoint { zone, .. } => {
-                *self.writes.entry(zone.clone()).or_default() += 1;
+            Output::WriteSetpoint { device, .. } => {
+                *self.writes.entry(device.clone()).or_default() += 1;
             }
-            Output::WouldWrite { zone, .. } => {
-                *self.would_writes.entry(zone.clone()).or_default() += 1;
+            Output::WouldWriteSetpoint { device, .. } => {
+                *self.would_writes.entry(device.clone()).or_default() += 1;
             }
             Output::WriteCharger { .. } => self.charger_writes += 1,
             Output::WouldWriteCharger { .. } => self.charger_would_writes += 1,
-            Output::PersistChargerWrite(_)
-            | Output::PersistChargerShedAllowed(_)
+            Output::PersistChargerWrite { .. }
             | Output::PublishStatus(_)
             | Output::PersistHour(_)
-            | Output::PersistZoneWrite { .. }
-            | Output::PersistZoneBase { .. }
+            | Output::PersistFloorWrite { .. }
+            | Output::PersistFloorBase { .. }
             | Output::PersistOverride { .. }
-            | Output::PersistZoneHour { .. }
-            | Output::PersistZoneStats { .. }
+            | Output::PersistDeviceHour { .. }
+            | Output::PersistFloorStats { .. }
             | Output::PersistMode(_)
             | Output::PersistShedAllowed { .. }
             | Output::PersistEvent(_) => {}
@@ -89,8 +88,8 @@ impl Metrics {
                     f64::from(u8::from(m == s.mode)),
                 );
             }
-            for z in &s.zones {
-                let id = z.id.as_str();
+            for (d, z) in s.floors() {
+                let id = d.id.as_str();
                 for (kind, v) in [
                     ("base", z.base),
                     ("decision", z.decision),
@@ -110,7 +109,7 @@ impl Metrics {
                     f64::from(u8::from(z.shed)),
                 );
             }
-            if let Some(c) = &s.charger {
+            if let Some((_, c)) = s.chargers().next() {
                 self.charger(&mut out, c);
             }
         }
@@ -192,7 +191,7 @@ pub(crate) mod tests {
     use energybrain_core::charger::{ChargerMode, ChargerReading, ChargerTarget, ChargerWrite};
     use energybrain_core::energy::{Freshness, HourEnergy, Quality};
     use energybrain_core::guard::GuardStatus;
-    use energybrain_core::io::{Event, EventKind, ZoneStatus};
+    use energybrain_core::io::{Event, EventKind, FloorStatus, fixtures};
     use energybrain_core::peaks::{DayPeak, HourLimit, LimitBasis};
     use energybrain_core::tariff::{Tier, TierIndex};
     use energybrain_core::time::HourStart;
@@ -243,37 +242,42 @@ pub(crate) mod tests {
                 to: Some(Kw::new(5.0)),
                 price: Kr::new(233.0),
             },
-            zones: vec![ZoneStatus {
-                id: ZoneId::new("bathroom").unwrap(),
-                name: "Bathroom".to_owned(),
-                base: Some(Celsius::new(26.5)),
-                reported: Some(Celsius::new(26.5)),
-                decision: Some(Celsius::new(22.5)),
-                reasons: vec![],
-                shed: true,
-                shed_allowed: true,
-                override_until: None,
-                power: Some(Kw::new(1.5)),
-                heating_kw: Some(Kw::new(1.5)),
-            }],
-            charger: None,
+            devices: vec![fixtures::floor(
+                "bathroom",
+                FloorStatus {
+                    base: Some(Celsius::new(26.5)),
+                    reported: Some(Celsius::new(26.5)),
+                    decision: Some(Celsius::new(22.5)),
+                    reasons: vec![],
+                    shed: true,
+                    shed_allowed: true,
+                    override_until: None,
+                    power: Some(Kw::new(1.5)),
+                    heating_kw: Some(Kw::new(1.5)),
+                },
+            )],
         }
     }
 
-    fn bathroom() -> ZoneId {
-        ZoneId::new("bathroom").unwrap()
+    fn set_charger(s: &mut Status, c: ChargerStatus) {
+        s.devices.truncate(1);
+        s.devices.push(fixtures::charger("car", c));
+    }
+
+    fn bathroom() -> DeviceId {
+        DeviceId::new("bathroom").unwrap()
     }
 
     #[test]
     fn renders_every_metric() {
         let mut m = Metrics::default();
         let write = Output::WriteSetpoint {
-            zone: bathroom(),
+            device: bathroom(),
             value: Celsius::new(22.5),
             reasons: vec![],
         };
-        let would = Output::WouldWrite {
-            zone: bathroom(),
+        let would = Output::WouldWriteSetpoint {
+            device: bathroom(),
             value: Celsius::new(22.5),
             reasons: vec![],
         };
@@ -285,41 +289,49 @@ pub(crate) mod tests {
             ttl: SignedDuration::from_mins(10),
         };
         m.record(&Output::WriteCharger {
+            device: DeviceId::new("car").unwrap(),
             write: charger_write,
             reason: String::new(),
         });
         m.record(&Output::WouldWriteCharger {
+            device: DeviceId::new("car").unwrap(),
             write: charger_write,
             reason: String::new(),
         });
         let mut s = status();
-        s.charger = Some(ChargerStatus {
-            freshness: Freshness::Fresh,
-            available: true,
-            reading: Some(ChargerReading {
-                at: ts("2026-11-15T17:19:40Z"),
-                mode: ChargerMode::Charging,
-                power: Kw::new(1.84),
-                session: Kwh::new(3.0),
-                dynamic_current: Some(Ampere::new(8.0)),
-                max_current: Some(Ampere::new(16.0)),
-                offered: Ampere::new(8.0),
-                connected: true,
-            }),
-            limit: Some(ChargerTarget::Limit(Ampere::new(8.0))),
-            shed_allowed: true,
-            override_until: None,
-        });
+        set_charger(
+            &mut s,
+            ChargerStatus {
+                freshness: Freshness::Fresh,
+                available: true,
+                reading: Some(ChargerReading {
+                    at: ts("2026-11-15T17:19:40Z"),
+                    mode: ChargerMode::Charging,
+                    power: Kw::new(1.84),
+                    session: Kwh::new(3.0),
+                    dynamic_current: Some(Ampere::new(8.0)),
+                    max_current: Some(Ampere::new(16.0)),
+                    offered: Ampere::new(8.0),
+                    connected: true,
+                }),
+                limit: Some(ChargerTarget::Limit(Ampere::new(8.0))),
+                shed_allowed: true,
+                override_until: None,
+            },
+        );
         insta::assert_snapshot!(m.render(Some(&s), true));
         // Without a reading or a limit, only availability and the counters.
-        s.charger = Some(ChargerStatus {
-            freshness: Freshness::NoData,
-            available: false,
-            reading: None,
-            limit: None,
-            shed_allowed: true,
-            override_until: None,
-        });
+        set_charger(
+            &mut s,
+            ChargerStatus {
+                freshness: Freshness::NoData,
+                available: false,
+                reading: None,
+                limit: None,
+                shed_allowed: true,
+                override_until: None,
+            },
+        );
         let text = m.render(Some(&s), true);
         assert!(text.contains("energybrain_ev_available 0"));
         assert!(!text.contains("energybrain_ev_power_kw") && !text.contains("ev_limit_amps"));
@@ -331,7 +343,7 @@ pub(crate) mod tests {
         s.projected = None;
         s.power = None;
         s.meter_last_seen = None;
-        s.zones[0].base = None;
+        s.devices[0] = fixtures::floor("bathroom", fixtures::floor_status());
         let text = Metrics::default().render(Some(&s), false);
         assert!(
             !text.contains("projected")
@@ -355,39 +367,41 @@ pub(crate) mod tests {
                 kwh: Kwh::ZERO,
                 quality: Quality::Measured,
             }),
-            Output::PersistZoneWrite {
-                zone: bathroom(),
+            Output::PersistFloorWrite {
+                device: bathroom(),
                 value: Celsius::new(1.0),
                 at: ts("2026-11-15T17:00:00Z"),
             },
-            Output::PersistZoneBase {
-                zone: bathroom(),
+            Output::PersistFloorBase {
+                device: bathroom(),
                 value: Celsius::new(1.0),
             },
             Output::PersistOverride {
-                zone: bathroom(),
+                device: bathroom(),
                 manual: None,
             },
-            Output::PersistZoneHour {
-                zone: bathroom(),
+            Output::PersistDeviceHour {
+                device: bathroom(),
                 hour,
                 kwh: Kwh::ZERO,
             },
-            Output::PersistZoneStats {
-                zone: bathroom(),
+            Output::PersistFloorStats {
+                device: bathroom(),
                 heating_kw: Kw::ZERO,
             },
             Output::PersistMode(Mode::Off),
-            Output::PersistChargerWrite(None),
-            Output::PersistChargerShedAllowed(true),
+            Output::PersistChargerWrite {
+                device: DeviceId::new("car").unwrap(),
+                write: None,
+            },
             Output::PersistShedAllowed {
-                zone: bathroom(),
+                device: bathroom(),
                 allowed: true,
             },
             Output::PersistEvent(Event {
                 at: ts("2026-11-15T17:00:00Z"),
                 mode: Mode::Off,
-                kind: EventKind::OverrideExpired { zone: bathroom() },
+                kind: EventKind::OverrideExpired { device: bathroom() },
             }),
         ];
         for o in &outputs {

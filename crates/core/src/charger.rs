@@ -14,6 +14,7 @@
 use jiff::{SignedDuration, Timestamp};
 
 use crate::energy::Freshness;
+use crate::ids::DeviceId;
 use crate::mode::Mode;
 use crate::units::{Ampere, Kw, Kwh, Volt};
 
@@ -171,9 +172,15 @@ pub struct ChargerOverride {
     pub until: Timestamp,
 }
 
-/// Static configuration of the charger.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Static configuration of one charger.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChargerConfig {
+    /// Identifier, used in topics and storage.
+    pub id: DeviceId,
+    /// Human-readable name.
+    pub name: String,
+    /// Shed order across all devices: **lower numbers shed first** and are restored last.
+    pub priority: u8,
     /// Power per ampere of offered current: 230 V per phase the car charges on.
     pub voltage: Volt,
     /// With no reading for this long, the charger counts as stale.
@@ -206,9 +213,16 @@ pub struct ChargerConfig {
 }
 
 impl Default for ChargerConfig {
-    /// One phase on a 230 V IT net, an Easee's 6–32 A range, and PLAN.md §9's timings.
+    /// A charger called `car`, first in the shed order: one phase on a 230 V IT net, an
+    /// Easee's 6–32 A range, and PLAN.md §9's timings.
     fn default() -> Self {
+        // `car` is a valid id (lower-case letters only).
+        #[allow(clippy::expect_used)]
+        let id = DeviceId::new("car").expect("valid id");
         Self {
+            id,
+            name: "Car".to_owned(),
+            priority: 0,
             voltage: Volt::new(230.0),
             stale_after: SignedDuration::from_mins(3),
             min_current: Ampere::new(6.0),
@@ -262,7 +276,7 @@ pub struct Charger {
 
 impl Charger {
     /// A charger nothing has been heard from yet.
-    pub const fn new(config: ChargerConfig) -> Self {
+    pub fn new(config: ChargerConfig) -> Self {
         Self {
             config,
             reading: None,
@@ -327,6 +341,11 @@ impl Charger {
             && self
                 .reading
                 .is_some_and(|r| r.connected && r.mode != ChargerMode::Offline)
+    }
+
+    /// The device id.
+    pub fn id(&self) -> &DeviceId {
+        &self.config.id
     }
 
     /// Whether limiting is currently permitted for the charger.
@@ -479,7 +498,7 @@ pub struct ChargerStatus {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::zone::tests::ts;
+    use crate::floor::tests::ts;
 
     pub(crate) fn reading(at: &str, mode: ChargerMode, power: f64) -> ChargerReading {
         ChargerReading {

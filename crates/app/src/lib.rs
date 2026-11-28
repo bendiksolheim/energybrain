@@ -91,8 +91,9 @@ fn site(config: &Config) -> Site {
         tariff: e.tariff.clone(),
         target: e.target,
         zones: e
-            .zones
+            .devices
             .iter()
+            .filter_map(energybrain_core::device::DeviceConfig::as_floor)
             .map(|z| (z.id.clone(), z.name.clone()))
             .collect(),
     }
@@ -155,7 +156,7 @@ async fn serve(
     let now = clock.now();
     let persisted = store.load(now - HISTORY)?;
     let mut engine = Engine::new(config.engine.clone(), persisted, now);
-    info!(version = version(), mode = %engine.mode(), zones = config.engine.zones.len(), "starting");
+    info!(version = version(), mode = %engine.mode(), devices = config.engine.devices.len(), "starting");
 
     let translator = Translator::new(&config.topics, config.engine.calendar.time_zone().clone());
     let (link, publisher) = connect(&config.mqtt, translator.subscriptions(), retry_delay);
@@ -384,26 +385,34 @@ impl Sink {
 fn log(o: &Output) {
     match o {
         Output::WriteSetpoint {
-            zone,
+            device,
             value,
             reasons,
         } => {
             let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
-            info!(%zone, %value, reasons = reasons.join("; "), "write setpoint");
+            info!(%device, %value, reasons = reasons.join("; "), "write setpoint");
         }
-        Output::WouldWrite {
-            zone,
+        Output::WouldWriteSetpoint {
+            device,
             value,
             reasons,
         } => {
             let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
-            info!(%zone, %value, reasons = reasons.join("; "), "would write setpoint (observe)");
+            info!(%device, %value, reasons = reasons.join("; "), "would write setpoint (observe)");
         }
-        Output::WriteCharger { write, reason } => {
-            info!(current = %write.current, ttl = ?write.ttl, %reason, "write charger limit");
+        Output::WriteCharger {
+            device,
+            write,
+            reason,
+        } => {
+            info!(%device, current = %write.current, ttl = ?write.ttl, %reason, "write charger limit");
         }
-        Output::WouldWriteCharger { write, reason } => {
-            info!(current = %write.current, ttl = ?write.ttl, %reason, "would write charger limit (observe)");
+        Output::WouldWriteCharger {
+            device,
+            write,
+            reason,
+        } => {
+            info!(%device, current = %write.current, ttl = ?write.ttl, %reason, "would write charger limit (observe)");
         }
         Output::PersistEvent(e) => {
             // Serializing plain data structs to a String cannot fail.
@@ -411,15 +420,14 @@ fn log(o: &Output) {
             let json = serde_json::to_string(e).expect("event serializes");
             info!(event = json, "event");
         }
-        Output::PersistChargerWrite(_)
-        | Output::PersistChargerShedAllowed(_)
+        Output::PersistChargerWrite { .. }
         | Output::PublishStatus(_)
         | Output::PersistHour(_)
-        | Output::PersistZoneWrite { .. }
-        | Output::PersistZoneBase { .. }
+        | Output::PersistFloorWrite { .. }
+        | Output::PersistFloorBase { .. }
         | Output::PersistOverride { .. }
-        | Output::PersistZoneHour { .. }
-        | Output::PersistZoneStats { .. }
+        | Output::PersistDeviceHour { .. }
+        | Output::PersistFloorStats { .. }
         | Output::PersistMode(_)
         | Output::PersistShedAllowed { .. } => {}
     }

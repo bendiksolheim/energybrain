@@ -7,23 +7,25 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 
-use crate::actuator::{Actuation, ActuatorConfig, actuate};
+use crate::actuator::{Actuation, actuate};
 use crate::arbiter::{Decision, arbitrate};
-use crate::charger::{Charger, ChargerActuation, ChargerConfig, ChargerTarget, ChargerWriteRecord};
+use crate::charger::{Charger, ChargerActuation, ChargerTarget, ChargerWriteRecord};
+use crate::device::{Device, DeviceConfig};
 use crate::energy::{HourEnergy, Meter, MeterConfig, MeterSnapshot};
+use crate::floor::{Floor, Override, SetpointReport};
 use crate::guard::{
     ChargerShed, GuardConfig, GuardEvent, GuardInput, GuardState, ReleaseReason, Shed,
 };
-use crate::ids::ZoneId;
-use crate::io::{Event, EventKind, Input, Output, Status, ZoneStatus};
+use crate::ids::DeviceId;
+use crate::io::{
+    DeviceDetail, DeviceStatus, Event, EventKind, FloorStatus, Input, Load, Output, Status,
+};
 use crate::mode::Mode;
 use crate::peaks::{HourLimit, MonthLedger, hour_limit};
 use crate::policy::{Context, ManualOverride, PeakGuardCaps, Policy, Proposal, UserSetpointBase};
 use crate::tariff::CapacityTariff;
 use crate::time::{HourStart, LocalCalendar};
 use crate::units::{Celsius, Kw, Kwh};
-
-use crate::zone::{Override, SetpointReport, Zone, ZoneConfig, ZoneSettings};
 
 /// Everything the engine is configured with.
 #[derive(Debug, Clone)]
@@ -38,40 +40,27 @@ pub struct EngineConfig {
     pub safety_margin: Kwh,
     /// Meter model tuning.
     pub meter: MeterConfig,
-    /// Guard tuning.
+    /// Guard tuning (hour-wide; each device has its own settings).
     pub guard: GuardConfig,
-    /// Actuator tuning.
-    pub actuator: ActuatorConfig,
-    /// Zone tuning.
-    pub zone_settings: ZoneSettings,
-    /// The zones.
-    pub zones: Vec<ZoneConfig>,
-    /// The EV charger, if there is one.
-    pub charger: Option<ChargerConfig>,
+    /// The devices, in configuration order (ids are unique).
+    pub devices: Vec<DeviceConfig>,
 }
 
-/// What is persisted for one zone.
+/// What is persisted for one device. Each kind uses its own fields.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct PersistedZone {
-    /// Learned base setpoint.
+pub struct PersistedDevice {
+    /// Runtime shed permission (any sheddable kind).
+    pub shed_allowed: Option<bool>,
+    /// A floor's learned base setpoint.
     pub base: Option<Celsius>,
-    /// Our last write.
+    /// Our last write to a floor.
     pub last_write: Option<(Celsius, Timestamp)>,
-    /// Learned heating power.
+    /// A floor's learned heating power.
     pub heating_kw: Option<Kw>,
-    /// Runtime shed permission.
-    pub shed_allowed: Option<bool>,
-    /// Override.
+    /// A floor's override.
     pub manual: Option<Override>,
-}
-
-/// What is persisted for the charger.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct PersistedCharger {
-    /// Our last write, until released.
-    pub last_write: Option<ChargerWriteRecord>,
-    /// Runtime shed permission.
-    pub shed_allowed: Option<bool>,
+    /// Our last write to a charger, until released.
+    pub charger_write: Option<ChargerWriteRecord>,
 }
 
 /// State loaded at startup.
@@ -81,10 +70,8 @@ pub struct PersistedState {
     pub mode: Option<Mode>,
     /// Stored hours (at least the current month).
     pub hours: BTreeMap<HourStart, HourEnergy>,
-    /// Stored zone state.
-    pub zones: BTreeMap<ZoneId, PersistedZone>,
-    /// Stored charger state.
-    pub charger: PersistedCharger,
+    /// Stored device state.
+    pub devices: BTreeMap<DeviceId, PersistedDevice>,
 }
 
 impl PersistedState {
@@ -95,34 +82,33 @@ impl PersistedState {
             Output::PersistHour(e) => {
                 self.hours.insert(e.hour, *e);
             }
-            Output::PersistZoneWrite { zone, value, at } => {
-                self.zone(zone).last_write = Some((*value, *at));
+            Output::PersistFloorWrite { device, value, at } => {
+                self.device(device).last_write = Some((*value, *at));
             }
-            Output::PersistZoneBase { zone, value } => self.zone(zone).base = Some(*value),
-            Output::PersistOverride { zone, manual } => self.zone(zone).manual = *manual,
-            Output::PersistZoneStats { zone, heating_kw } => {
-                self.zone(zone).heating_kw = Some(*heating_kw);
+            Output::PersistFloorBase { device, value } => self.device(device).base = Some(*value),
+            Output::PersistOverride { device, manual } => self.device(device).manual = *manual,
+            Output::PersistFloorStats { device, heating_kw } => {
+                self.device(device).heating_kw = Some(*heating_kw);
             }
             Output::PersistMode(mode) => self.mode = Some(*mode),
-            Output::PersistShedAllowed { zone, allowed } => {
-                self.zone(zone).shed_allowed = Some(*allowed);
+            Output::PersistShedAllowed { device, allowed } => {
+                self.device(device).shed_allowed = Some(*allowed);
             }
-            Output::PersistChargerWrite(w) => self.charger.last_write = *w,
-            Output::PersistChargerShedAllowed(allowed) => {
-                self.charger.shed_allowed = Some(*allowed);
+            Output::PersistChargerWrite { device, write } => {
+                self.device(device).charger_write = *write;
             }
             Output::WriteSetpoint { .. }
-            | Output::WouldWrite { .. }
+            | Output::WouldWriteSetpoint { .. }
             | Output::WriteCharger { .. }
             | Output::WouldWriteCharger { .. }
             | Output::PublishStatus(_)
-            | Output::PersistZoneHour { .. }
+            | Output::PersistDeviceHour { .. }
             | Output::PersistEvent(_) => {}
         }
     }
 
-    fn zone(&mut self, id: &ZoneId) -> &mut PersistedZone {
-        self.zones.entry(id.clone()).or_default()
+    fn device(&mut self, id: &DeviceId) -> &mut PersistedDevice {
+        self.devices.entry(id.clone()).or_default()
     }
 }
 
@@ -132,9 +118,8 @@ pub struct Engine {
     mode: Mode,
     meter: Meter,
     ledger: MonthLedger,
-    zones: BTreeMap<ZoneId, Zone>,
+    devices: BTreeMap<DeviceId, Device>,
     guard: GuardState,
-    charger: Option<Charger>,
     policies: Vec<Box<dyn Policy + Send + Sync>>,
 }
 
@@ -142,77 +127,86 @@ impl std::fmt::Debug for Engine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Engine")
             .field("mode", &self.mode)
-            .field("zones", &self.zones.len())
+            .field("devices", &self.devices.len())
             .field("guard", &self.guard)
             .finish_non_exhaustive()
     }
 }
 
+/// Restores a floor's persisted state. Startup safety: in `Active` mode, a floor whose last
+/// write is its shed cap is taken back into the shed set (shed since that write), so the
+/// guard decides whether to keep or release it.
+fn restore_floor(z: &mut Floor, p: &PersistedDevice, resume: bool, now: Timestamp) -> Option<Shed> {
+    z.base = p.base;
+    z.last_write = p.last_write;
+    z.heating_kw = p.heating_kw;
+    z.shed_allowed_override = p.shed_allowed;
+    z.manual = p.manual;
+    let deadband = z.config.settings.deadband;
+    let left_shed = match (z.last_write, z.shed_cap(), z.base) {
+        (Some((w, _)), Some(cap), Some(base)) => {
+            (w - cap).abs() <= deadband && (w - base).abs() > deadband
+        }
+        _ => false,
+    };
+    let (_, since) = z
+        .last_write
+        .filter(|_| resume && left_shed && z.sheddable(now))?;
+    Some(Shed {
+        device: z.id().clone(),
+        since,
+        load: z.load(),
+        reason: "still shed when the service restarted".to_owned(),
+    })
+}
+
+/// Restores a charger's persisted state. Startup safety, as for floors: a limit of ours
+/// still in force goes back to the guard, which keeps or raises it.
+fn restore_charger(
+    c: &mut Charger,
+    p: &PersistedDevice,
+    resume: bool,
+    now: Timestamp,
+) -> Option<ChargerShed> {
+    c.last_write = p.charger_write;
+    c.shed_allowed_override = p.shed_allowed;
+    let w = c
+        .last_write
+        .filter(|w| resume && w.until > now && w.current < c.config.max_current)?;
+    Some(ChargerShed {
+        device: c.id().clone(),
+        target: ChargerTarget::at(w.current),
+        since: w.at,
+        changed: w.at,
+        step: Kw::ZERO,
+        reason: "still limited when the service restarted".to_owned(),
+    })
+}
+
 impl Engine {
-    /// Builds the engine from configuration and persisted state.
-    ///
-    /// Startup safety: in `Active` mode, a zone whose last write is its shed cap is taken
-    /// back into the shed set (shed since that write), so the guard decides whether to keep
-    /// or release it; every other zone is driven to its base by the first evaluation.
+    /// Builds the engine from configuration and persisted state (see [`restore_floor`] and
+    /// [`restore_charger`] for what survives a restart).
     pub fn new(cfg: EngineConfig, persisted: PersistedState, now: Timestamp) -> Self {
         let mode = persisted.mode.unwrap_or_default();
         let mut ledger = MonthLedger::new(cfg.calendar.month_of(HourStart::containing(now)));
         for e in persisted.hours.into_values() {
             ledger.upsert(&cfg.calendar, e);
         }
-        let deadband = cfg.actuator.deadband;
+        let resume = mode == Mode::Active;
+        let none = PersistedDevice::default();
         let mut guard = GuardState::default();
-        let mut zones = BTreeMap::new();
-        for zc in &cfg.zones {
-            let mut z = Zone::new(zc.clone());
-            if let Some(p) = persisted.zones.get(&zc.id) {
-                z.base = p.base;
-                z.last_write = p.last_write;
-                z.heating_kw = p.heating_kw;
-                z.shed_allowed_override = p.shed_allowed;
-                z.manual = p.manual;
-            }
-            let left_shed = match (z.last_write, z.shed_cap(), z.base) {
-                (Some((w, _)), Some(cap), Some(base)) => {
-                    (w - cap).abs() <= deadband && (w - base).abs() > deadband
+        let mut devices = BTreeMap::new();
+        for dc in &cfg.devices {
+            let mut d = Device::new(dc.clone());
+            let p = persisted.devices.get(dc.id()).unwrap_or(&none);
+            match &mut d {
+                Device::Floor(z) => guard.shed.extend(restore_floor(z, p, resume, now)),
+                Device::Charger(c) => {
+                    guard.charger = restore_charger(c, p, resume, now).or(guard.charger.take());
                 }
-                _ => false,
-            };
-            if mode == Mode::Active
-                && left_shed
-                && z.sheddable(now)
-                && let Some((_, since)) = z.last_write
-            {
-                guard.shed.push(Shed {
-                    zone: z.id().clone(),
-                    since,
-                    load: z.load(),
-                    reason: "still shed when the service restarted".to_owned(),
-                });
             }
-            zones.insert(z.id().clone(), z);
+            devices.insert(d.id().clone(), d);
         }
-        let charger = cfg.charger.map(|cc| {
-            let mut c = Charger::new(cc);
-            c.last_write = persisted.charger.last_write;
-            c.shed_allowed_override = persisted.charger.shed_allowed;
-            // Startup safety, as for zones: a limit of ours still in force goes back to the
-            // guard, which keeps or raises it.
-            if mode == Mode::Active
-                && let Some(w) = c.last_write
-                && w.until > now
-                && w.current < cc.max_current
-            {
-                guard.charger = Some(ChargerShed {
-                    target: ChargerTarget::at(w.current),
-                    since: w.at,
-                    changed: w.at,
-                    step: Kw::ZERO,
-                    reason: "still limited when the service restarted".to_owned(),
-                });
-            }
-            c
-        });
         let policies: Vec<Box<dyn Policy + Send + Sync>> = vec![
             Box::new(UserSetpointBase),
             Box::new(PeakGuardCaps),
@@ -220,11 +214,10 @@ impl Engine {
         ];
         Self {
             meter: Meter::new(cfg.meter),
-            charger,
             cfg,
             mode,
             ledger,
-            zones,
+            devices,
             guard,
             policies,
         }
@@ -233,6 +226,10 @@ impl Engine {
     /// The current mode.
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    fn floor_mut(&mut self, id: &DeviceId) -> Option<&mut Floor> {
+        self.devices.get_mut(id).and_then(Device::as_floor_mut)
     }
 
     /// Processes one input.
@@ -246,30 +243,31 @@ impl Engine {
                 let settled = self.meter.record_cumulative(at, total);
                 settled.into_iter().map(|e| self.record_hour(e)).collect()
             }
-            Input::ThermostatSetpoint { zone, at, value } => self.on_setpoint(&zone, at, value),
-            Input::ZonePower { zone, at, power } => {
-                let settings = self.cfg.zone_settings;
-                self.zones
-                    .get_mut(&zone)
-                    .and_then(|z| z.on_power(at, power, &settings))
-                    .map(|heating_kw| Output::PersistZoneStats { zone, heating_kw })
-                    .into_iter()
-                    .collect()
-            }
-            Input::ZoneEnergy { zone, at, total } => self
-                .zones
-                .get_mut(&zone)
-                .and_then(|z| z.on_energy(at, total))
-                .map(|(hour, kwh)| Output::PersistZoneHour { zone, hour, kwh })
+            Input::ThermostatSetpoint { device, at, value } => self.on_setpoint(&device, at, value),
+            Input::FloorPower { device, at, power } => self
+                .floor_mut(&device)
+                .and_then(|z| z.on_power(at, power))
+                .map(|heating_kw| Output::PersistFloorStats { device, heating_kw })
                 .into_iter()
                 .collect(),
-            Input::Charger(reading) => {
-                let detected = self.charger.as_mut().and_then(|c| c.on_reading(reading));
+            Input::FloorEnergy { device, at, total } => self
+                .floor_mut(&device)
+                .and_then(|z| z.on_energy(at, total))
+                .map(|(hour, kwh)| Output::PersistDeviceHour { device, hour, kwh })
+                .into_iter()
+                .collect(),
+            Input::Charger { device, reading } => {
+                let detected = self
+                    .devices
+                    .get_mut(&device)
+                    .and_then(Device::as_charger_mut)
+                    .and_then(|c| c.on_reading(reading));
                 detected
                     .map(|o| {
                         self.event(
                             reading.at,
                             EventKind::ChargerOverride {
+                                device,
                                 current: o.current,
                                 until: o.until,
                             },
@@ -278,18 +276,11 @@ impl Engine {
                     .into_iter()
                     .collect()
             }
-            Input::SetChargerShedAllowed { allowed } => match &mut self.charger {
-                Some(c) => {
-                    c.shed_allowed_override = Some(allowed);
-                    vec![Output::PersistChargerShedAllowed(allowed)]
-                }
-                None => Vec::new(),
-            },
             Input::SetMode { at, mode } => self.set_mode(at, mode),
-            Input::SetShedAllowed { zone, allowed } => match self.zones.get_mut(&zone) {
-                Some(z) => {
-                    z.shed_allowed_override = Some(allowed);
-                    vec![Output::PersistShedAllowed { zone, allowed }]
+            Input::SetShedAllowed { device, allowed } => match self.devices.get_mut(&device) {
+                Some(d) => {
+                    d.set_shed_allowed(allowed);
+                    vec![Output::PersistShedAllowed { device, allowed }]
                 }
                 None => Vec::new(),
             },
@@ -310,31 +301,31 @@ impl Engine {
         })
     }
 
-    fn on_setpoint(&mut self, id: &ZoneId, at: Timestamp, value: Celsius) -> Vec<Output> {
+    fn on_setpoint(&mut self, id: &DeviceId, at: Timestamp, value: Celsius) -> Vec<Output> {
         let shed = self.guard.is_shed(id);
-        let Some(z) = self.zones.get_mut(id) else {
+        let Some(z) = self.floor_mut(id) else {
             return Vec::new();
         };
         let cap = if shed { z.shed_cap() } else { None };
-        match z.on_setpoint(at, value, cap, &self.cfg.zone_settings) {
+        match z.on_setpoint(at, value, cap) {
             SetpointReport::Echo => Vec::new(),
-            SetpointReport::NewBase(value) => vec![Output::PersistZoneBase {
-                zone: id.clone(),
+            SetpointReport::NewBase(value) => vec![Output::PersistFloorBase {
+                device: id.clone(),
                 value,
             }],
             SetpointReport::Override(o) => vec![
-                Output::PersistZoneBase {
-                    zone: id.clone(),
+                Output::PersistFloorBase {
+                    device: id.clone(),
                     value: o.value,
                 },
                 Output::PersistOverride {
-                    zone: id.clone(),
+                    device: id.clone(),
                     manual: Some(o),
                 },
                 self.event(
                     at,
                     EventKind::Override {
-                        zone: id.clone(),
+                        device: id.clone(),
                         value: o.value,
                         until: o.until,
                     },
@@ -343,9 +334,9 @@ impl Engine {
         }
     }
 
-    /// Restores every shed zone to its base before the service stops (Active mode only;
-    /// otherwise nothing was written). The persisted mode is unchanged, and the guard sheds
-    /// again after a restart if it still needs to.
+    /// Restores every shed device before the service stops (Active mode only; otherwise
+    /// nothing was written). The persisted mode is unchanged, and the guard sheds again after
+    /// a restart if it still needs to.
     pub fn shutdown(&mut self, at: Timestamp) -> Vec<Output> {
         if self.mode != Mode::Active {
             return Vec::new();
@@ -356,17 +347,18 @@ impl Engine {
                 at,
                 EventKind::Guard {
                     event: GuardEvent::Release {
-                        zone: s.zone,
+                        device: s.device,
                         reason: ReleaseReason::GuardOff,
                     },
                 },
             ));
         }
-        if self.guard.charger.take().is_some() {
+        if let Some(s) = self.guard.charger.take() {
             out.push(self.event(
                 at,
                 EventKind::Guard {
                     event: GuardEvent::ChargerRelease {
+                        device: s.device,
                         reason: ReleaseReason::GuardOff,
                     },
                 },
@@ -374,7 +366,6 @@ impl Engine {
         }
         let decisions = self.decide(at);
         out.extend(self.actuate_all(at, &decisions, Mode::Active));
-        out.extend(self.actuate_charger(at, Mode::Active));
         out
     }
 
@@ -386,11 +377,11 @@ impl Engine {
         // Undo every shed as the last act of Active mode.
         let mut out = self.shutdown(at);
         if new == Mode::Active {
-            for z in self.zones.values_mut() {
-                z.last_would_write = None;
-            }
-            if let Some(c) = &mut self.charger {
-                c.last_would_write = None;
+            for d in self.devices.values_mut() {
+                match d {
+                    Device::Floor(z) => z.last_would_write = None,
+                    Device::Charger(c) => c.last_would_write = None,
+                }
             }
         }
         self.mode = new;
@@ -407,21 +398,22 @@ impl Engine {
         let hour = HourStart::containing(now);
         self.ledger.roll_to(self.cfg.calendar.month_of(hour));
 
-        let expired: Vec<ZoneId> = self
-            .zones
+        let expired: Vec<DeviceId> = self
+            .devices
             .values_mut()
+            .filter_map(Device::as_floor_mut)
             .filter(|z| z.manual.is_some_and(|o| o.until <= now))
             .map(|z| {
                 z.manual = None;
                 z.id().clone()
             })
             .collect();
-        for zone in expired {
+        for device in expired {
             out.push(Output::PersistOverride {
-                zone: zone.clone(),
+                device: device.clone(),
                 manual: None,
             });
-            out.push(self.event(now, EventKind::OverrideExpired { zone }));
+            out.push(self.event(now, EventKind::OverrideExpired { device }));
         }
 
         let snap = self.meter.snapshot(now);
@@ -436,9 +428,7 @@ impl Engine {
             now,
             meter: &snap,
             limit: &limit,
-            zones: &self.zones,
-            settings: &self.cfg.zone_settings,
-            charger: self.charger.as_ref(),
+            devices: &self.devices,
             enabled: self.mode != Mode::Off,
         };
         let events = self.guard.update(&self.cfg.guard, &input);
@@ -448,22 +438,20 @@ impl Engine {
 
         let decisions = self.decide(now);
         out.extend(self.actuate_all(now, &decisions, self.mode));
-        out.extend(self.actuate_charger(now, self.mode));
         out.push(Output::PublishStatus(Box::new(
             self.status(now, &snap, limit, &decisions),
         )));
         out
     }
 
-    fn decide(&self, now: Timestamp) -> BTreeMap<ZoneId, Decision> {
+    fn decide(&self, now: Timestamp) -> BTreeMap<DeviceId, Decision> {
         let ctx = Context {
             now,
-            zones: &self.zones,
+            devices: &self.devices,
             guard: &self.guard,
         };
         let proposals: Vec<Proposal> = self.policies.iter().flat_map(|p| p.propose(&ctx)).collect();
-        self.zones
-            .values()
+        ctx.floors()
             .filter_map(|z| {
                 let mine = proposals.iter().filter(|p| &p.zone == z.id());
                 arbitrate(&z.config, mine).map(|d| (z.id().clone(), d))
@@ -471,65 +459,30 @@ impl Engine {
             .collect()
     }
 
+    /// Actuates every device: floors towards their decisions, chargers towards the guard's
+    /// target.
     fn actuate_all(
         &mut self,
         now: Timestamp,
-        decisions: &BTreeMap<ZoneId, Decision>,
+        decisions: &BTreeMap<DeviceId, Decision>,
         mode: Mode,
     ) -> Vec<Output> {
         let mut out = Vec::new();
-        for z in self.zones.values_mut() {
-            let Some(d) = decisions.get(z.id()) else {
-                continue;
-            };
-            let restore = !self.guard.is_shed(z.id());
-            match actuate(&self.cfg.actuator, mode, z, d.value, now, restore) {
-                Actuation::None => {}
-                Actuation::Write(value) => {
-                    z.last_write = Some((value, now));
-                    z.awaiting_echo = true;
-                    out.push(Output::WriteSetpoint {
-                        zone: z.id().clone(),
-                        value,
-                        reasons: d.reasons.clone(),
-                    });
-                    out.push(Output::PersistZoneWrite {
-                        zone: z.id().clone(),
-                        value,
-                        at: now,
-                    });
+        for d in self.devices.values_mut() {
+            match d {
+                Device::Floor(z) => {
+                    let restore = !self.guard.is_shed(z.id());
+                    out.extend(
+                        decisions
+                            .get(z.id())
+                            .map(|d| actuate_floor(z, d, now, mode, restore))
+                            .unwrap_or_default(),
+                    );
                 }
-                Actuation::WouldWrite(value) => {
-                    z.last_would_write = Some((value, now));
-                    out.push(Output::WouldWrite {
-                        zone: z.id().clone(),
-                        value,
-                        reasons: d.reasons.clone(),
-                    });
-                }
+                Device::Charger(c) => out.extend(actuate_charger(c, &self.guard, now, mode)),
             }
         }
         out
-    }
-
-    fn actuate_charger(&mut self, now: Timestamp, mode: Mode) -> Vec<Output> {
-        let shed = self.guard.charger.as_ref();
-        let target = shed.map(|s| s.target);
-        let reason = shed.map_or_else(|| "no limit needed".to_owned(), |s| s.reason.clone());
-        let Some(c) = &mut self.charger else {
-            return Vec::new();
-        };
-        match c.actuate(mode, target, now) {
-            ChargerActuation::None => Vec::new(),
-            ChargerActuation::Write(write) => vec![
-                Output::WriteCharger { write, reason },
-                Output::PersistChargerWrite(c.last_write),
-            ],
-            ChargerActuation::WouldWrite(write) => {
-                vec![Output::WouldWriteCharger { write, reason }]
-            }
-            ChargerActuation::Forget => vec![Output::PersistChargerWrite(None)],
-        }
     }
 
     fn status(
@@ -537,28 +490,15 @@ impl Engine {
         now: Timestamp,
         snap: &MeterSnapshot,
         limit: HourLimit,
-        decisions: &BTreeMap<ZoneId, Decision>,
+        decisions: &BTreeMap<DeviceId, Decision>,
     ) -> Status {
         let top_average = self.ledger.top_average();
-        let zones = self
-            .zones
-            .values()
-            .map(|z| {
-                let d = decisions.get(z.id());
-                ZoneStatus {
-                    id: z.id().clone(),
-                    name: z.config.name.clone(),
-                    base: z.base,
-                    reported: z.reported,
-                    decision: d.map(|d| d.value),
-                    reasons: d.map(|d| d.reasons.clone()).unwrap_or_default(),
-                    shed: self.guard.is_shed(z.id()),
-                    shed_allowed: z.shed_allowed(),
-                    override_until: z.active_override(now).map(|o| o.until),
-                    power: z.power.map(|(p, _)| p),
-                    heating_kw: z.heating_kw,
-                }
-            })
+        let devices = self
+            .cfg
+            .devices
+            .iter()
+            .filter_map(|dc| self.devices.get(dc.id()))
+            .map(|d| self.device_status(d, now, decisions))
             .collect();
         Status {
             at: now,
@@ -574,12 +514,126 @@ impl Engine {
             top_days: self.ledger.top_days(),
             top_average,
             tier: self.cfg.tariff.tier_for(top_average),
-            zones,
-            charger: self
-                .charger
-                .as_ref()
-                .map(|c| c.status(now, self.guard.charger.as_ref().map(|s| s.target))),
+            devices,
         }
+    }
+
+    fn device_status(
+        &self,
+        d: &Device,
+        now: Timestamp,
+        decisions: &BTreeMap<DeviceId, Decision>,
+    ) -> DeviceStatus {
+        let (load, detail) = match d {
+            Device::Floor(z) => {
+                let decision = decisions.get(z.id());
+                let load = Load {
+                    power: z.load(),
+                    estimated: z.power.is_none(),
+                };
+                let status = FloorStatus {
+                    base: z.base,
+                    reported: z.reported,
+                    decision: decision.map(|d| d.value),
+                    reasons: decision.map(|d| d.reasons.clone()).unwrap_or_default(),
+                    shed: self.guard.is_shed(z.id()),
+                    shed_allowed: z.shed_allowed(),
+                    override_until: z.active_override(now).map(|o| o.until),
+                    power: z.power.map(|(p, _)| p),
+                    heating_kw: z.heating_kw,
+                };
+                (Some(load), DeviceDetail::Floor(status))
+            }
+            Device::Charger(c) => {
+                let target = self
+                    .guard
+                    .charger
+                    .as_ref()
+                    .filter(|s| &s.device == c.id())
+                    .map(|s| s.target);
+                let status = c.status(now, target);
+                let load = status.reading.filter(|_| status.available).map(|r| Load {
+                    power: r.power,
+                    estimated: false,
+                });
+                (load, DeviceDetail::Charger(status))
+            }
+        };
+        DeviceStatus {
+            id: d.id().clone(),
+            name: d.name().to_owned(),
+            priority: d.priority(),
+            load,
+            detail,
+        }
+    }
+}
+
+/// Writes (or would write) a floor's decided setpoint.
+fn actuate_floor(
+    z: &mut Floor,
+    d: &Decision,
+    now: Timestamp,
+    mode: Mode,
+    restore: bool,
+) -> Vec<Output> {
+    match actuate(mode, z, d.value, now, restore) {
+        Actuation::None => Vec::new(),
+        Actuation::Write(value) => {
+            z.last_write = Some((value, now));
+            z.awaiting_echo = true;
+            vec![
+                Output::WriteSetpoint {
+                    device: z.id().clone(),
+                    value,
+                    reasons: d.reasons.clone(),
+                },
+                Output::PersistFloorWrite {
+                    device: z.id().clone(),
+                    value,
+                    at: now,
+                },
+            ]
+        }
+        Actuation::WouldWrite(value) => {
+            z.last_would_write = Some((value, now));
+            vec![Output::WouldWriteSetpoint {
+                device: z.id().clone(),
+                value,
+                reasons: d.reasons.clone(),
+            }]
+        }
+    }
+}
+
+/// Writes (or would write) the guard's target for a charger; no target releases it.
+fn actuate_charger(c: &mut Charger, guard: &GuardState, now: Timestamp, mode: Mode) -> Vec<Output> {
+    let shed = guard.charger.as_ref().filter(|s| &s.device == c.id());
+    let target = shed.map(|s| s.target);
+    let reason = shed.map_or_else(|| "no limit needed".to_owned(), |s| s.reason.clone());
+    let device = c.id().clone();
+    match c.actuate(mode, target, now) {
+        ChargerActuation::None => Vec::new(),
+        ChargerActuation::Write(write) => vec![
+            Output::WriteCharger {
+                device: device.clone(),
+                write,
+                reason,
+            },
+            Output::PersistChargerWrite {
+                device,
+                write: c.last_write,
+            },
+        ],
+        ChargerActuation::WouldWrite(write) => vec![Output::WouldWriteCharger {
+            device,
+            write,
+            reason,
+        }],
+        ChargerActuation::Forget => vec![Output::PersistChargerWrite {
+            device,
+            write: None,
+        }],
     }
 }
 
@@ -590,9 +644,9 @@ mod tests {
 
     use super::*;
     use crate::energy::Quality;
+    use crate::floor::tests::{config, ts};
     use crate::tariff::Step;
     use crate::units::Kr;
-    use crate::zone::tests::{config, ts};
 
     const T0: &str = "2026-11-15T17:00:00Z";
 
@@ -611,15 +665,23 @@ mod tests {
             safety_margin: Kwh::new(0.3),
             meter: MeterConfig::default(),
             guard: GuardConfig::default(),
-            actuator: ActuatorConfig::default(),
-            zone_settings: ZoneSettings::default(),
-            zones: vec![config("bathroom", 1), config("hallway", 3)],
-            charger: None,
+            devices: vec![
+                DeviceConfig::Floor(config("bathroom", 1)),
+                DeviceConfig::Floor(config("hallway", 3)),
+            ],
         }
     }
 
-    fn id(s: &str) -> ZoneId {
-        ZoneId::new(s).unwrap()
+    fn with_charger() -> EngineConfig {
+        let mut c = cfg();
+        c.devices.push(DeviceConfig::Charger(
+            crate::charger::ChargerConfig::default(),
+        ));
+        c
+    }
+
+    fn id(s: &str) -> DeviceId {
+        DeviceId::new(s).unwrap()
     }
 
     fn engine(state: PersistedState) -> Engine {
@@ -635,7 +697,10 @@ mod tests {
         let e = engine(PersistedState::default());
         assert_eq!(e.mode(), Mode::Observe);
         let dbg = format!("{e:?}");
-        assert!(dbg.starts_with("Engine { mode: Observe, zones: 2"), "{dbg}");
+        assert!(
+            dbg.starts_with("Engine { mode: Observe, devices: 2"),
+            "{dbg}"
+        );
     }
 
     #[test]
@@ -653,41 +718,41 @@ mod tests {
         };
         for out in [
             Output::PersistHour(e),
-            Output::PersistZoneWrite {
-                zone: id("bathroom"),
+            Output::PersistFloorWrite {
+                device: id("bathroom"),
                 value: c(22.5),
                 at: ts(T0),
             },
-            Output::PersistZoneBase {
-                zone: id("bathroom"),
+            Output::PersistFloorBase {
+                device: id("bathroom"),
                 value: c(26.5),
             },
             Output::PersistOverride {
-                zone: id("bathroom"),
+                device: id("bathroom"),
                 manual: Some(o),
             },
-            Output::PersistZoneStats {
-                zone: id("bathroom"),
+            Output::PersistFloorStats {
+                device: id("bathroom"),
                 heating_kw: Kw::new(1.4),
             },
             Output::PersistMode(Mode::Active),
             Output::PersistShedAllowed {
-                zone: id("bathroom"),
+                device: id("bathroom"),
                 allowed: false,
             },
             // Not persisted state:
             Output::WriteSetpoint {
-                zone: id("bathroom"),
+                device: id("bathroom"),
                 value: c(1.0),
                 reasons: vec![],
             },
-            Output::WouldWrite {
-                zone: id("bathroom"),
+            Output::WouldWriteSetpoint {
+                device: id("bathroom"),
                 value: c(1.0),
                 reasons: vec![],
             },
-            Output::PersistZoneHour {
-                zone: id("bathroom"),
+            Output::PersistDeviceHour {
+                device: id("bathroom"),
                 hour,
                 kwh: Kwh::new(1.0),
             },
@@ -695,7 +760,7 @@ mod tests {
                 at: ts(T0),
                 mode: Mode::Active,
                 kind: EventKind::OverrideExpired {
-                    zone: id("bathroom"),
+                    device: id("bathroom"),
                 },
             }),
         ] {
@@ -704,13 +769,14 @@ mod tests {
         assert_eq!(p.mode, Some(Mode::Active));
         assert_eq!(p.hours[&hour], e);
         assert_eq!(
-            p.zones[&id("bathroom")],
-            PersistedZone {
+            p.devices[&id("bathroom")],
+            PersistedDevice {
                 base: Some(c(26.5)),
                 last_write: Some((c(22.5), ts(T0))),
                 heating_kw: Some(Kw::new(1.4)),
                 shed_allowed: Some(false),
                 manual: Some(o),
+                charger_write: None,
             }
         );
         // Status outputs are ignored too.
@@ -728,26 +794,26 @@ mod tests {
         let mut e = engine(PersistedState::default());
         let t = ts(T0);
         assert_eq!(
-            e.handle(Input::ZonePower {
-                zone: id("bathroom"),
+            e.handle(Input::FloorPower {
+                device: id("bathroom"),
                 at: t,
                 power: Kw::new(1.5),
             }),
-            vec![Output::PersistZoneStats {
-                zone: id("bathroom"),
+            vec![Output::PersistFloorStats {
+                device: id("bathroom"),
                 heating_kw: Kw::new(1.5),
             }]
         );
         assert_eq!(
-            e.handle(Input::ZonePower {
-                zone: id("bathroom"),
+            e.handle(Input::FloorPower {
+                device: id("bathroom"),
                 at: t,
                 power: Kw::new(0.01),
             }),
             Vec::<Output>::new()
         );
-        let energy = |at: &str, total: f64| Input::ZoneEnergy {
-            zone: id("bathroom"),
+        let energy = |at: &str, total: f64| Input::FloorEnergy {
+            device: id("bathroom"),
             at: ts(at),
             total: Kwh::new(total),
         };
@@ -757,19 +823,19 @@ mod tests {
         );
         assert_eq!(
             e.handle(energy("2026-11-15T18:00:30Z", 101.5)),
-            vec![Output::PersistZoneHour {
-                zone: id("bathroom"),
+            vec![Output::PersistDeviceHour {
+                device: id("bathroom"),
                 hour: HourStart::containing(t),
                 kwh: Kwh::new(1.5),
             }]
         );
         assert_eq!(
             e.handle(Input::SetShedAllowed {
-                zone: id("hallway"),
+                device: id("hallway"),
                 allowed: false,
             }),
             vec![Output::PersistShedAllowed {
-                zone: id("hallway"),
+                device: id("hallway"),
                 allowed: false,
             }]
         );
@@ -782,22 +848,22 @@ mod tests {
         let ghost = id("ghost");
         for input in [
             Input::ThermostatSetpoint {
-                zone: ghost.clone(),
+                device: ghost.clone(),
                 at: t,
                 value: c(20.0),
             },
-            Input::ZonePower {
-                zone: ghost.clone(),
+            Input::FloorPower {
+                device: ghost.clone(),
                 at: t,
                 power: Kw::new(1.0),
             },
-            Input::ZoneEnergy {
-                zone: ghost.clone(),
+            Input::FloorEnergy {
+                device: ghost.clone(),
                 at: t,
                 total: Kwh::new(1.0),
             },
             Input::SetShedAllowed {
-                zone: ghost,
+                device: ghost,
                 allowed: true,
             },
         ] {
@@ -820,52 +886,52 @@ mod tests {
     #[test]
     fn entering_active_forgets_observe_mode_simulation() {
         let mut state = PersistedState::default();
-        state.zones.insert(
+        state.devices.insert(
             id("bathroom"),
-            PersistedZone {
+            PersistedDevice {
                 base: Some(c(26.5)),
-                ..PersistedZone::default()
+                ..PersistedDevice::default()
             },
         );
         let mut e = engine(state);
         let t = ts(T0);
         e.handle(Input::ThermostatSetpoint {
-            zone: id("bathroom"),
+            device: id("bathroom"),
             at: t,
             value: c(20.0),
         });
         // Observe: base is now 20 (a user change), would-write tracking is per zone.
-        e.zones.get_mut(&id("bathroom")).unwrap().last_would_write = Some((c(18.0), t));
+        e.floor_mut(&id("bathroom")).unwrap().last_would_write = Some((c(18.0), t));
         e.handle(Input::SetMode {
             at: t,
             mode: Mode::Active,
         });
-        assert_eq!(e.zones[&id("bathroom")].last_would_write, None);
+        assert_eq!(e.floor_mut(&id("bathroom")).unwrap().last_would_write, None);
     }
 
     #[test]
     fn expired_overrides_are_cleared_on_tick() {
         let mut state = PersistedState::default();
-        state.zones.insert(
+        state.devices.insert(
             id("bathroom"),
-            PersistedZone {
+            PersistedDevice {
                 base: Some(c(25.0)),
                 manual: Some(Override {
                     value: c(25.0),
                     until: ts(T0) - SignedDuration::from_mins(1),
                 }),
-                ..PersistedZone::default()
+                ..PersistedDevice::default()
             },
         );
         let mut e = engine(state);
         let out = e.handle(Input::Tick { at: ts(T0) });
         assert!(out.contains(&Output::PersistOverride {
-            zone: id("bathroom"),
+            device: id("bathroom"),
             manual: None,
         }));
         assert!(out.iter().any(|o| matches!(
             o,
-            Output::PersistEvent(Event { kind: EventKind::OverrideExpired { zone }, .. }) if *zone == id("bathroom")
+            Output::PersistEvent(Event { kind: EventKind::OverrideExpired { device }, .. }) if *device == id("bathroom")
         )));
     }
 
@@ -876,26 +942,29 @@ mod tests {
         assert!(out.iter().any(|o| matches!(
             o,
             Output::PublishStatus(s)
-                if s.zones.iter().all(|z| z.decision.is_none() && z.reasons.is_empty())
+                if s.floors().all(|(_, z)| z.decision.is_none() && z.reasons.is_empty())
         )));
-        assert!(!out.iter().any(|o| matches!(o, Output::WouldWrite { .. })));
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Output::WouldWriteSetpoint { .. }))
+        );
     }
 
     #[test]
     fn startup_only_resumes_sheds_in_active_mode() {
-        let shed_zone = PersistedZone {
+        let shed_zone = PersistedDevice {
             base: Some(c(26.5)),
             last_write: Some((c(22.5), ts(T0))),
-            ..PersistedZone::default()
+            ..PersistedDevice::default()
         };
-        let at_base = PersistedZone {
+        let at_base = PersistedDevice {
             base: Some(c(22.0)),
             last_write: Some((c(22.0), ts(T0))),
-            ..PersistedZone::default()
+            ..PersistedDevice::default()
         };
         let state = |mode| PersistedState {
             mode: Some(mode),
-            zones: [
+            devices: [
                 (id("bathroom"), shed_zone.clone()),
                 (id("hallway"), at_base.clone()),
             ]
@@ -905,7 +974,7 @@ mod tests {
         };
         let active = engine(state(Mode::Active));
         assert_eq!(active.guard.shed.len(), 1);
-        assert_eq!(active.guard.shed[0].zone, id("bathroom"));
+        assert_eq!(active.guard.shed[0].device, id("bathroom"));
         assert_eq!(active.guard.shed[0].since, ts(T0));
         let mut observe = engine(state(Mode::Observe));
         assert_eq!(observe.guard.shed, Vec::<Shed>::new());
@@ -918,7 +987,7 @@ mod tests {
         let mut active = engine(state(Mode::Active));
         let out = active.shutdown(ts(T0));
         assert!(out.contains(&Output::WriteSetpoint {
-            zone: id("bathroom"),
+            device: id("bathroom"),
             value: c(26.5),
             reasons: vec![crate::policy::Reason {
                 policy: crate::policy::PolicyName::UserSetpointBase,
@@ -941,16 +1010,16 @@ mod tests {
         });
         let t0 = ts(T0) + SignedDuration::from_mins(30);
         e.handle(Input::ThermostatSetpoint {
-            zone: id("bathroom"),
+            device: id("bathroom"),
             at: t0,
             value: c(26.5),
         });
-        e.handle(Input::ZonePower {
-            zone: id("bathroom"),
+        e.handle(Input::FloorPower {
+            device: id("bathroom"),
             at: t0,
             power: Kw::new(1.5),
         });
-        let is_write = |o: &Output, v: f64| matches!(o, Output::WriteSetpoint { zone, value, .. } if *zone == id("bathroom") && *value == c(v));
+        let is_write = |o: &Output, v: f64| matches!(o, Output::WriteSetpoint { device, value, .. } if *device == id("bathroom") && *value == c(v));
         let mut now = t0;
         while !e
             .handle(Input::Tick { at: now })
@@ -973,64 +1042,90 @@ mod tests {
 
     #[test]
     fn charger_readings_reach_the_status_only_when_a_charger_is_configured() {
-        use crate::charger::{ChargerConfig, ChargerMode, tests::reading};
+        use crate::charger::{ChargerMode, tests::reading};
         let r = reading("2026-11-15T17:00:00Z", ChargerMode::Charging, 2.3);
+        let input = || Input::Charger {
+            device: id("car"),
+            reading: r,
+        };
 
         let mut without = engine(PersistedState::default());
-        assert_eq!(without.handle(Input::Charger(r)), Vec::new());
+        assert_eq!(without.handle(input()), Vec::new());
         let out = without.handle(Input::Tick { at: ts(T0) });
         assert!(
             out.iter()
-                .any(|o| matches!(o, Output::PublishStatus(s) if s.charger.is_none()))
+                .any(|o| matches!(o, Output::PublishStatus(s) if s.chargers().next().is_none()))
         );
 
-        let mut with = Engine::new(
-            EngineConfig {
-                charger: Some(ChargerConfig::default()),
-                ..cfg()
-            },
-            PersistedState::default(),
-            ts(T0),
-        );
-        assert_eq!(with.handle(Input::Charger(r)), Vec::new());
+        let mut with = Engine::new(with_charger(), PersistedState::default(), ts(T0));
+        assert_eq!(with.handle(input()), Vec::new());
         let out = with.handle(Input::Tick {
             at: ts("2026-11-15T17:00:10Z"),
         });
+        let expected = |status: &Status| {
+            let (d, c) = status.chargers().next().unwrap();
+            assert!(c.available && c.reading == Some(r));
+            assert_eq!(
+                d.load,
+                Some(Load {
+                    power: Kw::new(2.3),
+                    estimated: false
+                })
+            );
+            assert_eq!(status.devices.len(), 3, "in configuration order");
+            assert_eq!(status.devices[2].id, id("car"));
+            status.floors().count() == 2
+        };
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Output::PublishStatus(s) if expected(s)))
+        );
+        // A stale reading has no load.
+        let out = with.handle(Input::Tick {
+            at: ts("2026-11-15T17:10:00Z"),
+        });
         assert!(out.iter().any(|o| matches!(
             o,
-            Output::PublishStatus(s)
-                if s.charger.is_some_and(|c| c.available && c.reading == Some(r))
+            Output::PublishStatus(s) if s.chargers().all(|(d, _)| d.load.is_none())
         )));
     }
 
     #[test]
-    fn charger_shed_permission_is_kept_and_persisted() {
-        use crate::charger::ChargerConfig;
+    fn shed_permission_is_kept_and_persisted_for_every_kind() {
         let mut without = engine(PersistedState::default());
         assert_eq!(
-            without.handle(Input::SetChargerShedAllowed { allowed: false }),
+            without.handle(Input::SetShedAllowed {
+                device: id("car"),
+                allowed: false,
+            }),
             Vec::new()
         );
 
         let mut p = PersistedState::default();
-        p.apply(&Output::PersistChargerShedAllowed(true));
-        let mut e = Engine::new(
-            EngineConfig {
-                charger: Some(ChargerConfig::default()),
-                ..cfg()
-            },
-            p,
-            ts(T0),
+        p.apply(&Output::PersistShedAllowed {
+            device: id("car"),
+            allowed: true,
+        });
+        let mut e = Engine::new(with_charger(), p, ts(T0));
+        let out = e.handle(Input::SetShedAllowed {
+            device: id("car"),
+            allowed: false,
+        });
+        assert_eq!(
+            out,
+            vec![Output::PersistShedAllowed {
+                device: id("car"),
+                allowed: false,
+            }]
         );
-        let out = e.handle(Input::SetChargerShedAllowed { allowed: false });
-        assert_eq!(out, vec![Output::PersistChargerShedAllowed(false)]);
         let mut p = PersistedState::default();
         p.apply(&out[0]);
-        assert_eq!(p.charger.shed_allowed, Some(false));
+        assert_eq!(p.devices[&id("car")].shed_allowed, Some(false));
         let tick = e.handle(Input::Tick { at: ts(T0) });
         assert!(tick.iter().any(|o| matches!(
             o,
-            Output::PublishStatus(s) if s.charger.is_some_and(|c| !c.shed_allowed)
+            Output::PublishStatus(s) if s.chargers().all(|(_, c)| !c.shed_allowed)
+                && s.devices.iter().all(|d| d.shed_state().is_some())
         )));
         // Switching to active forgets what observe mode would have written.
         assert_eq!(
@@ -1040,6 +1135,34 @@ mod tests {
             })
             .len(),
             2
+        );
+    }
+
+    #[test]
+    fn a_floor_without_power_reports_has_an_estimated_load() {
+        let mut e = engine(PersistedState::default());
+        let out = e.handle(Input::Tick { at: ts(T0) });
+        assert!(out.iter().any(|o| matches!(
+            o,
+            Output::PublishStatus(s) if s.devices[0].load == Some(Load { power: Kw::new(1.0), estimated: true })
+        )));
+    }
+
+    #[test]
+    fn charger_inputs_for_unknown_or_other_devices_are_ignored() {
+        use crate::charger::{ChargerMode, tests::reading};
+        let mut e = Engine::new(with_charger(), PersistedState::default(), ts(T0));
+        let r = reading("2026-11-15T17:00:00Z", ChargerMode::Charging, 2.3);
+        for device in [id("bathroom"), id("ghost")] {
+            assert_eq!(e.handle(Input::Charger { device, reading: r }), Vec::new());
+        }
+        assert_eq!(
+            e.handle(Input::ThermostatSetpoint {
+                device: id("car"),
+                at: ts(T0),
+                value: c(20.0),
+            }),
+            Vec::new()
         );
     }
 }

@@ -11,10 +11,11 @@ use std::fmt;
 
 use jiff::Timestamp;
 
+use crate::device::Device;
+use crate::floor::Floor;
 use crate::guard::GuardState;
-use crate::ids::ZoneId;
+use crate::ids::DeviceId;
 use crate::units::{Celsius, CelsiusDelta};
-use crate::zone::Zone;
 
 /// Which policy produced a proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
@@ -71,7 +72,7 @@ pub enum ProposalKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proposal {
     /// Target zone.
-    pub zone: ZoneId,
+    pub zone: DeviceId,
     /// What is proposed.
     pub kind: ProposalKind,
     /// Why.
@@ -83,10 +84,17 @@ pub struct Proposal {
 pub struct Context<'a> {
     /// The current instant.
     pub now: Timestamp,
-    /// All zones.
-    pub zones: &'a BTreeMap<ZoneId, Zone>,
+    /// All devices (policies only look at the floors).
+    pub devices: &'a BTreeMap<DeviceId, Device>,
     /// The guard's current shed set.
     pub guard: &'a GuardState,
+}
+
+impl<'a> Context<'a> {
+    /// The floors.
+    pub fn floors(&self) -> impl Iterator<Item = &'a Floor> {
+        self.devices.values().filter_map(Device::as_floor)
+    }
 }
 
 /// A source of proposals.
@@ -107,8 +115,7 @@ impl Policy for UserSetpointBase {
     }
 
     fn propose(&self, ctx: &Context<'_>) -> Vec<Proposal> {
-        ctx.zones
-            .values()
+        ctx.floors()
             .filter_map(|z| {
                 let base = z.base?;
                 Some(Proposal {
@@ -138,9 +145,9 @@ impl Policy for PeakGuardCaps {
             .shed
             .iter()
             .filter_map(|s| {
-                let cap = ctx.zones.get(&s.zone)?.shed_cap()?;
+                let cap = ctx.devices.get(&s.device)?.as_floor()?.shed_cap()?;
                 Some(Proposal {
-                    zone: s.zone.clone(),
+                    zone: s.device.clone(),
                     kind: ProposalKind::Cap(cap),
                     reason: Reason {
                         policy: self.name(),
@@ -162,8 +169,7 @@ impl Policy for ManualOverride {
     }
 
     fn propose(&self, ctx: &Context<'_>) -> Vec<Proposal> {
-        ctx.zones
-            .values()
+        ctx.floors()
             .filter_map(|z| {
                 let o = z.active_override(ctx.now)?;
                 Some(Proposal {
@@ -182,30 +188,36 @@ impl Policy for ManualOverride {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::floor::Override;
+    use crate::floor::tests::{config, ts};
     use crate::guard::Shed;
     use crate::units::Kw;
-    use crate::zone::Override;
-    use crate::zone::tests::{config, ts};
 
-    fn zones() -> BTreeMap<ZoneId, Zone> {
-        let mut bathroom = Zone::new(config("bathroom", 1));
+    fn zones() -> BTreeMap<DeviceId, Device> {
+        let mut bathroom = Floor::new(config("bathroom", 1));
         bathroom.base = Some(Celsius::new(26.5));
-        let mut hallway = Zone::new(config("hallway", 3));
+        let mut hallway = Floor::new(config("hallway", 3));
         hallway.base = Some(Celsius::new(22.0));
         hallway.manual = Some(Override {
             value: Celsius::new(24.0),
             until: ts("2026-11-15T19:00:00Z"),
         });
-        let basement = Zone::new(config("basement", 6));
-        [bathroom, hallway, basement]
+        let basement = Floor::new(config("basement", 6));
+        let mut all: BTreeMap<DeviceId, Device> = [bathroom, hallway, basement]
             .into_iter()
-            .map(|z| (z.id().clone(), z))
-            .collect()
+            .map(|z| (z.id().clone(), Device::Floor(z)))
+            .collect();
+        let car = crate::charger::ChargerConfig::default();
+        all.insert(
+            car.id.clone(),
+            Device::Charger(crate::charger::Charger::new(car)),
+        );
+        all
     }
 
     fn shed(zone: &str) -> Shed {
         Shed {
-            zone: ZoneId::new(zone).unwrap(),
+            device: DeviceId::new(zone).unwrap(),
             since: ts("2026-11-15T17:00:00Z"),
             load: Kw::new(1.0),
             reason: "projected 6 kWh > limit 4.7 kWh".to_owned(),
@@ -225,7 +237,7 @@ mod tests {
         let guard = GuardState::default();
         let ctx = Context {
             now: ts("2026-11-15T17:00:00Z"),
-            zones: &zones,
+            devices: &zones,
             guard: &guard,
         };
         let p = UserSetpointBase.propose(&ctx);
@@ -241,16 +253,25 @@ mod tests {
     fn caps_for_shed_zones_with_a_base() {
         let zones = zones();
         let guard = GuardState {
-            shed: vec![shed("bathroom"), shed("basement"), shed("gone")],
+            shed: vec![
+                shed("bathroom"),
+                shed("basement"),
+                shed("gone"),
+                shed("car"),
+            ],
             ..GuardState::default()
         };
         let ctx = Context {
             now: ts("2026-11-15T17:00:00Z"),
-            zones: &zones,
+            devices: &zones,
             guard: &guard,
         };
         let p = PeakGuardCaps.propose(&ctx);
-        assert_eq!(p.len(), 1, "basement has no base, 'gone' is unknown");
+        assert_eq!(
+            p.len(),
+            1,
+            "basement has no base, 'gone' is unknown, 'car' is no floor"
+        );
         assert_eq!(p[0].kind, ProposalKind::Cap(Celsius::new(22.5)));
         assert!(p[0].reason.detail.starts_with("shed to 22.5 °C: projected"));
     }
@@ -261,7 +282,7 @@ mod tests {
         let guard = GuardState::default();
         let mut ctx = Context {
             now: ts("2026-11-15T17:00:00Z"),
-            zones: &zones,
+            devices: &zones,
             guard: &guard,
         };
         let p = ManualOverride.propose(&ctx);

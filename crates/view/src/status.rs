@@ -4,7 +4,7 @@
 use energybrain_core::charger::{ChargerMode, ChargerStatus, ChargerTarget};
 use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::io::{Status, ZoneStatus};
+use energybrain_core::io::{DeviceStatus, FloorStatus, Status};
 use energybrain_core::tariff::Tier;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
 use jiff::tz::TimeZone;
@@ -168,7 +168,7 @@ pub fn status_bar(status: &Status, tz: &TimeZone) -> StatusBar {
             },
         ),
     ];
-    tiles.extend(status.charger.as_ref().map(ev_tile));
+    tiles.extend(status.chargers().map(|(_, c)| ev_tile(c)));
     tiles.push(Tile::new(
         "Month",
         format!(
@@ -184,7 +184,7 @@ pub fn status_bar(status: &Status, tz: &TimeZone) -> StatusBar {
         mode: status.mode.as_str().to_owned(),
         hour,
         tiles,
-        zones: status.zones.iter().map(zone_chip).collect(),
+        zones: status.floors().map(zone_chip).collect(),
     }
 }
 
@@ -274,7 +274,7 @@ fn charger_mode(m: ChargerMode) -> String {
     }
 }
 
-fn zone_chip(z: &ZoneStatus) -> ZoneChip {
+fn zone_chip((d, z): (&DeviceStatus, &FloorStatus)) -> ZoneChip {
     let state = if z.shed {
         ZoneState::Shed
     } else if z.override_until.is_some() {
@@ -286,8 +286,8 @@ fn zone_chip(z: &ZoneStatus) -> ZoneChip {
     };
     let celsius = |c: Option<Celsius>| qty(c.map(Celsius::value), 1, Celsius::UNIT);
     ZoneChip {
-        id: z.id.to_string(),
-        name: z.name.clone(),
+        id: d.id.to_string(),
+        name: d.name.clone(),
         state,
         setpoint: celsius(z.reported),
         base: (z.base != z.reported && z.base.is_some())
@@ -300,7 +300,7 @@ fn zone_chip(z: &ZoneStatus) -> ZoneChip {
 #[cfg(test)]
 mod tests {
     use energybrain_core::charger::ChargerReading;
-    use energybrain_core::ids::ZoneId;
+    use energybrain_core::io::fixtures;
     use energybrain_core::mode::Mode;
     use energybrain_core::peaks::{HourLimit, LimitBasis};
     use energybrain_core::tariff::TierIndex;
@@ -318,10 +318,8 @@ mod tests {
         TimeZone::get("Europe/Oslo").unwrap()
     }
 
-    fn zone(id: &str) -> ZoneStatus {
-        ZoneStatus {
-            id: ZoneId::new(id).unwrap(),
-            name: id.to_owned(),
+    fn zone() -> FloorStatus {
+        FloorStatus {
             base: Some(Celsius::new(26.5)),
             reported: Some(Celsius::new(26.5)),
             decision: Some(Celsius::new(26.5)),
@@ -355,21 +353,21 @@ mod tests {
     }
 
     pub(crate) fn status() -> Status {
-        let shed = ZoneStatus {
+        let shed = FloorStatus {
             shed: true,
             reported: Some(Celsius::new(22.5)),
             decision: Some(Celsius::new(22.5)),
             power: Some(Kw::new(1.4)),
-            ..zone("bathroom")
+            ..zone()
         };
-        let heating = ZoneStatus {
+        let heating = FloorStatus {
             power: Some(Kw::new(0.6)),
             shed_allowed: false,
-            ..zone("laundry")
+            ..zone()
         };
-        let overridden = ZoneStatus {
+        let overridden = FloorStatus {
             override_until: Some(ts("2026-11-15T19:00:00Z")),
-            ..zone("hallway")
+            ..zone()
         };
         Status {
             at: ts("2026-11-15T17:20:00Z"),
@@ -394,8 +392,16 @@ mod tests {
                 to: Some(Kw::new(5.0)),
                 price: Kr::new(233.0),
             },
-            zones: vec![shed, heating, overridden, zone("basement")],
-            charger: Some(charger(Some(ChargerTarget::Limit(Ampere::new(10.0))))),
+            devices: vec![
+                fixtures::floor("bathroom", shed),
+                fixtures::floor("laundry", heating),
+                fixtures::floor("hallway", overridden),
+                fixtures::floor("basement", zone()),
+                fixtures::charger(
+                    "car",
+                    charger(Some(ChargerTarget::Limit(Ampere::new(10.0)))),
+                ),
+            ],
         }
     }
 
@@ -442,7 +448,8 @@ mod tests {
         s.freshness = Freshness::NoData;
         assert_eq!(tiles(&s)[2].detail.as_deref(), Some("meter no data"));
         // Without a charger there is no EV tile.
-        s.charger = None;
+        s.devices
+            .retain(|d| d.shed_state().is_some_and(|_| d.id.as_str() != "car"));
         assert_eq!(
             tiles(&s).iter().map(|t| t.key.as_str()).collect::<Vec<_>>(),
             ["Mode", "Guard", "Power", "Month"]

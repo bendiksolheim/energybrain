@@ -190,9 +190,10 @@ async fn the_link_polls_backs_off_writes_and_stops_with_the_engine() {
     };
     let link = Link::with_timing(cfg, timing).unwrap();
     let task = tokio::spawn(link.run(clock, in_tx, w_rx));
-    let Some(Input::Charger(r)) = in_rx.recv().await else {
+    let Some(Input::Charger { device, reading: r }) = in_rx.recv().await else {
         panic!("expected a reading")
     };
+    assert_eq!(device.as_str(), "car");
     assert_eq!(r.at, at());
     assert_eq!(fake.lock().unwrap().polls, 2);
 

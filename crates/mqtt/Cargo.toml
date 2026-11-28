@@ -20,6 +20,7 @@ tokio = { version = "1.54.1", features = ["rt", "macros", "time", "sync"] }
 workspace = true
 
 [dev-dependencies]
+energybrain-core = { path = "../core", features = ["test-support"] }
 rumqttd = { version = "0.20.0", default-features = false }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 toml = "1.2.1"

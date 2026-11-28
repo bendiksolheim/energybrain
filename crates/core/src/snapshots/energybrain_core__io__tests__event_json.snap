@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/io.rs
-assertion_line: 558
+assertion_line: 753
 expression: json(&events)
 ---
 [
@@ -11,7 +11,7 @@ expression: json(&events)
       "type": "guard",
       "event": {
         "type": "shed",
-        "zone": "bathroom",
+        "device": "bathroom",
         "load": {
           "value": 1.5,
           "unit": "kW"
@@ -34,7 +34,7 @@ expression: json(&events)
       "type": "guard",
       "event": {
         "type": "release",
-        "zone": "bathroom",
+        "device": "bathroom",
         "reason": "below_limit"
       }
     }
@@ -66,7 +66,7 @@ expression: json(&events)
     "mode": "active",
     "kind": {
       "type": "override",
-      "zone": "bathroom",
+      "device": "bathroom",
       "setpoint": {
         "value": 27.0,
         "unit": "°C"
@@ -79,7 +79,7 @@ expression: json(&events)
     "mode": "active",
     "kind": {
       "type": "override_expired",
-      "zone": "bathroom"
+      "device": "bathroom"
     }
   },
   {
@@ -89,6 +89,7 @@ expression: json(&events)
       "type": "guard",
       "event": {
         "type": "charger_limit",
+        "device": "car",
         "current": {
           "value": 9.0,
           "unit": "A"
@@ -115,6 +116,7 @@ expression: json(&events)
       "type": "guard",
       "event": {
         "type": "charger_release",
+        "device": "car",
         "reason": "car_disconnected"
       }
     }
@@ -124,6 +126,7 @@ expression: json(&events)
     "mode": "active",
     "kind": {
       "type": "charger_override",
+      "device": "car",
       "current": {
         "value": 8.0,
         "unit": "A"

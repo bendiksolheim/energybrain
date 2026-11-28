@@ -1,6 +1,6 @@
 //! The running link: polls the charger every `poll_interval` and sends the engine's writes.
 //!
-//! Readings go to the engine as [`Input::Charger`]. A failed poll is retried with
+//! Readings go to the engine as [`Input::Charger`], with the charger's device id. A failed poll is retried with
 //! exponential backoff (30 s up to 10 min, at least the server's `Retry-After`); the engine
 //! sees the charger go stale meanwhile and sheds only floors. A failed or rejected write is
 //! only logged: the engine's actuator retries a write that a later poll doesn't confirm.
@@ -11,6 +11,7 @@ use std::time::Duration;
 use energybrain_config::EaseeConfig;
 use energybrain_core::charger::ChargerWrite;
 use energybrain_core::clock::Clock;
+use energybrain_core::ids::DeviceId;
 use energybrain_core::io::Input;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
@@ -44,6 +45,7 @@ impl Timing {
 #[derive(Debug)]
 pub struct Link {
     client: Client,
+    device: DeviceId,
     timing: Timing,
 }
 
@@ -57,6 +59,7 @@ impl Link {
     /// A link with explicit timing (tests, the simulator).
     pub fn with_timing(cfg: EaseeConfig, timing: Timing) -> Result<Self, Error> {
         Ok(Self {
+            device: cfg.device.clone(),
             client: Client::new(cfg)?,
             timing,
         })
@@ -79,7 +82,8 @@ impl Link {
                         Ok(reading) => {
                             backoff.reset();
                             next_poll = Instant::now() + self.timing.poll_interval;
-                            if inputs.send(Input::Charger(reading)).await.is_err() {
+                            let device = self.device.clone();
+                            if inputs.send(Input::Charger { device, reading }).await.is_err() {
                                 return;
                             }
                         }

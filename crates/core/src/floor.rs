@@ -1,16 +1,17 @@
-//! Floor-heating zones: configuration plus what we have learned about each one.
+//! Floors (the `floor` kind): a heating thermostat whose setpoint we can read and write,
+//! optionally with power and energy readings. Configuration plus what we have learned.
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::ids::ZoneId;
+use crate::ids::DeviceId;
 use crate::time::HourStart;
 use crate::units::{Celsius, CelsiusDelta, Kw, Kwh};
 
-/// Static configuration of one zone.
+/// Static configuration of one floor.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ZoneConfig {
+pub struct FloorConfig {
     /// Identifier, used in topics and storage.
-    pub id: ZoneId,
+    pub id: DeviceId,
     /// Human-readable name.
     pub name: String,
     /// Shed order: **lower numbers shed first** and are restored last.
@@ -25,11 +26,13 @@ pub struct ZoneConfig {
     pub shed_allowed: bool,
     /// Load estimate before anything has been measured or learned.
     pub nominal_kw: Kw,
+    /// Tuning.
+    pub settings: FloorSettings,
 }
 
-/// Settings shared by all zones.
+/// A floor's tuning (each floor has its own; the defaults suit a Heatit Z-TRM3).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ZoneSettings {
+pub struct FloorSettings {
     /// A report within this distance of our last write is an echo of it.
     pub echo_tolerance: CelsiusDelta,
     /// How long a manual override keeps a zone out of shedding.
@@ -38,15 +41,27 @@ pub struct ZoneSettings {
     pub heating_threshold: Kw,
     /// Weight of a new power report in the learned heating power (0–1).
     pub learn_rate: f64,
+    /// Stays shed at least this long (unless it stops being sheddable).
+    pub min_shed_duration: SignedDuration,
+    /// How long a fresh shed is credited before the meter is trusted to show it.
+    pub settle: SignedDuration,
+    /// Setpoint differences up to this are not worth a write.
+    pub deadband: CelsiusDelta,
+    /// Minimum time between non-restore writes.
+    pub min_interval: SignedDuration,
 }
 
-impl Default for ZoneSettings {
+impl Default for FloorSettings {
     fn default() -> Self {
         Self {
             echo_tolerance: CelsiusDelta::new(0.25),
             override_duration: SignedDuration::from_hours(2),
             heating_threshold: Kw::new(0.05),
             learn_rate: 0.2,
+            min_shed_duration: SignedDuration::from_mins(5),
+            settle: SignedDuration::from_secs(90),
+            deadband: CelsiusDelta::new(0.25),
+            min_interval: SignedDuration::from_secs(60),
         }
     }
 }
@@ -71,11 +86,11 @@ pub enum SetpointReport {
     Override(Override),
 }
 
-/// A zone and everything known about it at runtime.
+/// A floor and everything known about it at runtime.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Zone {
+pub struct Floor {
     /// Static configuration.
-    pub config: ZoneConfig,
+    pub config: FloorConfig,
     /// The setpoint the user wants (learned from non-echo reports; persisted).
     pub base: Option<Celsius>,
     /// The thermostat's last reported setpoint.
@@ -98,9 +113,9 @@ pub struct Zone {
     energy_mark: Option<(HourStart, Kwh)>,
 }
 
-impl Zone {
-    /// A zone with nothing learned yet.
-    pub fn new(config: ZoneConfig) -> Self {
+impl Floor {
+    /// A floor with nothing learned yet.
+    pub fn new(config: FloorConfig) -> Self {
         Self {
             config,
             base: None,
@@ -116,8 +131,8 @@ impl Zone {
         }
     }
 
-    /// The zone id.
-    pub fn id(&self) -> &ZoneId {
+    /// The device id.
+    pub fn id(&self) -> &DeviceId {
         &self.config.id
     }
 
@@ -153,9 +168,9 @@ impl Zone {
     }
 
     /// Whether the last power report shows the zone heating.
-    pub fn is_drawing(&self, settings: &ZoneSettings) -> bool {
+    pub fn is_drawing(&self) -> bool {
         self.power
-            .is_some_and(|(p, _)| p > settings.heating_threshold)
+            .is_some_and(|(p, _)| p > self.config.settings.heating_threshold)
     }
 
     /// Interprets a setpoint report. `cap` is the shed cap if the zone is currently shed.
@@ -164,8 +179,8 @@ impl Zone {
         at: Timestamp,
         value: Celsius,
         cap: Option<Celsius>,
-        settings: &ZoneSettings,
     ) -> SetpointReport {
+        let settings = self.config.settings;
         self.reported = Some(value);
         self.awaiting_echo = false;
         let tol = settings.echo_tolerance;
@@ -191,7 +206,8 @@ impl Zone {
     }
 
     /// Records a power report. Returns the updated learned heating power if it changed.
-    pub fn on_power(&mut self, at: Timestamp, power: Kw, settings: &ZoneSettings) -> Option<Kw> {
+    pub fn on_power(&mut self, at: Timestamp, power: Kw) -> Option<Kw> {
+        let settings = self.config.settings;
         self.power = Some((power, at));
         if power <= settings.heating_threshold {
             return None;
@@ -229,9 +245,9 @@ pub(crate) mod tests {
         s.parse().unwrap()
     }
 
-    pub(crate) fn config(id: &str, priority: u8) -> ZoneConfig {
-        ZoneConfig {
-            id: ZoneId::new(id).unwrap(),
+    pub(crate) fn config(id: &str, priority: u8) -> FloorConfig {
+        FloorConfig {
+            id: DeviceId::new(id).unwrap(),
             name: id.to_owned(),
             priority,
             shed_delta: CelsiusDelta::new(4.0),
@@ -239,6 +255,7 @@ pub(crate) mod tests {
             max_setpoint: Celsius::new(35.0),
             shed_allowed: true,
             nominal_kw: Kw::new(1.0),
+            settings: FloorSettings::default(),
         }
     }
 
@@ -248,12 +265,11 @@ pub(crate) mod tests {
 
     #[test]
     fn first_report_is_the_base() {
-        let s = ZoneSettings::default();
-        let mut z = Zone::new(config("bathroom", 1));
+        let mut z = Floor::new(config("bathroom", 1));
         assert_eq!(z.id().as_str(), "bathroom");
         let t = ts("2026-11-15T17:00:00Z");
         assert_eq!(
-            z.on_setpoint(t, c(26.5), None, &s),
+            z.on_setpoint(t, c(26.5), None),
             SetpointReport::NewBase(c(26.5))
         );
         assert_eq!(z.base, Some(c(26.5)));
@@ -263,14 +279,13 @@ pub(crate) mod tests {
 
     #[test]
     fn echoes_never_change_the_base_however_late() {
-        let s = ZoneSettings::default();
-        let mut z = Zone::new(config("bathroom", 1));
+        let mut z = Floor::new(config("bathroom", 1));
         z.base = Some(c(26.5));
         z.last_write = Some((c(22.5), ts("2026-11-15T17:00:00Z")));
         z.awaiting_echo = true;
         // Hours later (e.g. after a restart) the shed value is still an echo.
         let late = ts("2026-11-15T23:00:00Z");
-        assert_eq!(z.on_setpoint(late, c(22.6), None, &s), SetpointReport::Echo);
+        assert_eq!(z.on_setpoint(late, c(22.6), None), SetpointReport::Echo);
         assert!(!z.awaiting_echo);
         assert_eq!(z.base, Some(c(26.5)));
         assert_eq!(z.reported, Some(c(22.6)));
@@ -278,8 +293,7 @@ pub(crate) mod tests {
 
     #[test]
     fn raising_above_the_cap_while_shed_is_an_override() {
-        let s = ZoneSettings::default();
-        let mut z = Zone::new(config("bathroom", 1));
+        let mut z = Floor::new(config("bathroom", 1));
         z.base = Some(c(26.5));
         z.last_write = Some((c(22.5), ts("2026-11-15T17:00:00Z")));
         z.last_would_write = Some((c(22.5), ts("2026-11-15T17:00:00Z")));
@@ -289,7 +303,7 @@ pub(crate) mod tests {
             until: ts("2026-11-15T19:10:00Z"),
         };
         assert_eq!(
-            z.on_setpoint(t, c(27.0), Some(c(22.5)), &s),
+            z.on_setpoint(t, c(27.0), Some(c(22.5))),
             SetpointReport::Override(o)
         );
         assert_eq!(z.base, Some(c(27.0)));
@@ -304,11 +318,10 @@ pub(crate) mod tests {
 
     #[test]
     fn lowering_while_shed_just_moves_the_base() {
-        let s = ZoneSettings::default();
-        let mut z = Zone::new(config("bathroom", 1));
+        let mut z = Floor::new(config("bathroom", 1));
         z.base = Some(c(26.5));
         z.last_write = Some((c(22.5), ts("2026-11-15T17:00:00Z")));
-        let r = z.on_setpoint(ts("2026-11-15T17:10:00Z"), c(21.0), Some(c(22.5)), &s);
+        let r = z.on_setpoint(ts("2026-11-15T17:10:00Z"), c(21.0), Some(c(22.5)));
         assert_eq!(r, SetpointReport::NewBase(c(21.0)));
         assert_eq!(z.manual, None);
         assert_eq!(z.shed_cap(), Some(c(17.0)));
@@ -316,7 +329,7 @@ pub(crate) mod tests {
 
     #[test]
     fn cap_is_clamped_to_min_setpoint() {
-        let mut z = Zone::new(config("basement", 6));
+        let mut z = Floor::new(config("basement", 6));
         z.base = Some(c(7.0));
         assert_eq!(z.shed_cap(), Some(c(5.0)));
         z.base = None;
@@ -326,7 +339,7 @@ pub(crate) mod tests {
     #[test]
     fn shed_permission() {
         let t = ts("2026-11-15T17:00:00Z");
-        let mut z = Zone::new(config("guest_1", 4));
+        let mut z = Floor::new(config("guest_1", 4));
         assert!(!z.sheddable(t), "no base yet");
         z.base = Some(c(18.0));
         assert!(z.sheddable(t));
@@ -340,37 +353,35 @@ pub(crate) mod tests {
 
     #[test]
     fn load_estimate_prefers_measurement_then_learning_then_nominal() {
-        let s = ZoneSettings::default();
-        let mut z = Zone::new(config("bathroom", 1));
+        let mut z = Floor::new(config("bathroom", 1));
         assert_eq!(z.load(), Kw::new(1.0));
         z.heating_kw = Some(Kw::new(1.8));
         assert_eq!(z.load(), Kw::new(1.8));
-        assert!(!z.is_drawing(&s));
-        z.on_power(ts("2026-11-15T17:00:00Z"), Kw::new(0.01), &s);
+        assert!(!z.is_drawing());
+        z.on_power(ts("2026-11-15T17:00:00Z"), Kw::new(0.01));
         assert_eq!(z.load(), Kw::new(0.01), "idle zone contributes nothing");
-        assert!(!z.is_drawing(&s));
+        assert!(!z.is_drawing());
     }
 
     #[test]
     fn learns_heating_power_while_heating() {
-        let s = ZoneSettings::default();
-        let mut z = Zone::new(config("laundry", 2));
+        let mut z = Floor::new(config("laundry", 2));
         let t = ts("2026-11-15T17:00:00Z");
         assert_eq!(
-            z.on_power(t, Kw::new(0.03), &s),
+            z.on_power(t, Kw::new(0.03)),
             None,
             "idle reports teach nothing"
         );
         assert_eq!(z.heating_kw, None);
-        assert_eq!(z.on_power(t, Kw::new(0.5), &s), Some(Kw::new(0.5)));
-        let learned = z.on_power(t, Kw::new(1.0), &s).unwrap();
+        assert_eq!(z.on_power(t, Kw::new(0.5)), Some(Kw::new(0.5)));
+        let learned = z.on_power(t, Kw::new(1.0)).unwrap();
         assert!((learned.value() - 0.6).abs() < 1e-12);
-        assert!(z.is_drawing(&s));
+        assert!(z.is_drawing());
     }
 
     #[test]
     fn hourly_energy_from_the_thermostat_counter() {
-        let mut z = Zone::new(config("bathroom", 1));
+        let mut z = Floor::new(config("bathroom", 1));
         assert_eq!(
             z.on_energy(ts("2026-11-15T17:00:30Z"), Kwh::new(100.0)),
             None
@@ -401,7 +412,11 @@ pub(crate) mod tests {
 
     #[test]
     fn default_settings() {
-        let s = ZoneSettings::default();
+        let s = FloorSettings::default();
+        assert_eq!(s.min_shed_duration, SignedDuration::from_mins(5));
+        assert_eq!(s.settle, SignedDuration::from_secs(90));
+        assert_eq!(s.deadband, CelsiusDelta::new(0.25));
+        assert_eq!(s.min_interval, SignedDuration::from_secs(60));
         assert_eq!(s.echo_tolerance, CelsiusDelta::new(0.25));
         assert_eq!(s.override_duration, SignedDuration::from_hours(2));
         assert_eq!(s.heating_threshold, Kw::new(0.05));

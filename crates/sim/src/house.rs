@@ -176,7 +176,7 @@ impl House {
             .floors
             .iter()
             .filter(|f| f.heating())
-            .map(|f| f.spec().topics.zone.as_str())
+            .map(|f| f.spec().topics.device.as_str())
             .collect();
         format!(
             "{} {:.2} kW = floors {:.2} + background {:.2} + heat pump {:.2} + appliances {:.2} \
@@ -276,7 +276,7 @@ impl House {
                 let i = self
                     .floors
                     .iter()
-                    .position(|f| f.spec().topics.zone.as_str() == *id)
+                    .position(|f| f.spec().topics.device.as_str() == *id)
                     .ok_or_else(|| format!("unknown zone {id:?}"))?;
                 self.floors[i].set_setpoint(Celsius::new(number(text)?));
                 out.push(self.setpoint_report(i));
@@ -464,7 +464,7 @@ impl House {
             .iter()
             .map(|f| {
                 json!({
-                    "zone": f.spec().topics.zone.as_str(),
+                    "zone": f.spec().topics.device.as_str(),
                     "temperature": Celsius::new(round(f.temperature().value(), 2)),
                     "setpoint": f.setpoint(),
                     "heating": f.heating(),
@@ -828,7 +828,7 @@ mod tests {
             h.on_message(
                 &format!(
                     "sim/zone/{}/setpoint/set",
-                    h.floors()[i].spec().topics.zone.as_str()
+                    h.floors()[i].spec().topics.device.as_str()
                 ),
                 b"5",
             )

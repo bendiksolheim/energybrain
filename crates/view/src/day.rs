@@ -350,12 +350,12 @@ fn guard_event(g: &Value, would: bool) -> (String, String, String) {
     match g["type"].as_str() {
         Some("shed") => (
             w("Would shed", "Shed"),
-            name(&g["zone"]),
+            name(&g["device"]),
             budget("load", "load"),
         ),
         Some("release") => (
             w("Would release", "Released"),
-            name(&g["zone"]),
+            name(&g["device"]),
             release_reason(&g["reason"]),
         ),
         Some("charger_limit") => {
@@ -399,14 +399,18 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
         Some("guard") => guard_event(&k["event"], e["mode"].as_str() != Some("active")),
         Some("override") => (
             "Override".to_owned(),
-            name(&k["zone"]),
+            name(&k["device"]),
             format!(
                 "{} until {}",
                 quantity(&k["setpoint"], 1),
                 time_of(clock, &k["until"])
             ),
         ),
-        Some("override_expired") => ("Override ended".to_owned(), name(&k["zone"]), String::new()),
+        Some("override_expired") => (
+            "Override ended".to_owned(),
+            name(&k["device"]),
+            String::new(),
+        ),
         Some("charger_override") => (
             "Temporary limit".to_owned(),
             "EV".to_owned(),
@@ -439,7 +443,7 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
 #[cfg(test)]
 mod tests {
     use energybrain_core::guard::{GuardEvent, ReleaseReason};
-    use energybrain_core::ids::ZoneId;
+    use energybrain_core::ids::DeviceId;
     use energybrain_core::io::ChargerSample;
     use energybrain_core::io::{Event, EventKind};
     use energybrain_core::mode::Mode;
@@ -543,16 +547,18 @@ mod tests {
 
     #[test]
     fn events_are_described() {
-        let zone = || ZoneId::new("bathroom").unwrap();
+        let zone = || DeviceId::new("bathroom").unwrap();
+        let car = || DeviceId::new("car").unwrap();
         let guard = |event| EventKind::Guard { event };
         let release = |reason| {
             guard(GuardEvent::Release {
-                zone: zone(),
+                device: zone(),
                 reason,
             })
         };
         let charger = |a: f64| {
             guard(GuardEvent::ChargerLimit {
+                device: car(),
                 current: Ampere::new(a),
                 saving: Kw::new(0.9),
                 projected: Kwh::new(5.1),
@@ -563,7 +569,7 @@ mod tests {
             row(
                 Mode::Observe,
                 guard(GuardEvent::Shed {
-                    zone: zone(),
+                    device: zone(),
                     load: Kw::new(1.4),
                     projected: Kwh::new(5.2),
                     limit: Kwh::new(4.7),
@@ -580,12 +586,14 @@ mod tests {
             row(
                 Mode::Observe,
                 guard(GuardEvent::ChargerRelease {
+                    device: car(),
                     reason: ReleaseReason::CarDisconnected,
                 }),
             ),
             row(
                 Mode::Active,
                 guard(GuardEvent::ChargerRelease {
+                    device: car(),
                     reason: ReleaseReason::ChargerUnavailable,
                 }),
             ),
@@ -600,15 +608,16 @@ mod tests {
             row(
                 Mode::Active,
                 EventKind::Override {
-                    zone: zone(),
+                    device: zone(),
                     value: Celsius::new(24.0),
                     until: ts("2026-11-15T19:05:00Z"),
                 },
             ),
-            row(Mode::Active, EventKind::OverrideExpired { zone: zone() }),
+            row(Mode::Active, EventKind::OverrideExpired { device: zone() }),
             row(
                 Mode::Active,
                 EventKind::ChargerOverride {
+                    device: car(),
                     current: Ampere::new(8.0),
                     until: ts("2026-11-15T19:05:00Z"),
                 },
