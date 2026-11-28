@@ -1,0 +1,17 @@
+---
+source: crates/core/src/scenarios.rs
+assertion_line: 1173
+expression: sim.snapshot()
+---
+11-15 17:00:00Z car plugged in
+11-15 17:00:30Z [active] shed bathroom (1.50 kW; projected 4.85 kWh > 4.70 kWh)
+11-15 17:00:30Z write bathroom 22.5 °C
+11-15 17:01:10Z [active] shed hallway (1.00 kW; projected 4.70 kWh > 4.70 kWh)
+11-15 17:01:10Z write hallway 18 °C
+11-15 17:02:40Z [active] limit charger to 12 A (saves 0.69 kW; projected 5.31 kWh, limit 4.70 kWh)
+11-15 17:02:40Z write charger 12 A for 10 min
+11-15 17:07:40Z write charger 12 A for 10 min
+11-15 17:12:40Z write charger 12 A for 10 min
+11-15 17:17:40Z write charger 12 A for 10 min
+11-15 17:22:40Z write charger 12 A for 10 min
+11-15 17:27:40Z write charger 12 A for 10 min

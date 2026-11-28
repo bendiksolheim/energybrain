@@ -1113,3 +1113,107 @@ fn s22_restart_keeps_and_leaving_active_releases_the_charger_limit() {
     );
     insta::assert_snapshot!(sim.snapshot());
 }
+
+// ---- one priority order across kinds (PLAN.md §11, D2) ----
+
+/// Index of the first output matching `f`.
+fn first(sim: &Sim, f: impl Fn(&Output) -> bool) -> Option<usize> {
+    sim.outputs.iter().position(|(_, o)| f(o))
+}
+
+/// Index of the last output matching `f`.
+fn last(sim: &Sim, f: impl Fn(&Output) -> bool) -> Option<usize> {
+    sim.outputs.iter().rposition(|(_, o)| f(o))
+}
+
+fn guard_event(o: &Output) -> Option<&GuardEvent> {
+    let Output::PersistEvent(crate::io::Event {
+        kind: EventKind::Guard { event },
+        ..
+    }) = o
+    else {
+        return None;
+    };
+    Some(event)
+}
+
+fn shed_of(device: &'static str) -> impl Fn(&Output) -> bool {
+    move |o| matches!(guard_event(o), Some(GuardEvent::Shed { device: d, .. }) if d.as_str() == device)
+}
+
+fn release_of(device: &'static str) -> impl Fn(&Output) -> bool {
+    move |o| matches!(guard_event(o), Some(GuardEvent::Release { device: d, .. }) if d.as_str() == device)
+}
+
+fn charger_released(o: &Output) -> bool {
+    matches!(guard_event(o), Some(GuardEvent::ChargerRelease { .. }))
+}
+
+/// The car charging at 15 A on a cold evening, at `priority` in the shed order, with `extra`
+/// kW of other loads.
+fn car_at(priority: u8, extra: f64, minutes: i64) -> Sim {
+    let cfg = ChargerConfig {
+        priority,
+        ..ChargerConfig::default()
+    };
+    let mut sim = Sim::with_charger("2026-11-15T17:00:00Z", Mode::Active, cfg);
+    sim.background += extra;
+    sim.plug_in();
+    sim.run(mins(minutes));
+    sim
+}
+
+/// The car after bathroom (1) and hallway (3): both floors are shed before its current is
+/// touched, and nothing after it is.
+#[test]
+fn s23_two_floors_go_before_the_car() {
+    let sim = car_at(4, 0.0, 30);
+    let bathroom = first(&sim, shed_of("bathroom")).unwrap();
+    let hallway = first(&sim, shed_of("hallway")).unwrap();
+    let car = first(&sim, is_charger_limit).unwrap();
+    assert!(bathroom < car && hallway < car, "{}", sim.snapshot());
+    assert_eq!(first(&sim, shed_of("basement")), None);
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+/// The car last, with the oven on: every floor that draws is shed first, and the car is
+/// limited only for what they can't cover.
+#[test]
+fn s24_the_car_last() {
+    let sim = car_at(7, 1.5, 30);
+    let car = first(&sim, is_charger_limit).unwrap();
+    for floor in ["bathroom", "hallway", "basement"] {
+        assert!(first(&sim, shed_of(floor)).unwrap() < car, "{floor}");
+    }
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+/// The car after bathroom, both held while the oven is on. Once there is room again the car,
+/// only partly limited, comes back step by step and is released before bathroom (earlier in
+/// the order) is restored.
+#[test]
+fn s25_a_partly_limited_car_is_restored_before_earlier_devices() {
+    let cfg = ChargerConfig {
+        priority: 2,
+        ..ChargerConfig::default()
+    };
+    let mut sim = Sim::with_charger("2026-11-15T17:00:00Z", Mode::Active, cfg);
+    sim.background = 0.2;
+    for f in &mut sim.floors {
+        f.needs_heat = f.id.as_str() == "bathroom";
+    }
+    sim.report_thermostats();
+    sim.plug_in();
+    sim.run(mins(10));
+    sim.background += 1.5;
+    sim.run(mins(15));
+    assert!(sim.last_status().floors().any(|(_, z)| z.shed));
+    let limited = charger_limit(&sim).unwrap();
+    assert!((6.0..15.0).contains(&limited), "{limited}");
+    sim.background -= 1.5;
+    sim.run(mins(35));
+    let released = first(&sim, charger_released).unwrap();
+    let bathroom = last(&sim, release_of("bathroom")).unwrap();
+    assert!(released < bathroom, "{}", sim.snapshot());
+    insta::assert_snapshot!(sim.snapshot());
+}

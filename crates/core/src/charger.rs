@@ -14,7 +14,9 @@
 use jiff::{SignedDuration, Timestamp};
 
 use crate::energy::Freshness;
+use crate::guard::{GuardEvent, ReleaseReason};
 use crate::ids::DeviceId;
+use crate::ladder::{Down, Hold, Moment, Shed, Step, Up};
 use crate::mode::Mode;
 use crate::units::{Ampere, Kw, Kwh, Volt};
 
@@ -475,6 +477,215 @@ impl Charger {
             shed_allowed: self.shed_allowed(),
             override_until: self.active_override(now).map(|o| o.until),
         }
+    }
+}
+
+/// A car drawing at most this much above its limit is taken to have followed it.
+const EFFECT_TOLERANCE: Kw = Kw::new(0.3);
+
+/// The charger's ladder (PLAN.md §11): whole amps down to `min_current`, then a pause if
+/// allowed. See [`crate::ladder`].
+impl Charger {
+    /// A limited charger is let go when limiting is no longer allowed, the car is unplugged
+    /// (which clears the limit by itself), or the charger can't be reached. Right after a
+    /// restart, before the first poll, our limit is kept while it is still in force.
+    pub(crate) fn drop_reason(&self, now: Timestamp) -> Option<ReleaseReason> {
+        let Some(r) = self.reading else {
+            let in_force = self.last_write.is_some_and(|w| w.until > now);
+            return (!in_force).then_some(ReleaseReason::ChargerUnavailable);
+        };
+        if !self.sheddable(now) {
+            Some(ReleaseReason::NotSheddable)
+        } else if !r.mode.car_connected() {
+            Some(ReleaseReason::CarDisconnected)
+        } else if !self.available(now) {
+            Some(ReleaseReason::ChargerUnavailable)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the car's draw already follows `target`: a poll after the change shows it at
+    /// or below what the limit allows.
+    fn effective(&self, r: &ChargerReading, changed: Timestamp, target: ChargerTarget) -> bool {
+        r.at > changed && r.power <= self.power_at(target.current()) + EFFECT_TOLERANCE
+    }
+
+    /// How much more the car draws than `target` allows (what the meter still shows of it).
+    fn over_limit(&self, r: &ChargerReading, target: ChargerTarget) -> Kw {
+        (r.power - self.power_at(target.current())).max(Kw::ZERO)
+    }
+
+    /// What the car would draw without the limit. While it draws what the limit allows, the
+    /// limit holds it back and its wish is unknown: assume as much as the ceiling allows.
+    /// Otherwise its own draw shows it: more than the limit (the change hasn't shown yet, or
+    /// observe mode), or less (it takes less than it is offered, e.g. nearly full).
+    fn demand(&self, r: &ChargerReading, changed: Timestamp, target: ChargerTarget) -> Kw {
+        let allowed = self.power_at(target.current());
+        if self.effective(r, changed, target) && r.power + EFFECT_TOLERANCE >= allowed {
+            self.power_at(self.ceiling())
+        } else {
+            r.power
+        }
+    }
+
+    /// While the car still draws more than its limit allows (observe mode, or before the
+    /// next poll shows the change), the whole saving to the end of the hour is credited;
+    /// once it shows, only the last change's step, for `settle`.
+    pub(crate) fn credit(
+        &self,
+        shed: &Shed,
+        (target, step): (ChargerTarget, Kw),
+        at: &Moment,
+    ) -> Kwh {
+        let Some(r) = self.reading else {
+            return Kwh::ZERO;
+        };
+        if !self.effective(&r, shed.changed, target) {
+            self.over_limit(&r, target) * at.from(shed.changed)
+        } else if at.now.duration_since(shed.changed) < self.config.settle {
+            step.for_one_hour() * at.remaining()
+        } else {
+            Kwh::ZERO
+        }
+    }
+
+    /// What the limit saved since its last change if the meter never saw it (the car still
+    /// draws more than the limit allows).
+    pub(crate) fn unseen(&self, shed: &Shed, (target, _): (ChargerTarget, Kw), at: &Moment) -> Kwh {
+        self.reading
+            .filter(|r| !self.effective(r, shed.changed, target))
+            .map_or(Kwh::ZERO, |r| {
+                self.over_limit(&r, target) * at.since(shed.changed)
+            })
+    }
+
+    /// Lowers the limit to what `excess` needs (whole amps, down to `min_current`, or a
+    /// pause if allowed and fewer than `max_pauses_per_hour` happened), at most once per
+    /// `min_change_interval`. The cover is what the charger saves by the end of the hour at
+    /// its floor, counted even while a change has to wait.
+    pub(crate) fn down(
+        &self,
+        held: Option<(&Shed, (ChargerTarget, Kw))>,
+        at: &Moment,
+        excess: Kwh,
+        pauses: u8,
+    ) -> Down {
+        let now = at.now;
+        let Some(r) = self.reading else {
+            return Down::NOTHING;
+        };
+        let charging = held.is_some()
+            || (r.mode == ChargerMode::Charging && r.power > self.config.charging_threshold);
+        if !(charging && self.available(now) && self.sheddable(now)) {
+            return Down::NOTHING;
+        }
+        let level = held.map_or(self.ceiling(), |(_, (t, _))| t.current());
+        let est = r.power.min(self.power_at(level));
+        let pause_ok = self.config.pause_allowed
+            && (pauses < self.config.max_pauses_per_hour || level == Ampere::ZERO);
+        let floor = if pause_ok {
+            Ampere::ZERO
+        } else {
+            self.config.min_current
+        };
+        let saving_at = |current: Ampere| est - est.min(self.power_at(current));
+        let left = at.left();
+        let cover = saving_at(floor) * left;
+        let may_change = held
+            .is_none_or(|(s, _)| now.duration_since(s.changed) >= self.config.min_change_interval);
+        if !may_change || cover <= Kwh::ZERO || excess <= Kwh::ZERO {
+            return Down { cover, step: None };
+        }
+        let need = excess / left;
+        let amps = Ampere::new(((est - need) / self.config.voltage).value().floor());
+        let target = if amps >= self.config.min_current {
+            ChargerTarget::Limit(amps)
+        } else if pause_ok {
+            ChargerTarget::Pause
+        } else {
+            ChargerTarget::Limit(self.config.min_current)
+        };
+        // Always lower than `level`: a positive `cover` means the car draws more than the
+        // floor allows, so the floor is below `level`, and `amps` (rounded down from less than
+        // the car draws) is too.
+        let saving = saving_at(target.current());
+        Down {
+            cover,
+            step: Some(Step {
+                hold: Hold::Charger {
+                    target,
+                    step: saving,
+                },
+                event: GuardEvent::ChargerLimit {
+                    device: self.id().clone(),
+                    current: target.current(),
+                    saving,
+                    projected: at.projected,
+                    limit: at.limit,
+                },
+            }),
+        }
+    }
+
+    /// Raises the limit by at most `max_raise_step` amps, as far as `room` allows, once
+    /// `min_change_interval` (after a pause: `min_pause`) has passed; reaching the ceiling
+    /// releases it.
+    pub(crate) fn up(
+        &self,
+        shed: &Shed,
+        (target, _): (ChargerTarget, Kw),
+        at: &Moment,
+        room: Kwh,
+    ) -> Up {
+        let Some(r) = self.reading else {
+            return Up::Wait;
+        };
+        let paused = target == ChargerTarget::Pause;
+        let wait = if paused {
+            self.config.min_pause.max(self.config.min_change_interval)
+        } else {
+            self.config.min_change_interval
+        };
+        if at.now.duration_since(shed.changed) < wait {
+            return Up::Wait;
+        }
+        let left = at.left();
+        let ceiling = self.ceiling();
+        let draw = |current: Ampere| {
+            self.demand(&r, shed.changed, target)
+                .min(self.power_at(current))
+        };
+        let est = draw(target.current());
+        let from = if paused {
+            self.config.min_current.value() - 1.0
+        } else {
+            target.current().value()
+        };
+        let Some(next) = (1..=self.config.max_raise_step)
+            .rev()
+            .map(|k| Ampere::new((from + f64::from(k)).min(ceiling.value())))
+            .find(|&l| (draw(l) - est) * left < room)
+        else {
+            return Up::Wait;
+        };
+        if next >= ceiling {
+            return Up::Release;
+        }
+        let step = est - draw(next);
+        Up::To(Step {
+            hold: Hold::Charger {
+                target: ChargerTarget::Limit(next),
+                step,
+            },
+            event: GuardEvent::ChargerLimit {
+                device: self.id().clone(),
+                current: next,
+                saving: step,
+                projected: at.projected,
+                limit: at.limit,
+            },
+        })
     }
 }
 

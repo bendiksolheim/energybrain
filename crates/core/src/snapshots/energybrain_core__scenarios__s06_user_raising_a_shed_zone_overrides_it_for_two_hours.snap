@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/scenarios.rs
-assertion_line: 466
+assertion_line: 681
 expression: sim.snapshot()
 ---
 11-15 17:20:20Z [active] shed bathroom (1.50 kW; projected 4.87 kWh > 4.70 kWh)
@@ -17,3 +17,5 @@ expression: sim.snapshot()
 11-15 19:25:00Z [active] override expired bathroom
 11-15 19:25:00Z [active] shed bathroom (1.50 kW; projected 5.05 kWh > 4.75 kWh)
 11-15 19:25:00Z write bathroom 23 °C
+11-15 19:25:20Z [active] release basement (BelowLimit)
+11-15 19:25:20Z write basement 15 °C

@@ -1,50 +1,44 @@
-//! The peak guard: decides which zones to shed so the running hour stays under the limit.
+//! The peak guard: decides which devices to shed so the running hour stays under the limit.
 //!
-//! Each evaluation:
-//! 1. Zones that may no longer be shed (switched off in HomeKit, user override, guard off)
-//!    are released immediately.
-//! 2. With a stale meter nothing new is shed and shed zones are released one per stagger.
-//! 3. The projection is reduced by a **credit** for shed zones whose reduction the meter
-//!    cannot show: a zone still drawing power (always the case in observe mode, where nothing
-//!    is really written) is credited its whole saving since it was shed, `load × (hour end −
-//!    shed time)`; a zone that really switched off is credited `load × remaining` until
-//!    `settle` has passed (the meter's moving average needs time to fall). Without this the
-//!    guard would keep shedding more zones.
-//! 4. Above the limit, eligible zones are shed in priority order (**lower number first**)
-//!    until their expected reduction `load × remaining_fraction` covers the excess. If even
-//!    all of them cannot, they are all shed and `LimitUnreachable` is reported.
-//! 5. Below the limit, the most recently shed zone is released once it has been shed for
-//!    `min_shed_duration`, the projection *with it back on* stays below
-//!    `limit − release_margin`, and `restore_stagger` has passed since the last release.
-//!
-//! The EV charger (PLAN.md §9) comes before the floors. Above the limit its current is
-//! lowered to what the excess needs (whole amps, down to `min_current`, or a pause if
-//! allowed), at most once per `min_change_interval`; floors are shed only for what the
-//! charger can't cover even at its floor. It is raised again only once no floor is shed, by
-//! at most `max_raise_step` amps at a time, and released when it reaches the ceiling. Its
-//! credit works like a zone's: while the car still draws more than its limit allows (observe
-//! mode, or before the next poll shows the change), the whole saving to the end of the hour
-//! is credited; once it shows, only for `settle`.
+//! It is written once, over the [ladder](crate::ladder) every sheddable kind offers. Each
+//! evaluation:
+//! 1. Devices that may no longer be shed (switched off in HomeKit, user override, car
+//!    unplugged, charger unreachable, guard off) are let go at once.
+//! 2. With a stale meter nothing new is shed, and held devices are let go one per stagger,
+//!    last in the shed order first.
+//! 3. The projection is reduced by each held device's **credit** for what the meter can't
+//!    show yet (see the kinds), plus what devices released while still drawing saved this
+//!    hour (**banked**: the meter never saw it). Without this the guard would keep shedding.
+//! 4. Above the limit, devices go down their ladders in **one priority order** (lower number
+//!    first, ties in id order). A device goes all the way down its own ladder before the
+//!    next is touched: what the bottom of its ladder saves counts against the excess even
+//!    while it may not change yet. If even every device's bottom can't cover the excess,
+//!    `LimitUnreachable` is reported.
+//! 5. Below the limit, the device last in the order steps up when it may and the projection
+//!    with its extra load stays below `limit − release_margin`, at most one step per
+//!    `restore_stagger`. A partly shed device is fully restored before anything earlier in
+//!    the order comes back.
 
 use std::collections::BTreeMap;
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::charger::{Charger, ChargerMode, ChargerReading, ChargerTarget};
+use crate::charger::ChargerTarget;
 use crate::device::Device;
 use crate::energy::{Freshness, MeterSnapshot};
-use crate::floor::Floor;
 use crate::ids::DeviceId;
+pub use crate::ladder::Shed;
+use crate::ladder::{Hold, Lever, Moment, Up};
 use crate::peaks::HourLimit;
 use crate::time::HourStart;
 use crate::units::{Ampere, Kw, Kwh};
 
-/// Guard tuning.
+/// Guard tuning (hour-wide; each device has its own settings).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GuardConfig {
-    /// Hysteresis: release only below `limit − release_margin`.
+    /// Hysteresis: step up only below `limit − release_margin`.
     pub release_margin: Kwh,
-    /// At most one staggered release per this interval.
+    /// At most one step up per this interval.
     pub restore_stagger: SignedDuration,
 }
 
@@ -57,39 +51,6 @@ impl Default for GuardConfig {
     }
 }
 
-/// A zone the guard has shed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Shed {
-    /// The floor.
-    pub device: DeviceId,
-    /// When it was shed.
-    pub since: Timestamp,
-    /// Its load estimate when shed; the expected reduction and comeback load.
-    pub load: Kw,
-    /// Why it was shed.
-    pub reason: String,
-}
-
-/// A car drawing at most this much above its limit is taken to have followed it.
-const EFFECT_TOLERANCE: Kw = Kw::new(0.3);
-
-/// The charger while the guard limits it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChargerShed {
-    /// The charger.
-    pub device: DeviceId,
-    /// The limit in force.
-    pub target: ChargerTarget,
-    /// When the guard first limited it.
-    pub since: Timestamp,
-    /// When the limit last changed.
-    pub changed: Timestamp,
-    /// The drop in the car's draw expected from the last change (negative for a raise).
-    pub step: Kw,
-    /// Why.
-    pub reason: String,
-}
-
 /// The guard's overall state, for status and HomeKit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,9 +58,9 @@ pub enum GuardStatus {
     /// Nothing shed.
     #[default]
     Idle,
-    /// Some zones shed, limit reachable.
+    /// Some devices shed, limit reachable.
     Shedding,
-    /// Shedding every eligible zone is not enough this hour.
+    /// Shedding every eligible device is not enough this hour.
     LimitUnreachable,
     /// No fresh meter data; not shedding.
     MeterStale,
@@ -134,7 +95,7 @@ impl GuardStatus {
     }
 }
 
-/// Why a zone was released.
+/// Why a device was released.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseReason {
@@ -142,7 +103,7 @@ pub enum ReleaseReason {
     BelowLimit,
     /// No fresh meter data.
     MeterStale,
-    /// Shedding was switched off for the zone, or the user overrode it.
+    /// Shedding was switched off for the device, or the user overrode it.
     NotSheddable,
     /// The guard was turned off.
     GuardOff,
@@ -174,7 +135,7 @@ pub enum GuardEvent {
         /// Why.
         reason: ReleaseReason,
     },
-    /// The charger's limit was set or changed (0 A is a pause).
+    /// A charger's limit was set or changed (0 A is a pause).
     ChargerLimit {
         /// The charger.
         device: DeviceId,
@@ -187,14 +148,14 @@ pub enum GuardEvent {
         /// Effective limit.
         limit: Kwh,
     },
-    /// The charger's limit was removed.
+    /// A charger's limit was removed.
     ChargerRelease {
         /// The charger.
         device: DeviceId,
         /// Why.
         reason: ReleaseReason,
     },
-    /// Even shedding every eligible zone cannot meet the limit.
+    /// Even shedding every eligible device cannot meet the limit.
     LimitUnreachable {
         /// Projection (after credits).
         projected: Kwh,
@@ -221,42 +182,63 @@ pub struct GuardInput<'a> {
 }
 
 impl<'a> GuardInput<'a> {
-    fn floor(&self, id: &DeviceId) -> Option<&'a Floor> {
-        self.devices.get(id).and_then(Device::as_floor)
+    fn lever(&self, id: &DeviceId) -> Option<Lever<'a>> {
+        self.devices.get(id).and_then(Lever::of)
     }
 
-    fn floors(&self) -> impl Iterator<Item = &'a Floor> {
-        self.devices.values().filter_map(Device::as_floor)
-    }
-
-    /// The first charger (the guard handles one; PLAN.md §11 D2 generalises it).
-    fn charger(&self) -> Option<&'a Charger> {
-        self.devices.values().find_map(Device::as_charger)
+    /// Every sheddable device, in shed order.
+    fn levers(&self) -> Vec<Lever<'a>> {
+        let mut all: Vec<Lever<'a>> = self.devices.values().filter_map(Lever::of).collect();
+        all.sort_by_key(|l| l.order());
+        all
     }
 }
 
 /// The guard's mutable state. Owned by the engine.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GuardState {
-    /// Shed zones, in the order they were shed.
+    /// Held devices, in the order they were first shed.
     pub shed: Vec<Shed>,
-    /// When the last staggered release happened.
+    /// When the last staggered step up happened.
     pub last_release: Option<Timestamp>,
     /// Overall status after the last evaluation.
     pub status: GuardStatus,
-    /// Savings of zones released while still drawing (observe mode), for the hour they
-    /// belong to. The meter never saw them, so they stay credited until the hour ends.
+    /// Savings of devices released (or changed) while the meter didn't show them (observe
+    /// mode), for the hour they belong to. They stay credited until the hour ends.
     pub banked: Option<(HourStart, Kwh)>,
-    /// The charger, while limited.
-    pub charger: Option<ChargerShed>,
-    /// Pauses of the charger in an hour.
-    pub pauses: Option<(HourStart, u8)>,
+    /// How often each device was taken to zero (a charger's pause) in an hour.
+    pub pauses: BTreeMap<DeviceId, (HourStart, u8)>,
 }
 
 impl GuardState {
-    /// Whether `zone` is currently shed.
-    pub fn is_shed(&self, zone: &DeviceId) -> bool {
-        self.shed.iter().any(|s| &s.device == zone)
+    /// Whether `device` is currently held as a floor (at its shed cap).
+    pub fn is_shed(&self, device: &DeviceId) -> bool {
+        self.hold(device).is_some_and(|h| h.floor().is_some())
+    }
+
+    /// How `device` is held, if it is.
+    pub fn hold(&self, device: &DeviceId) -> Option<Hold> {
+        self.find(device).map(|s| s.hold)
+    }
+
+    /// The limit the guard holds a charger at, if it does.
+    pub fn charger_target(&self, device: &DeviceId) -> Option<ChargerTarget> {
+        self.hold(device)
+            .and_then(Hold::charger)
+            .map(|(target, _)| target)
+    }
+
+    /// The hold on `device` and why, if any.
+    pub fn find(&self, device: &DeviceId) -> Option<&Shed> {
+        self.shed.iter().find(|s| &s.device == device)
+    }
+
+    /// Lets go of every held device (in shed order), returning the events.
+    pub fn release_all(&mut self, reason: ReleaseReason) -> Vec<GuardEvent> {
+        std::mem::take(&mut self.shed)
+            .into_iter()
+            .map(|s| s.hold.released(s.device, reason))
+            .collect()
     }
 
     /// Re-evaluates the guard and returns what changed.
@@ -267,29 +249,34 @@ impl GuardState {
         if self.banked.is_some_and(|(h, _)| h != hour) {
             self.banked = None;
         }
-
-        let reason = if input.enabled {
-            ReleaseReason::NotSheddable
-        } else {
-            ReleaseReason::GuardOff
+        let limit = input.limit.effective;
+        let at = |projected| Moment {
+            now,
+            hour,
+            projected,
+            limit,
         };
-        let (keep, dropped): (Vec<Shed>, Vec<Shed>) =
-            std::mem::take(&mut self.shed).into_iter().partition(|s| {
-                input.enabled && input.floor(&s.device).is_some_and(|z| z.sheddable(now))
-            });
+
+        let raw = input.meter.projected.unwrap_or(Kwh::ZERO);
+        let mut keep = Vec::new();
+        for s in std::mem::take(&mut self.shed) {
+            let reason = if input.enabled {
+                match input.lever(&s.device).filter(|l| l.holds(&s)) {
+                    Some(l) => l.drop_reason(now),
+                    None => Some(ReleaseReason::NotSheddable),
+                }
+            } else {
+                Some(ReleaseReason::GuardOff)
+            };
+            match reason {
+                Some(reason) => {
+                    self.bank(input.lever(&s.device), &s, &at(raw));
+                    events.push(s.hold.released(s.device, reason));
+                }
+                None => keep.push(s),
+            }
+        }
         self.shed = keep;
-        for s in dropped {
-            self.bank(input, &s);
-            events.push(GuardEvent::Release {
-                device: s.device,
-                reason,
-            });
-        }
-        if self.charger.is_some()
-            && let Some(reason) = Self::charger_drop(input, reason)
-        {
-            self.release_charger(input, reason, &mut events);
-        }
         if !input.enabled {
             self.status = GuardStatus::Disabled;
             return events;
@@ -297,49 +284,28 @@ impl GuardState {
 
         let (Freshness::Fresh, Some(raw)) = (input.meter.freshness, input.meter.projected) else {
             self.status = GuardStatus::MeterStale;
-            self.release_staggered(cfg, input, ReleaseReason::MeterStale, &mut events);
+            if self.staggered(cfg, now)
+                && let Some((i, _)) = self.last_held(input)
+            {
+                self.release(input, i, ReleaseReason::MeterStale, &at(raw), &mut events);
+            }
             return events;
         };
 
-        let remaining = hour.remaining_fraction(now);
         let credit: Kwh = self
             .shed
             .iter()
-            .map(|s| {
-                let floor = input.floor(&s.device);
-                let drawing = floor.is_some_and(Floor::is_drawing);
-                let settle = floor.map_or(SignedDuration::ZERO, |f| f.config.settings.settle);
-                if drawing {
-                    // Nothing of the shed shows in the meter (observe mode, or a thermostat
-                    // that did not react): credit the whole saving since the shed.
-                    s.load * hour.end().duration_since(s.since.max(hour.start()))
-                } else if now.duration_since(s.since) < settle {
-                    // Really off, but the moving average has not caught up yet.
-                    s.load.for_one_hour() * remaining
-                } else {
-                    Kwh::ZERO
-                }
-            })
+            .filter_map(|s| input.lever(&s.device).map(|l| l.credit(s, &at(raw))))
             .sum();
         let banked = self.banked.map_or(Kwh::ZERO, |(_, k)| k);
-        let projected = raw - credit - self.charger_credit(input, remaining) - banked;
-        let limit = input.limit.effective;
+        let projected = raw - credit - banked;
 
         if projected > limit {
-            self.shed_more(input, projected, limit, remaining, &mut events);
-        } else if let Some(last) = self.shed.last() {
-            let comeback = last.load.for_one_hour() * remaining;
-            let min_shed = input.floor(&last.device).map_or(SignedDuration::ZERO, |f| {
-                f.config.settings.min_shed_duration
-            });
-            if now.duration_since(last.since) >= min_shed
-                && projected + comeback < limit - cfg.release_margin
-            {
-                self.release_staggered(cfg, input, ReleaseReason::BelowLimit, &mut events);
+            self.shed_more(input, &at(projected), &mut events);
+        } else if let Some((i, lever)) = self.last_held(input) {
+            if self.staggered(cfg, now) {
+                self.step_up(cfg, input, (i, lever), &at(projected), &mut events);
             }
-            self.status = self.settled_status();
-        } else if self.charger.is_some() {
-            self.raise_charger(cfg, input, projected, limit, &mut events);
             self.status = self.settled_status();
         } else {
             self.status = GuardStatus::Idle;
@@ -347,48 +313,50 @@ impl GuardState {
         events
     }
 
-    fn shed_more(
-        &mut self,
-        input: &GuardInput<'_>,
-        projected: Kwh,
-        limit: Kwh,
-        remaining: f64,
-        events: &mut Vec<GuardEvent>,
-    ) {
-        let now = input.now;
-        let charger = self.limit_charger(input, projected, limit, events);
-        let mut candidates: Vec<&Floor> = input
-            .floors()
-            .filter(|z| z.sheddable(now) && !self.is_shed(z.id()) && z.is_drawing())
-            .collect();
-        candidates.sort_by_key(|z| (z.config.priority, z.id().clone()));
-        let reduction = |z: &Floor| z.load().for_one_hour() * remaining;
-        let available = charger + candidates.iter().map(|z| reduction(z)).sum::<Kwh>();
-        let mut excess = projected - limit - charger;
-        let unreachable = available < projected - limit;
-        for z in candidates {
-            if excess <= Kwh::ZERO {
-                break;
+    /// Steps devices down their ladders, in shed order, until the excess is covered.
+    fn shed_more(&mut self, input: &GuardInput<'_>, at: &Moment, events: &mut Vec<GuardEvent>) {
+        let need = at.projected - at.limit;
+        let mut excess = need;
+        let mut available = Kwh::ZERO;
+        for lever in input.levers() {
+            let id = lever.id();
+            let pauses = self
+                .pauses
+                .get(id)
+                .filter(|(h, _)| *h == at.hour)
+                .map_or(0, |(_, n)| *n);
+            let held = self.find(id).cloned();
+            let down = lever.down(held.as_ref(), at, excess, pauses);
+            available += down.cover;
+            excess -= down.cover;
+            let Some(step) = down.step else {
+                continue;
+            };
+            if let Some(old) = &held {
+                self.bank(Some(lever), old, at);
             }
-            excess -= reduction(z);
-            self.shed.push(Shed {
-                device: z.id().clone(),
-                since: now,
-                load: z.load(),
-                reason: format!("projected {projected:.2} > limit {limit:.2}"),
-            });
-            events.push(GuardEvent::Shed {
-                device: z.id().clone(),
-                load: z.load(),
-                projected,
-                limit,
-            });
+            if step
+                .hold
+                .charger()
+                .is_some_and(|(t, _)| t == ChargerTarget::Pause)
+            {
+                self.pauses.insert(id.clone(), (at.hour, pauses + 1));
+            }
+            let shed = Shed {
+                device: id.clone(),
+                since: held.as_ref().map_or(at.now, |s| s.since),
+                changed: at.now,
+                hold: step.hold,
+                reason: format!("projected {:.2} > limit {:.2}", at.projected, at.limit),
+            };
+            self.put(shed);
+            events.push(step.event);
         }
-        if unreachable {
+        if available < need {
             if self.status != GuardStatus::LimitUnreachable {
                 events.push(GuardEvent::LimitUnreachable {
-                    projected,
-                    limit,
+                    projected: at.projected,
+                    limit: at.limit,
                     available,
                 });
             }
@@ -398,297 +366,90 @@ impl GuardState {
         }
     }
 
-    fn release_staggered(
+    /// Steps the device last in shed order (`self.shed[i]`) up, if it may.
+    fn step_up(
         &mut self,
         cfg: &GuardConfig,
         input: &GuardInput<'_>,
-        reason: ReleaseReason,
+        (i, lever): (usize, Lever<'_>),
+        at: &Moment,
         events: &mut Vec<GuardEvent>,
     ) {
-        let now = input.now;
-        if self
-            .last_release
-            .is_some_and(|t| now.duration_since(t) < cfg.restore_stagger)
-        {
-            return;
-        }
-        if let Some(s) = self.shed.pop() {
-            self.last_release = Some(now);
-            self.bank(input, &s);
-            events.push(GuardEvent::Release {
-                device: s.device,
-                reason,
-            });
-        } else if self.charger.is_some() {
-            self.last_release = Some(now);
-            self.release_charger(input, reason, events);
-        }
-    }
-
-    /// Banks the saving of a zone released while still drawing.
-    fn bank(&mut self, input: &GuardInput<'_>, s: &Shed) {
-        let drawing = input.floor(&s.device).is_some_and(Floor::is_drawing);
-        if drawing {
-            let hour = input.meter.hour;
-            self.add_banked(
-                hour,
-                s.load * input.now.duration_since(s.since.max(hour.start())),
-            );
-        }
-    }
-
-    fn add_banked(&mut self, hour: HourStart, saved: Kwh) {
-        let total = self.banked.map_or(Kwh::ZERO, |(_, k)| k) + saved.max(Kwh::ZERO);
-        self.banked = Some((hour, total));
-    }
-
-    /// The charger and its latest reading, if both exist.
-    fn ev<'a>(input: &GuardInput<'a>) -> Option<(&'a Charger, ChargerReading)> {
-        input.charger().and_then(|c| c.reading.map(|r| (c, r)))
-    }
-
-    /// Why a limited charger must be released now, if it must. `off_reason` applies when
-    /// the guard is off or limiting is no longer allowed.
-    fn charger_drop(input: &GuardInput<'_>, off_reason: ReleaseReason) -> Option<ReleaseReason> {
-        let now = input.now;
-        match Self::ev(input) {
-            _ if !input.enabled => Some(off_reason),
-            // Just restarted: no poll yet. Keep our limit while it is still in force.
-            None if input.charger().is_some_and(|c| {
-                c.reading.is_none() && c.last_write.is_some_and(|w| w.until > now)
-            }) =>
-            {
-                None
+        let s = self.shed[i].clone();
+        let room = at.limit - cfg.release_margin - at.projected;
+        match lever.up(&s, at, room) {
+            Up::Wait => {}
+            Up::Release => self.release(input, i, ReleaseReason::BelowLimit, at, events),
+            Up::To(step) => {
+                self.last_release = Some(at.now);
+                self.bank(Some(lever), &s, at);
+                self.shed[i] = Shed {
+                    changed: at.now,
+                    hold: step.hold,
+                    reason: format!(
+                        "projected {:.2} leaves room under {:.2}",
+                        at.projected, at.limit
+                    ),
+                    ..s
+                };
+                events.push(step.event);
             }
-            None if input.charger().is_some() => Some(ReleaseReason::ChargerUnavailable),
-            None => Some(ReleaseReason::NotSheddable),
-            Some((c, _)) if !c.sheddable(now) => Some(off_reason),
-            Some((_, r)) if !r.mode.car_connected() => Some(ReleaseReason::CarDisconnected),
-            Some((c, _)) if !c.available(now) => Some(ReleaseReason::ChargerUnavailable),
-            Some(_) => None,
         }
     }
 
-    fn release_charger(
+    /// Lets go of `self.shed[i]`, as one staggered step.
+    fn release(
         &mut self,
         input: &GuardInput<'_>,
+        i: usize,
         reason: ReleaseReason,
+        at: &Moment,
         events: &mut Vec<GuardEvent>,
     ) {
-        self.bank_charger(input);
-        let released = self.charger.take().map(|s| GuardEvent::ChargerRelease {
-            device: s.device,
-            reason,
-        });
-        events.extend(released);
+        let s = self.shed.remove(i);
+        self.last_release = Some(at.now);
+        self.bank(input.lever(&s.device), &s, at);
+        events.push(s.hold.released(s.device, reason));
     }
 
-    /// Credit for the charger's limit while the meter can't show it yet (see the module docs).
-    fn charger_credit(&self, input: &GuardInput<'_>, remaining: f64) -> Kwh {
-        let (Some(s), Some((c, r))) = (&self.charger, Self::ev(input)) else {
-            return Kwh::ZERO;
-        };
-        let hour = input.meter.hour;
-        if !effective(c, &r, s) {
-            over_limit(c, &r, s) * hour.end().duration_since(s.changed.max(hour.start()))
-        } else if input.now.duration_since(s.changed) < c.config.settle {
-            s.step.for_one_hour() * remaining
-        } else {
-            Kwh::ZERO
-        }
+    /// Whether `restore_stagger` has passed since the last step up.
+    fn staggered(&self, cfg: &GuardConfig, now: Timestamp) -> bool {
+        self.last_release
+            .is_none_or(|t| now.duration_since(t) >= cfg.restore_stagger)
     }
 
-    /// Banks what the limit saved since its last change if the meter never saw it (the car
-    /// still draws more than the limit allows), before the limit changes or goes.
-    fn bank_charger(&mut self, input: &GuardInput<'_>) {
-        if let (Some(s), Some((c, r))) = (&self.charger, Self::ev(input))
-            && !effective(c, &r, s)
-        {
-            let hour = input.meter.hour;
-            let saved =
-                over_limit(c, &r, s) * input.now.duration_since(s.changed.max(hour.start()));
-            self.add_banked(hour, saved);
+    /// The held device last in shed order, with its index into `self.shed`.
+    fn last_held<'a>(&self, input: &GuardInput<'a>) -> Option<(usize, Lever<'a>)> {
+        self.shed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| input.lever(&s.device).map(|l| (i, l)))
+            .max_by_key(|(_, l)| l.order())
+    }
+
+    /// Replaces the hold on a device, or adds it.
+    fn put(&mut self, shed: Shed) {
+        match self.shed.iter_mut().find(|s| s.device == shed.device) {
+            Some(old) => *old = shed,
+            None => self.shed.push(shed),
         }
     }
 
-    /// Lowers the charger's limit if the excess needs it and the charger may change, and
-    /// returns what the charger can save by the end of the hour at its floor (counted
-    /// against the excess even while a change has to wait).
-    fn limit_charger(
-        &mut self,
-        input: &GuardInput<'_>,
-        projected: Kwh,
-        limit: Kwh,
-        events: &mut Vec<GuardEvent>,
-    ) -> Kwh {
-        let now = input.now;
-        let hour = input.meter.hour;
-        let Some((c, r)) = Self::ev(input) else {
-            return Kwh::ZERO;
-        };
-        let limited = self.charger.clone();
-        let charging = limited.is_some()
-            || (r.mode == ChargerMode::Charging && r.power > c.config.charging_threshold);
-        if !(charging && c.available(now) && c.sheddable(now)) {
-            return Kwh::ZERO;
+    /// Banks what a hold saved that the meter never saw, before it changes or goes.
+    fn bank(&mut self, lever: Option<Lever<'_>>, s: &Shed, at: &Moment) {
+        let saved = lever.map_or(Kwh::ZERO, |l| l.unseen(s, at));
+        if saved > Kwh::ZERO {
+            let total = self.banked.map_or(Kwh::ZERO, |(_, k)| k) + saved;
+            self.banked = Some((at.hour, total));
         }
-        let level = limited.as_ref().map_or(c.ceiling(), |s| s.target.current());
-        let est = r.power.min(c.power_at(level));
-        let pauses = self
-            .pauses
-            .filter(|(h, _)| *h == hour)
-            .map_or(0, |(_, n)| n);
-        let pause_ok = c.config.pause_allowed
-            && (pauses < c.config.max_pauses_per_hour || level == Ampere::ZERO);
-        let floor = if pause_ok {
-            Ampere::ZERO
-        } else {
-            c.config.min_current
-        };
-        let saving_at = |current: Ampere| est - est.min(c.power_at(current));
-        let left = hour.end().duration_since(now);
-        let cover = saving_at(floor) * left;
-        let may_change = limited
-            .as_ref()
-            .is_none_or(|s| now.duration_since(s.changed) >= c.config.min_change_interval);
-        if !may_change || cover <= Kwh::ZERO {
-            return cover;
-        }
-        let need = (projected - limit) / left;
-        let amps = Ampere::new(((est - need) / c.config.voltage).value().floor());
-        let target = if amps >= c.config.min_current {
-            ChargerTarget::Limit(amps)
-        } else if pause_ok {
-            ChargerTarget::Pause
-        } else {
-            ChargerTarget::Limit(c.config.min_current)
-        };
-        // Always lower than `level`: a positive `cover` means the car draws more than the
-        // floor allows, so the floor is below `level`, and `amps` (rounded down from less than
-        // the car draws) is too.
-        let saving = saving_at(target.current());
-        self.bank_charger(input);
-        if target == ChargerTarget::Pause {
-            self.pauses = Some((hour, pauses + 1));
-        }
-        self.charger = Some(ChargerShed {
-            device: c.id().clone(),
-            target,
-            since: limited.map_or(now, |s| s.since),
-            changed: now,
-            step: saving,
-            reason: format!("projected {projected:.2} > limit {limit:.2}"),
-        });
-        events.push(GuardEvent::ChargerLimit {
-            device: c.id().clone(),
-            current: target.current(),
-            saving,
-            projected,
-            limit,
-        });
-        cover
-    }
-
-    /// Raises (or releases) the charger's limit if the projection with the extra draw stays
-    /// below `limit − release_margin`.
-    fn raise_charger(
-        &mut self,
-        cfg: &GuardConfig,
-        input: &GuardInput<'_>,
-        projected: Kwh,
-        limit: Kwh,
-        events: &mut Vec<GuardEvent>,
-    ) {
-        let now = input.now;
-        let (Some(s), Some((c, r))) = (self.charger.clone(), Self::ev(input)) else {
-            return;
-        };
-        let paused = s.target == ChargerTarget::Pause;
-        let wait = if paused {
-            c.config.min_pause.max(c.config.min_change_interval)
-        } else {
-            c.config.min_change_interval
-        };
-        // A raise is a release in steps: it waits like one, so the meter shows the last
-        // release before the next comes back.
-        let staggered = self
-            .last_release
-            .is_some_and(|t| now.duration_since(t) < cfg.restore_stagger);
-        if now.duration_since(s.changed) < wait || staggered {
-            return;
-        }
-        let left = input.meter.hour.end().duration_since(now);
-        let ceiling = c.ceiling();
-        let draw = |current: Ampere| demand(c, &r, &s).min(c.power_at(current));
-        let est = draw(s.target.current());
-        let from = if paused {
-            c.config.min_current.value() - 1.0
-        } else {
-            s.target.current().value()
-        };
-        let room = limit - cfg.release_margin - projected;
-        let Some(next) = (1..=c.config.max_raise_step)
-            .rev()
-            .map(|k| Ampere::new((from + f64::from(k)).min(ceiling.value())))
-            .find(|&l| (draw(l) - est) * left < room)
-        else {
-            return;
-        };
-        if next >= ceiling {
-            self.last_release = Some(now);
-            self.release_charger(input, ReleaseReason::BelowLimit, events);
-            return;
-        }
-        self.last_release = Some(now);
-        let step = est - draw(next);
-        self.bank_charger(input);
-        self.charger = Some(ChargerShed {
-            device: c.id().clone(),
-            target: ChargerTarget::Limit(next),
-            since: s.since,
-            changed: now,
-            step,
-            reason: format!("projected {projected:.2} leaves room under {limit:.2}"),
-        });
-        events.push(GuardEvent::ChargerLimit {
-            device: c.id().clone(),
-            current: next,
-            saving: step,
-            projected,
-            limit,
-        });
     }
 
     fn settled_status(&self) -> GuardStatus {
-        if self.shed.is_empty() && self.charger.is_none() {
+        if self.shed.is_empty() {
             GuardStatus::Idle
         } else {
             GuardStatus::Shedding
         }
-    }
-}
-
-/// Whether the car's draw already follows the limit: a poll after the change shows it at
-/// or below what the limit allows.
-fn effective(c: &Charger, r: &ChargerReading, s: &ChargerShed) -> bool {
-    r.at > s.changed && r.power <= c.power_at(s.target.current()) + EFFECT_TOLERANCE
-}
-
-/// How much more the car draws than its limit allows (what the meter still shows of it).
-fn over_limit(c: &Charger, r: &ChargerReading, s: &ChargerShed) -> Kw {
-    (r.power - c.power_at(s.target.current())).max(Kw::ZERO)
-}
-
-/// What the car would draw without the limit. While it draws what the limit allows, the
-/// limit holds it back and its wish is unknown: assume as much as the ceiling allows.
-/// Otherwise its own draw shows it: more than the limit (the change hasn't shown yet, or
-/// observe mode), or less (it takes less than it is offered, e.g. nearly full).
-fn demand(c: &Charger, r: &ChargerReading, s: &ChargerShed) -> Kw {
-    let allowed = c.power_at(s.target.current());
-    if effective(c, r, s) && r.power + EFFECT_TOLERANCE >= allowed {
-        c.power_at(c.ceiling())
-    } else {
-        r.power
     }
 }
 
@@ -697,7 +458,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::charger::{Charger, ChargerMode, ChargerReading};
     use crate::energy::Basis;
+    use crate::floor::Floor;
     use crate::floor::Override;
     use crate::floor::tests::{config, ts};
     use crate::peaks::LimitBasis;
@@ -805,7 +568,12 @@ mod tests {
         }
 
         fn shed_ids(&self) -> Vec<&str> {
-            self.state.shed.iter().map(|s| s.device.as_str()).collect()
+            self.state
+                .shed
+                .iter()
+                .filter(|s| s.hold.floor().is_some())
+                .map(|s| s.device.as_str())
+                .collect()
         }
 
         fn stop_drawing(&mut self, id: &str) {
@@ -1039,12 +807,28 @@ mod tests {
         r.state.shed.push(Shed {
             device: DeviceId::new("removed").unwrap(),
             since: at(0, 0),
-            load: Kw::new(1.0),
+            changed: at(0, 0),
+            hold: Hold::Floor { load: Kw::new(1.0) },
             reason: String::new(),
         });
         assert_eq!(
             released(&r.step(at(1, 0), 1.0)),
             [("removed", ReleaseReason::NotSheddable)]
+        );
+        // A hold of the wrong kind (it can't happen) is let go too.
+        r.state.shed.push(Shed {
+            device: DeviceId::new("bathroom").unwrap(),
+            since: at(0, 0),
+            changed: at(0, 0),
+            hold: Hold::Charger {
+                target: ChargerTarget::Pause,
+                step: Kw::ZERO,
+            },
+            reason: String::new(),
+        });
+        assert_eq!(
+            charger_events(&r.step(at(2, 0), 1.0)),
+            ["release NotSheddable"]
         );
     }
 
@@ -1142,8 +926,8 @@ mod tests {
         r.step(at(30, 0), 9.0);
         assert_eq!(r.shed_ids(), ["bathroom"]);
         assert_eq!(
-            r.state.charger.as_ref().unwrap().target,
-            ChargerTarget::Limit(Ampere::new(6.0))
+            r.state.charger_target(&DeviceId::new("car").unwrap()),
+            Some(ChargerTarget::Limit(Ampere::new(6.0)))
         );
         let mut stale = meter(at(31, 0), 9.0);
         stale.freshness = Freshness::Stale;
@@ -1159,12 +943,14 @@ mod tests {
 
     #[test]
     fn a_charger_without_readings_is_kept_only_while_our_limit_is_in_force() {
-        let shed = ChargerShed {
+        let shed = Shed {
             device: DeviceId::new("car").unwrap(),
-            target: ChargerTarget::Limit(Ampere::new(8.0)),
             since: at(0, 0),
             changed: at(0, 0),
-            step: Kw::ZERO,
+            hold: Hold::Charger {
+                target: ChargerTarget::Limit(Ampere::new(8.0)),
+                step: Kw::ZERO,
+            },
             reason: String::new(),
         };
         let mut r = Rig::new(&[]);
@@ -1175,10 +961,17 @@ mod tests {
             until: at(10, 0),
         });
         r.set_charger(Some(c));
-        r.state.charger = Some(shed.clone());
-        // Just restarted, no poll yet: kept, and nothing to decide about it.
+        r.state.shed.push(shed.clone());
+        // Just restarted, no poll yet: kept, and nothing to decide about it (not even when
+        // it would be allowed to change, nor when the hour is over the limit).
         assert_eq!(r.step(at(1, 0), 1.0), Vec::<GuardEvent>::new());
-        assert!(r.state.charger.is_some());
+        assert_eq!(r.step(at(5, 0), 1.0), Vec::<GuardEvent>::new());
+        assert_eq!(
+            r.step(at(5, 10), 9.0).len(),
+            1,
+            "only the unreachable limit"
+        );
+        assert_eq!(r.state.shed, std::slice::from_ref(&shed));
         // Our limit expired without a poll: the charger is gone.
         assert_eq!(
             charger_events(&r.step(at(10, 0), 1.0)),
@@ -1186,10 +979,54 @@ mod tests {
         );
         // No charger configured any more.
         r.set_charger(None);
-        r.state.charger = Some(shed);
+        r.state.shed.push(shed);
         assert_eq!(
             charger_events(&r.step(at(11, 0), 1.0)),
             ["release NotSheddable"]
+        );
+    }
+
+    /// Core has no limit on chargers: each goes all the way down its ladder in turn, and
+    /// they come back in reverse.
+    #[test]
+    fn two_chargers_are_shed_in_order_and_restored_in_reverse() {
+        let named = |id: &str, priority| ChargerConfig {
+            id: DeviceId::new(id).unwrap(),
+            priority,
+            ..ChargerConfig::default()
+        };
+        let mut r = Rig::new(&[]);
+        for c in [
+            charging(named("garage", 1), at(9, 50), 3.68),
+            charging(named("yard", 2), at(9, 50), 3.68),
+        ] {
+            r.zones.insert(c.id().clone(), Device::Charger(c));
+        }
+        let target = |r: &Rig, id: &str| r.state.charger_target(&DeviceId::new(id).unwrap());
+        // 1.5 kWh too much at 10 past: the first alone covers it (1.8 kW less is 8 A), so the
+        // second is left alone.
+        let ev = r.step(at(10, 0), 6.2);
+        assert_eq!(charger_events(&ev), ["limit 8 A"]);
+        assert_eq!(target(&r, "yard"), None);
+        // Much more: the first goes to its floor, and the second follows.
+        let ev = r.step(at(12, 0), 9.0);
+        assert_eq!(charger_events(&ev), ["limit 6 A", "limit 6 A"]);
+        let six = Some(ChargerTarget::Limit(Ampere::new(6.0)));
+        assert_eq!((target(&r, "garage"), target(&r, "yard")), (six, six));
+        // Plenty of room: the second (last in the order) comes back first.
+        for c in ["garage", "yard"] {
+            let c = r.zones.get_mut(&DeviceId::new(c).unwrap()).unwrap();
+            let c = c.as_charger_mut().unwrap();
+            let mut reading = c.reading.unwrap();
+            reading.at = at(20, 0);
+            reading.power = Kw::new(1.38);
+            c.on_reading(reading);
+        }
+        r.step(at(20, 10), 1.0);
+        assert!(target(&r, "yard").is_some_and(|t| t.current() > Ampere::new(6.0)));
+        assert_eq!(
+            target(&r, "garage"),
+            Some(ChargerTarget::Limit(Ampere::new(6.0)))
         );
     }
 
@@ -1210,7 +1047,10 @@ mod tests {
         poll(&mut r, at(7, 30), 2.07);
         // Over again: the hour's pause is used up, so 6 A is the floor.
         assert_eq!(charger_events(&r.step(at(9, 0), 8.0)), ["limit 6 A"]);
-        assert_eq!(r.state.pauses, Some((HourStart::containing(at(0, 0)), 1)));
+        assert_eq!(
+            r.state.pauses[&DeviceId::new("car").unwrap()],
+            (HourStart::containing(at(0, 0)), 1)
+        );
     }
 
     proptest! {
@@ -1230,10 +1070,10 @@ mod tests {
                 let now = at(0, 0) + SignedDuration::from_secs(i64::try_from(i).unwrap() * 30);
                 poll(&mut r, now, car);
                 let ev = r.step(now, load);
-                if let Some(s) = &r.state.charger {
-                    let a = s.target.current().value();
+                if let Some(target) = r.state.charger_target(&DeviceId::new("car").unwrap()) {
+                    let a = target.current().value();
                     prop_assert!(a == a.floor());
-                    match s.target {
+                    match target {
                         ChargerTarget::Pause => prop_assert!(pause_allowed),
                         ChargerTarget::Limit(c) => prop_assert!((6.0..16.0).contains(&c.value())),
                     }

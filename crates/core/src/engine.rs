@@ -13,13 +13,12 @@ use crate::charger::{Charger, ChargerActuation, ChargerTarget, ChargerWriteRecor
 use crate::device::{Device, DeviceConfig};
 use crate::energy::{HourEnergy, Meter, MeterConfig, MeterSnapshot};
 use crate::floor::{Floor, Override, SetpointReport};
-use crate::guard::{
-    ChargerShed, GuardConfig, GuardEvent, GuardInput, GuardState, ReleaseReason, Shed,
-};
+use crate::guard::{GuardConfig, GuardInput, GuardState, ReleaseReason};
 use crate::ids::DeviceId;
 use crate::io::{
     DeviceDetail, DeviceStatus, Event, EventKind, FloorStatus, Input, Load, Output, Status,
 };
+use crate::ladder::{Hold, Shed};
 use crate::mode::Mode;
 use crate::peaks::{HourLimit, MonthLedger, hour_limit};
 use crate::policy::{Context, ManualOverride, PeakGuardCaps, Policy, Proposal, UserSetpointBase};
@@ -155,7 +154,8 @@ fn restore_floor(z: &mut Floor, p: &PersistedDevice, resume: bool, now: Timestam
     Some(Shed {
         device: z.id().clone(),
         since,
-        load: z.load(),
+        changed: since,
+        hold: Hold::Floor { load: z.load() },
         reason: "still shed when the service restarted".to_owned(),
     })
 }
@@ -167,18 +167,20 @@ fn restore_charger(
     p: &PersistedDevice,
     resume: bool,
     now: Timestamp,
-) -> Option<ChargerShed> {
+) -> Option<Shed> {
     c.last_write = p.charger_write;
     c.shed_allowed_override = p.shed_allowed;
     let w = c
         .last_write
         .filter(|w| resume && w.until > now && w.current < c.config.max_current)?;
-    Some(ChargerShed {
+    Some(Shed {
         device: c.id().clone(),
-        target: ChargerTarget::at(w.current),
         since: w.at,
         changed: w.at,
-        step: Kw::ZERO,
+        hold: Hold::Charger {
+            target: ChargerTarget::at(w.current),
+            step: Kw::ZERO,
+        },
         reason: "still limited when the service restarted".to_owned(),
     })
 }
@@ -199,12 +201,11 @@ impl Engine {
         for dc in &cfg.devices {
             let mut d = Device::new(dc.clone());
             let p = persisted.devices.get(dc.id()).unwrap_or(&none);
-            match &mut d {
-                Device::Floor(z) => guard.shed.extend(restore_floor(z, p, resume, now)),
-                Device::Charger(c) => {
-                    guard.charger = restore_charger(c, p, resume, now).or(guard.charger.take());
-                }
-            }
+            let held = match &mut d {
+                Device::Floor(z) => restore_floor(z, p, resume, now),
+                Device::Charger(c) => restore_charger(c, p, resume, now),
+            };
+            guard.shed.extend(held);
             devices.insert(d.id().clone(), d);
         }
         let policies: Vec<Box<dyn Policy + Send + Sync>> = vec![
@@ -341,29 +342,12 @@ impl Engine {
         if self.mode != Mode::Active {
             return Vec::new();
         }
-        let mut out = Vec::new();
-        for s in std::mem::take(&mut self.guard.shed) {
-            out.push(self.event(
-                at,
-                EventKind::Guard {
-                    event: GuardEvent::Release {
-                        device: s.device,
-                        reason: ReleaseReason::GuardOff,
-                    },
-                },
-            ));
-        }
-        if let Some(s) = self.guard.charger.take() {
-            out.push(self.event(
-                at,
-                EventKind::Guard {
-                    event: GuardEvent::ChargerRelease {
-                        device: s.device,
-                        reason: ReleaseReason::GuardOff,
-                    },
-                },
-            ));
-        }
+        let mut out: Vec<Output> = self
+            .guard
+            .release_all(ReleaseReason::GuardOff)
+            .into_iter()
+            .map(|event| self.event(at, EventKind::Guard { event }))
+            .collect();
         let decisions = self.decide(at);
         out.extend(self.actuate_all(at, &decisions, Mode::Active));
         out
@@ -545,13 +529,7 @@ impl Engine {
                 (Some(load), DeviceDetail::Floor(status))
             }
             Device::Charger(c) => {
-                let target = self
-                    .guard
-                    .charger
-                    .as_ref()
-                    .filter(|s| &s.device == c.id())
-                    .map(|s| s.target);
-                let status = c.status(now, target);
+                let status = c.status(now, self.guard.charger_target(c.id()));
                 let load = status.reading.filter(|_| status.available).map(|r| Load {
                     power: r.power,
                     estimated: false,
@@ -608,9 +586,10 @@ fn actuate_floor(
 
 /// Writes (or would write) the guard's target for a charger; no target releases it.
 fn actuate_charger(c: &mut Charger, guard: &GuardState, now: Timestamp, mode: Mode) -> Vec<Output> {
-    let shed = guard.charger.as_ref().filter(|s| &s.device == c.id());
-    let target = shed.map(|s| s.target);
-    let reason = shed.map_or_else(|| "no limit needed".to_owned(), |s| s.reason.clone());
+    let target = guard.charger_target(c.id());
+    let reason = guard
+        .find(c.id())
+        .map_or_else(|| "no limit needed".to_owned(), |s| s.reason.clone());
     let device = c.id().clone();
     match c.actuate(mode, target, now) {
         ChargerActuation::None => Vec::new(),

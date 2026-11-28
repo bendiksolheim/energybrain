@@ -144,6 +144,7 @@ impl Policy for PeakGuardCaps {
         ctx.guard
             .shed
             .iter()
+            .filter(|s| s.hold.floor().is_some())
             .filter_map(|s| {
                 let cap = ctx.devices.get(&s.device)?.as_floor()?.shed_cap()?;
                 Some(Proposal {
@@ -219,7 +220,8 @@ mod tests {
         Shed {
             device: DeviceId::new(zone).unwrap(),
             since: ts("2026-11-15T17:00:00Z"),
-            load: Kw::new(1.0),
+            changed: ts("2026-11-15T17:00:00Z"),
+            hold: crate::ladder::Hold::Floor { load: Kw::new(1.0) },
             reason: "projected 6 kWh > limit 4.7 kWh".to_owned(),
         }
     }

@@ -3,7 +3,9 @@
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::guard::{GuardEvent, ReleaseReason};
 use crate::ids::DeviceId;
+use crate::ladder::{Down, Hold, Moment, Shed, Step, Up};
 use crate::time::HourStart;
 use crate::units::{Celsius, CelsiusDelta, Kw, Kwh};
 
@@ -233,6 +235,71 @@ impl Floor {
                 self.energy_mark = Some((hour, total));
                 None
             }
+        }
+    }
+}
+
+/// The floor's ladder (PLAN.md §11): one rung, its shed cap. See [`crate::ladder`].
+impl Floor {
+    /// A shed floor must be let go once it may no longer be shed (switched off in HomeKit,
+    /// overridden by the user).
+    pub(crate) fn drop_reason(&self, now: Timestamp) -> Option<ReleaseReason> {
+        (!self.sheddable(now)).then_some(ReleaseReason::NotSheddable)
+    }
+
+    /// A floor still drawing (always in observe mode, where nothing is written) is credited
+    /// its whole saving since the shed; one that switched off only for `settle`, while the
+    /// meter's moving average catches up.
+    pub(crate) fn credit(&self, shed: &Shed, load: Kw, at: &Moment) -> Kwh {
+        if self.is_drawing() {
+            load * at.from(shed.since)
+        } else if at.now.duration_since(shed.since) < self.config.settings.settle {
+            load.for_one_hour() * at.remaining()
+        } else {
+            Kwh::ZERO
+        }
+    }
+
+    /// A floor released while still drawing saved what the meter never saw.
+    pub(crate) fn unseen(&self, shed: &Shed, load: Kw, at: &Moment) -> Kwh {
+        if self.is_drawing() {
+            load * at.since(shed.since)
+        } else {
+            Kwh::ZERO
+        }
+    }
+
+    /// Only a floor that may be shed and is drawing now offers anything: shedding an idle
+    /// floor saves nothing.
+    pub(crate) fn down(&self, held: bool, at: &Moment, excess: Kwh) -> Down {
+        if held || !self.sheddable(at.now) || !self.is_drawing() {
+            return Down::NOTHING;
+        }
+        let load = self.load();
+        let step = (excess > Kwh::ZERO).then(|| Step {
+            hold: Hold::Floor { load },
+            event: GuardEvent::Shed {
+                device: self.id().clone(),
+                load,
+                projected: at.projected,
+                limit: at.limit,
+            },
+        });
+        Down {
+            cover: load.for_one_hour() * at.remaining(),
+            step,
+        }
+    }
+
+    /// Back once it has been shed for `min_shed_duration` and its load fits in `room`.
+    pub(crate) fn up(&self, shed: &Shed, load: Kw, at: &Moment, room: Kwh) -> Up {
+        let comeback = load.for_one_hour() * at.remaining();
+        if at.now.duration_since(shed.since) >= self.config.settings.min_shed_duration
+            && comeback < room
+        {
+            Up::Release
+        } else {
+            Up::Wait
         }
     }
 }

@@ -333,3 +333,12 @@ keep it up to date if a decision changes.
   fields). `Status::devices` is `{"id","name","priority","load":{"power","estimated"},"kind",…}`
   (serde-flattened, internally tagged `DeviceDetail`); `Status::floors()`/`chargers()` iterate
   one kind. `ChargerConfig::default()` is a charger called `car`, priority 0.
+- D2: the guard is written once over `core::ladder::Lever` (enum dispatch into `floor.rs` /
+  `charger.rs`: `drop_reason`, `credit`, `unseen`, `down`, `up`). Held devices are one
+  `Vec<Shed { device, since, changed, hold: Hold::{Floor{load}, Charger{target, step}} }>`;
+  a hold of the wrong kind for its device (can't happen) is let go as `NotSheddable`. Releases
+  (and stale-meter releases) take the held device **last in priority order** (highest number,
+  ties by id), not the most recently shed one: s06 now restores basement 20 s after the
+  override's expiry re-sheds bathroom (priority 1). Pause counts are per device
+  (`GuardState::pauses`). A step down only happens while excess remains; every device's
+  `cover` still counts against the excess and towards "available".
