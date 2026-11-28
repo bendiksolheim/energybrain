@@ -52,6 +52,7 @@ restore_stagger_minutes = 2
 id = "bathroom"
 name = "Bathroom"
 kind = "floor"
+room = "bathroom"
 priority = 1
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
@@ -62,6 +63,7 @@ energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
 id = "laundry"
 name = "Laundry"
 kind = "floor"
+room = "laundry"
 priority = 2
 nominal_kw = 0.6
 [device.zwave_thermostat]
@@ -73,6 +75,7 @@ energy_topic = "zwave/Laundry/Heating_cable/50/1/value/65537"
 id = "hallway"
 name = "Hallway"
 kind = "floor"
+room = "hallway"
 priority = 3
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Hallway/Floor_hallway/67/1/setpoint/1"
@@ -83,6 +86,7 @@ energy_topic = "zwave/Hallway/Floor_hallway/50/1/value/65537"
 id = "guest_1"
 name = "Guest 1"
 kind = "floor"
+room = "guest_1"
 priority = 4
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Guest/Floor_guest_1/67/1/setpoint/1"
@@ -93,6 +97,7 @@ energy_topic = "zwave/Guest/Floor_guest_1/50/1/value/65537"
 id = "guest_2"
 name = "Guest 2"
 kind = "floor"
+room = "guest_2"
 priority = 5
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Guest/Floor_guest_2/67/1/setpoint/1"
@@ -103,6 +108,7 @@ energy_topic = "zwave/Guest/Floor_guest_2/50/1/value/65537"
 id = "basement"
 name = "Basement"
 kind = "floor"
+room = "basement"
 priority = 6
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Basement/Floor_basement/67/1/setpoint/1"
@@ -116,6 +122,8 @@ energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 id = "car"
 name = "Car"
 kind = "ev_charger"
+room = "driveway"
+position = [12.5, 8]
 priority = 0
 phases = 1
 pause_allowed = false

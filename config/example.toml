@@ -106,6 +106,11 @@ restore_stagger_minutes = 2
 #             if allowed) before the next priority is touched, and is fully restored before
 #             anything with a lower number comes back.
 #   name      Optional display name (default: the id).
+#   room      Optional: the id of the room the device is drawn in on the house plan (PLAN.md
+#             §12; the plan itself is uploaded on the web page, see house.example.toml).
+#             Without it the device is only in the device list.
+#   position  Optional, needs room: [x, y] in metres on that room's storey, where the device's
+#             icon goes instead of the room's centre.
 # Settings of the kind sit on the device itself; settings of the driver (how energybrain
 # reaches the device) sit in a sub-table named after the driver, e.g. [device.zwave_thermostat].
 # A driver that does not fit the kind, or a key in the wrong place, is rejected at startup.
@@ -150,6 +155,7 @@ restore_stagger_minutes = 2
 id = "bathroom"
 name = "Bathroom"
 kind = "floor"
+room = "bathroom"
 priority = 1
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
@@ -161,6 +167,7 @@ energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
 id = "laundry"
 name = "Laundry"
 kind = "floor"
+room = "laundry"
 priority = 2
 nominal_kw = 0.6
 [device.zwave_thermostat]
@@ -172,6 +179,7 @@ energy_topic = "zwave/Laundry/Heating_cable/50/1/value/65537"
 id = "hallway"
 name = "Hallway"
 kind = "floor"
+room = "hallway"
 priority = 3
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Hallway/Floor_hallway/67/1/setpoint/1"
@@ -182,6 +190,7 @@ energy_topic = "zwave/Hallway/Floor_hallway/50/1/value/65537"
 id = "guest_1"
 name = "Guest 1"
 kind = "floor"
+room = "guest_1"
 priority = 4
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Guest/Floor_guest_1/67/1/setpoint/1"
@@ -192,6 +201,7 @@ energy_topic = "zwave/Guest/Floor_guest_1/50/1/value/65537"
 id = "guest_2"
 name = "Guest 2"
 kind = "floor"
+room = "guest_2"
 priority = 5
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Guest/Floor_guest_2/67/1/setpoint/1"
@@ -203,6 +213,7 @@ energy_topic = "zwave/Guest/Floor_guest_2/50/1/value/65537"
 id = "basement"
 name = "Basement"
 kind = "floor"
+room = "basement"
 priority = 6
 [device.zwave_thermostat]
 setpoint_topic = "zwave/Basement/Floor_basement/67/1/setpoint/1"
@@ -220,6 +231,9 @@ energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 # name = "Car"
 # kind = "ev_charger"
 # priority = 0
+# On the house plan: the driveway, by the road.
+# room = "driveway"
+# position = [12.5, 8]
 # Phases the car charges on: power per amp is 230 V × phases (the I-Pace uses 1 on this IT net).
 # phases = 1
 # The lowest current a car charges at, and the charger's maximum (writing it removes our limit).
@@ -264,7 +278,7 @@ energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 # The "monitor" kind: a load that is only measured (a heat pump on a metering plug, a sauna, a
 # water heater on its own meter). It is never written and never shed, but its power and hourly
 # energy show up in the status and the history, next to the floors and the charger. It has no
-# priority and no settings of its own.
+# priority and no settings of its own (room and position work as for every device).
 # Driver [device.mqtt]: plain numbers on MQTT topics; at least one of the two.
 #   power_topic   Power now, in watts.
 #   energy_topic  A cumulative energy counter, in kWh, for the device's hourly energy.

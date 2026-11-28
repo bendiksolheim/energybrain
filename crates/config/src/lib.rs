@@ -25,6 +25,7 @@ use energybrain_core::monitor::MonitorConfig;
 use energybrain_core::tariff::{CapacityTariff, Step, TariffError};
 use energybrain_core::time::LocalCalendar;
 use energybrain_core::units::{Ampere, Celsius, CelsiusDelta, Kr, Kw, Kwh, Volt};
+use energybrain_house::{Placement, Point, RoomId};
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
@@ -189,6 +190,9 @@ pub struct Config {
     /// The EV charger's API settings, if there is a charger (its `ev_charger` device in
     /// `engine.devices` holds the guard's side).
     pub easee: Option<EaseeConfig>,
+    /// Where devices are drawn on the house plan (their `room`/`position` keys), in
+    /// configuration order. Presentation only: the engine never sees it.
+    pub placements: Vec<Placement>,
 }
 
 /// Reads and validates a configuration file.
@@ -254,6 +258,8 @@ enum RawDevice {
 struct RawMonitor {
     id: String,
     name: Option<String>,
+    room: Option<String>,
+    position: Option<[f64; 2]>,
     mqtt: RawMqttReadings,
 }
 
@@ -271,6 +277,8 @@ struct RawMqttReadings {
 struct RawFloor {
     id: String,
     name: Option<String>,
+    room: Option<String>,
+    position: Option<[f64; 2]>,
     priority: u8,
     #[serde(default = "yes")]
     shed_allowed: bool,
@@ -316,6 +324,8 @@ struct RawZwaveThermostat {
 struct RawCharger {
     id: String,
     name: Option<String>,
+    room: Option<String>,
+    position: Option<[f64; 2]>,
     priority: u8,
     #[serde(default = "default_phases")]
     phases: u8,
@@ -625,6 +635,7 @@ impl Raw {
             thermostats,
             monitors,
             easee,
+            placements,
         } = validate_devices(self.devices, env)?;
 
         Ok(Config {
@@ -653,6 +664,7 @@ impl Raw {
                 devices,
             },
             easee,
+            placements,
         })
     }
 }
@@ -663,6 +675,48 @@ struct DeviceList {
     thermostats: Vec<ThermostatTopics>,
     monitors: Vec<MonitorTopics>,
     easee: Option<EaseeConfig>,
+    placements: Vec<Placement>,
+}
+
+impl RawDevice {
+    /// The `room` and `position` keys, which every kind has.
+    fn place(&mut self) -> (Option<String>, Option<[f64; 2]>) {
+        let (room, position) = match self {
+            Self::Floor(f) => (&mut f.room, &mut f.position),
+            Self::EvCharger(c) => (&mut c.room, &mut c.position),
+            Self::Monitor(m) => (&mut m.room, &mut m.position),
+        };
+        (room.take(), position.take())
+    }
+}
+
+/// A device's `room`/`position` keys as a placement on the house plan.
+fn placement(
+    key: &dyn Fn(&str) -> String,
+    device: &DeviceId,
+    (room, position): (Option<String>, Option<[f64; 2]>),
+) -> Result<Option<Placement>, ConfigError> {
+    let Some(room) = room else {
+        return match position {
+            Some(_) => Err(invalid(key("position"), "needs a room")),
+            None => Ok(None),
+        };
+    };
+    let room = RoomId::new(&room).map_err(|e| invalid(key("room"), e.to_string()))?;
+    let position = position
+        .map(|[x, y]| {
+            if x.is_finite() && y.is_finite() {
+                Ok(Point::new(x, y))
+            } else {
+                Err(invalid(key("position"), "must be finite numbers"))
+            }
+        })
+        .transpose()?;
+    Ok(Some(Placement {
+        device: device.clone(),
+        room,
+        position,
+    }))
 }
 
 fn validate_devices(
@@ -674,8 +728,10 @@ fn validate_devices(
     let mut thermostats = Vec::new();
     let mut monitors = Vec::new();
     let mut easee: Option<EaseeConfig> = None;
-    for (i, raw) in raw.into_iter().enumerate() {
+    let mut placements = Vec::new();
+    for (i, mut raw) in raw.into_iter().enumerate() {
         let key = |k: &str| format!("device[{i}].{k}");
+        let place = raw.place();
         let device = match raw {
             RawDevice::Floor(f) => {
                 let (cfg, topics) = f.validate(&key)?;
@@ -705,6 +761,7 @@ fn validate_devices(
                 format!("duplicate id {:?}", device.id().as_str()),
             ));
         }
+        placements.extend(placement(&key, device.id(), place)?);
         devices.push(device);
     }
 
@@ -713,6 +770,7 @@ fn validate_devices(
         thermostats,
         monitors,
         easee,
+        placements,
     })
 }
 
@@ -1095,6 +1153,82 @@ mod tests {
         assert_eq!(charger(e), None);
         assert_eq!(c.easee, None);
         assert_eq!(c.topics.sheddable.len(), 6);
+    }
+
+    #[test]
+    fn the_example_places_every_device_on_the_example_house() {
+        let c = ok(EXAMPLE);
+        let rooms: Vec<_> = c
+            .placements
+            .iter()
+            .map(|p| (p.device.as_str(), p.room.as_str()))
+            .collect();
+        assert_eq!(
+            rooms,
+            [
+                ("bathroom", "bathroom"),
+                ("laundry", "laundry"),
+                ("hallway", "hallway"),
+                ("guest_1", "guest_1"),
+                ("guest_2", "guest_2"),
+                ("basement", "basement"),
+            ]
+        );
+        let charger = ok(&format!("{EXAMPLE}{}", example_charger()));
+        assert_eq!(
+            charger.placements.last(),
+            Some(&Placement {
+                device: DeviceId::new("car").unwrap(),
+                room: RoomId::new("driveway").unwrap(),
+                position: Some(Point::new(12.5, 8.0)),
+            })
+        );
+        let house =
+            energybrain_house::parse(include_str!("../../../config/house.example.toml")).unwrap();
+        assert_eq!(
+            house.warnings(&charger.placements),
+            Vec::<energybrain_house::Warning>::new()
+        );
+    }
+
+    #[test]
+    fn placements_are_checked() {
+        let with =
+            |keys: &str| minimal(&FLOOR.replace("priority = 1", &format!("priority = 1\n{keys}")));
+        assert_eq!(ok(&minimal(FLOOR)).placements, []);
+        assert_eq!(
+            ok(&with("room = \"hall\"")).placements,
+            [Placement {
+                device: DeviceId::new("z").unwrap(),
+                room: RoomId::new("hall").unwrap(),
+                position: None,
+            }]
+        );
+        assert_eq!(
+            err(&with("position = [1, 2]")),
+            "device[0].position: needs a room"
+        );
+        assert_eq!(
+            err(&with("room = \"Hall\"")),
+            r#"device[0].room: "Hall" may only contain a-z, 0-9, '_' and '-'"#
+        );
+        assert_eq!(
+            err(&with("room = \"hall\"\nposition = [nan, 2]")),
+            "device[0].position: must be finite numbers"
+        );
+        let short = err(&with("room = \"hall\"\nposition = [1]"));
+        assert!(short.contains("expected an array of length 2"), "{short}");
+        let monitor = minimal(
+            r#"
+            [[device]]
+            id = "pump"
+            kind = "monitor"
+            room = "laundry"
+            [device.mqtt]
+            power_topic = "p"
+            "#,
+        );
+        assert_eq!(ok(&monitor).placements[0].room.as_str(), "laundry");
     }
 
     #[test]

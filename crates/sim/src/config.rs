@@ -772,6 +772,13 @@ pub(crate) mod tests {
         assert_eq!(floors, real.engine.devices.iter().collect::<Vec<_>>());
         assert_eq!(dev.engine.tariff, real.engine.tariff);
         assert_eq!(dev.engine.target, real.engine.target);
+        // Placed like the example (the car where example.toml's commented charger puts it).
+        let (car, floors) = dev.placements.split_last().unwrap();
+        assert_eq!(floors, real.placements);
+        assert_eq!(
+            (car.device.as_str(), car.room.as_str()),
+            ("car", "driveway")
+        );
     }
 
     #[test]

@@ -856,6 +856,7 @@ name = "energybrain-config"
 version = "0.1.0"
 dependencies = [
  "energybrain-core",
+ "energybrain-house",
  "jiff",
  "serde",
  "thiserror 2.0.21",
@@ -898,6 +899,16 @@ dependencies = [
  "jiff",
  "proptest",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "energybrain-house"
+version = "0.1.0"
+dependencies = [
+ "energybrain-core",
+ "serde",
+ "thiserror 2.0.21",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]

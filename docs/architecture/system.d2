@@ -40,6 +40,7 @@ eb: energybrain process {
   loop: "energybrain (app)\nrun loop: select! over\nMQTT · charger · tick · shutdown\nSystemClock → now" {class: io}
   core: "energybrain-core\nEngine::handle(Input) → Outputs\none device list: floor · ev_charger · monitor\npure: no I/O, no clock\n(see engine view)" {class: pure}
   config: "energybrain-config\nTOML [[device]] kind + driver → Config" {class: io}
+  plan: "energybrain-house\nhouse.toml: storeys, rooms\n(polygons in m), warnings\npure" {class: pure}
   store: "energybrain-store\nSQLite, own thread" {class: io}
   http: "energybrain-http\naxum: /api, /api/stream,\n/metrics, /healthz;\nday and month pages" {class: io}
   view: "energybrain-view\nhistory views, presentation\npure: native + wasm32" {class: pure}
@@ -52,6 +53,7 @@ eb: energybrain process {
   easee -> loop: "Input::Charger { device }\n(channel)"
   loop -> easee: "WriteCharger\n(channel)"
   config -> loop: startup {style.stroke-dash: 3}
+  config -> plan: "device room / position\n→ Placement"
   loop -> store: "Persist* (channel)"
   store -> loop: "PersistedState\nat startup" {style.stroke-dash: 3}
   loop -> http: "Status (watch)\nwrite counters"

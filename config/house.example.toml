@@ -1,0 +1,97 @@
+# A made-up house plan (PLAN.md §12), matching the devices in example.toml. The real plan is
+# uploaded on the web page (/house/edit) and lives in the database, never in this repo.
+#
+# Written by the house-plan skill from the drawings; you shouldn't need to edit it by hand.
+#
+#   version    Format version (1).
+#   [[storey]] One panel per storey, in this order.
+#     id       Lower-case letters, digits, _ or -; unique among storeys.
+#     name     Optional, defaults to the id.
+#   [[storey.room]]
+#     id       Lower-case letters, digits, _ or -; unique across the house. A device is placed
+#              in a room with `room = "<id>"` in energybrain.toml.
+#     name     Optional, defaults to the id.
+#     outline  Corner points [x, y] in metres, in order around the room: x grows to the right,
+#              y downwards, as on the drawing. Each storey has its own origin. Roughly to scale
+#              is enough; rooms that share a wall share its corner points.
+#     area_m2  Optional: the area printed on the drawing. A warning if the outline is >10 % off.
+#     outdoor  Optional, default false: an outdoor area (driveway, terrace), drawn dashed.
+
+version = 1
+
+[[storey]]
+id = "ground"
+name = "Ground floor"
+
+[[storey.room]]
+id = "living"
+name = "Living room"
+outline = [[0, 0], [6, 0], [6, 5], [0, 5]]
+area_m2 = 30
+
+[[storey.room]]
+id = "kitchen"
+name = "Kitchen"
+outline = [[6, 0], [10, 0], [10, 5], [6, 5]]
+area_m2 = 20
+
+[[storey.room]]
+id = "hallway"
+name = "Hallway"
+outline = [[0, 5], [10, 5], [10, 6.5], [3, 6.5], [3, 9], [0, 9]]
+area_m2 = 22.5
+
+[[storey.room]]
+id = "bathroom"
+name = "Bathroom"
+outline = [[3, 6.5], [6, 6.5], [6, 9], [3, 9]]
+area_m2 = 7.5
+
+[[storey.room]]
+id = "bedroom"
+name = "Bedroom"
+outline = [[6, 6.5], [10, 6.5], [10, 9], [6, 9]]
+area_m2 = 10
+
+[[storey.room]]
+id = "driveway"
+name = "Driveway"
+outline = [[11, 4], [14, 4], [14, 9], [11, 9]]
+outdoor = true
+
+[[storey]]
+id = "basement"
+name = "Basement"
+
+[[storey.room]]
+id = "basement"
+name = "Family room"
+outline = [[0, 0], [6, 0], [6, 5], [0, 5]]
+area_m2 = 30
+
+[[storey.room]]
+id = "laundry"
+name = "Laundry"
+outline = [[6, 0], [10, 0], [10, 3], [6, 3]]
+area_m2 = 12
+
+[[storey.room]]
+id = "storage"
+name = "Storage"
+outline = [[6, 3], [10, 3], [10, 5], [6, 5]]
+
+[[storey]]
+id = "guest"
+name = "Guest unit"
+
+[[storey.room]]
+id = "guest_1"
+name = "Guest room 1"
+outline = [[0, 0], [4, 0], [4, 3.5], [0, 3.5]]
+area_m2 = 14
+
+[[storey.room]]
+id = "guest_2"
+name = "Guest room 2"
+outline = [[4, 0], [8, 0], [8, 3.5], [4, 3.5]]
+area_m2 = 14

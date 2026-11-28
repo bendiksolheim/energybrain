@@ -379,3 +379,19 @@ keep it up to date if a decision changes.
   per-device labels are `device=` (names unchanged), plus `energybrain_device_load_kw{device,
   source="measured|estimated"}`. Simulator: `[[floor]] device = …` in `sim.toml`, control topic
   `sim/floor/<id>/setpoint/set`, `sim/state` floors carry `device`.
+- House plan (PLAN.md §12, user decision 2026-11-28): a 2D floor plan on the front page, rooms
+  tinted and icons coloured by device state. It's built from `house.toml`, which a Claude
+  desktop-app skill writes from the user's drawings (no builder; fallback: an online planner +
+  importer), and which is uploaded on `/house/edit`. That upload is the web app's **first
+  write**, LAN-only and without auth. Control remains out of scope. The plan lives in the
+  database; the repo only has the made-up `config/house.example.toml` (un-ignored in
+  `.gitignore`). Device → room is `room`/`position` on the device in `energybrain.toml`,
+  presentation only (`Config::placements`), not in the plan file.
+- H1: new pure crate `energybrain-house` (format version 1, `parse`, `House::warnings`, geometry
+  in `geometry.rs`), no new dependencies. Lengths are the core units `Metre`/`SquareMetre`;
+  `Point { x, y }` is in metres, with y growing downwards like the drawing. Errors reject the
+  file; warnings (area >10 % off `area_m2`, overlap, unknown room, position outside its room)
+  don't. Overlap is a 5 cm grid over both rooms' common box: it counts a point that is more
+  than 5 cm inside both outlines, so walls drawn twice don't count. An outline's closing
+  point is dropped if it repeats the first. The config's `room`/`position` are plain fields on
+  each `Raw*` device (serde `flatten` doesn't work with `deny_unknown_fields`).

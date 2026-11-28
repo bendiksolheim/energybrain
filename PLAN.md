@@ -1065,9 +1065,10 @@ the charger in Active.
 Goal: one web app that is the visual interface to the house, written entirely in Rust.
 It replaces the hand-written JS + uPlot page of §8, which is untyped and untested. The app is
 **read-only**: it presents state and history and controls nothing (no auth needed while
-that holds). It is designed for phones first, and it must stay current: the status updates live,
+that holds). *(One exception since §12: uploading the house plan, LAN-only, no auth.)* It is designed for phones first, and it must stay current: the status updates live,
 and today's charts refresh at least every minute. A visual model of the house (zones
-coloured by state) is the next step after this section; it will build on the same SVG approach.
+coloured by state) is the next step after this section; it will build on the same SVG approach
+(§12).
 
 ### Decisions
 - **Leptos 0.8** (0.8.23 when written), SSR + full hydration, served by `leptos_axum` from
@@ -1327,3 +1328,93 @@ monitors), metrics labels, the simulator's config, `system.d2`/`engine.d2` (`jus
 `Hold::{Floor, Charger}` behind `core::ladder::Lever`, release order by priority, store
 migration 4 with `SqliteStore::adopt_charger`, `TopicConfig::sheddable`, the monitor's
 `mqtt` driver, and the web app's device list (floors, chargers, monitors).
+
+## 12. House plan (devices on a floor plan)
+
+Goal: the front page shows the house as a floor plan, with each device in its room and
+coloured by its state, so you can see at a glance what is on. It's 2D first, built so an
+isometric view can come later from the same data. A real 3D view (WebGL) is out: it would
+break the web app's "no JS" rule (§10). Decided with the user on 2026-11-28.
+
+### Decisions
+- **Look:** one SVG panel per storey, stacked on a phone, drawn in Rust like the charts
+  (§10). Rooms are polygons, roughly to scale (±20 cm is plenty). Walls are just the shared
+  edges: no wall thickness, doors or windows in format version 1.
+- **Colour = device state**, the four states the device list already uses
+  (`DeviceState::{Idle, Drawing, Shed, Overridden}`): idle neutral, drawing warm, shed cool,
+  overridden amber. A floor tints its room. A point device (EV charger, monitor) is an icon
+  in its room's centre (several icons in one room are laid out side by side), or at its own
+  `position`. The plan is look-only: no tapping and no detail card. It updates live through
+  the SSE stream the header already uses.
+- **Placement:** on the front page, above the device list. Devices without a room are only
+  in the list.
+- **The plan is a file, `house.toml`, written by a Claude skill, not a builder.** You give a
+  Claude desktop-app skill your plan drawings. It writes `house.toml`: storeys, and rooms as
+  polygons in metres. It checks each room against the area printed on the drawing, renders a
+  preview in its own chat, and takes corrections in words. The skill's source lives in the
+  repo (`skills/house-plan/`, zipped for upload), so it stays in step with the format. The
+  file carries a format `version`. **Fallback** if generating from drawings fails in practice:
+  an online planner (Floorplanner, magicplan) with an importer for its export.
+- **Format, version 1:**
+  ```toml
+  version = 1
+
+  [[storey]]                  # display order = file order
+  id = "ground"
+  name = "Ground floor"       # optional, defaults to the id
+
+  [[storey.room]]
+  id = "bathroom"             # unique across the whole house; devices refer to it
+  name = "Bathroom"           # optional, defaults to the id
+  outline = [[0.0, 0.0], [2.4, 0.0], [2.4, 3.1], [0.0, 3.1]]  # metres, x right, y down
+  area_m2 = 7.4               # optional: the area printed on the drawing, checked
+  outdoor = false             # optional: drawn dashed (driveway, terrace)
+  ```
+  Coordinates are in metres with y growing downwards, like on the drawing. Each storey has
+  its own origin. **Errors** reject the file: wrong version, unknown keys, duplicate ids,
+  fewer than 3 points, non-finite numbers, a self-intersecting or zero-area outline.
+  **Warnings** are shown but the file can still be saved: the outline's area is more than 10 %
+  off `area_m2`, rooms overlap by more than 5 cm, a device names a room that doesn't exist.
+  Later versions may add `elevation`/`height` per storey (isometric) and doors.
+- **Device → room lives on the device** in `energybrain.toml`: optional `room = "<room id>"`
+  and `position = [x, y]` (metres in that room's storey) on every kind, following "every
+  device setting lives on the device" (§11). The plan file is pure geometry: the skill never
+  needs your device ids, and renaming a device doesn't touch the plan. These keys are
+  presentation only: they go to `Config::placements`, not to the engine.
+- **Getting a plan in: upload on the web page.** `/house/edit` takes a file, shows it
+  rendered with its errors and warnings, and Save stores it. That replaces the current plan
+  without a restart, and earlier versions are kept. This is the web app's **first write**: it
+  stays LAN-only with **no auth** (the worst an upload can do is draw a wrong house). Control
+  remains out of scope (§10). The plan lives in `/data` (SQLite), not in `config/`, so the
+  real layout is never in the repo.
+- **Dev and tests:** `config/house.example.toml` is a made-up house matching `example.toml`'s
+  anonymised devices. It's used by the snapshot tests, by `just dev` (written to the fresh
+  dev database before energybrain starts, like `initial_mode`), and as the skill's worked
+  example.
+- **Crates:** the new pure crate `energybrain-house` holds the format, parsing, validation
+  and geometry (area, centroid, point in polygon, segment intersection), with lengths as the
+  core units `Metre`/`SquareMetre`. `energybrain-view::house` turns a plan, the placements
+  and the device states into plain presentation data (paths and label positions in the
+  panel's view box). `energybrain-web` only draws it. No new dependencies.
+
+### Milestones
+Each ends with `just check` green and a commit.
+
+**H1 — Format. ✅** `energybrain-house` (version 1, parse, errors and warnings, geometry), `Metre`
+and `SquareMetre` in core, `room`/`position` on every device kind in the config
+(`Config::placements`), `config/house.example.toml`, and `example.toml` documenting the keys.
+
+**H2 — Drawing.** `energybrain-view::house`: fit each storey into its panel, room paths and
+label positions, icon layout (room centre or `position`, side by side), colour per state,
+dashed outdoor rooms, insta snapshots. The front-page component, live over SSE. `just dev`
+loads the example house.
+
+**H3 — Upload.** Store migration 5 (plan versions); `/house/edit`: upload → errors, warnings
+and preview → save; the front page picks up the new plan without a restart.
+
+**H4 — The skill.** `skills/house-plan/SKILL.md` with the format, the area check and the
+worked example, plus a small Python renderer for the preview in the desktop app's sandbox,
+and a `just` recipe that zips it for upload. Then try it on the real drawings: this decides
+whether the planner fallback is needed. It doesn't depend on H2/H3.
+
+**Later.** Isometric view (storey `elevation`/`height`); doors and windows.

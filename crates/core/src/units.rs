@@ -175,6 +175,16 @@ unit!(
     Volt,
     "V"
 );
+unit!(
+    /// Length in metres (house plans).
+    Metre,
+    "m"
+);
+unit!(
+    /// Area in square metres (house plans).
+    SquareMetre,
+    "m²"
+);
 
 additive!(Kw);
 additive!(Kwh);
@@ -294,6 +304,8 @@ mod tests {
         assert_eq!(Kvarh::new(3.5).to_string(), "3.5 kvarh");
         assert_eq!(Ampere::new(9.5).to_string(), "9.5 A");
         assert_eq!(Volt::new(230.1).to_string(), "230.1 V");
+        assert_eq!(Metre::new(2.4).to_string(), "2.4 m");
+        assert_eq!(SquareMetre::new(7.5).to_string(), "7.5 m²");
     }
 
     #[test]
@@ -309,6 +321,8 @@ mod tests {
             json(&Kvarh::new(3.5)).unwrap(),
             json(&Ampere::new(9.5)).unwrap(),
             json(&Volt::new(230.1)).unwrap(),
+            json(&Metre::new(2.4)).unwrap(),
+            json(&SquareMetre::new(7.5)).unwrap(),
         ];
         assert_eq!(
             all,
@@ -322,6 +336,8 @@ mod tests {
                 r#"{"value":3.5,"unit":"kvarh"}"#,
                 r#"{"value":9.5,"unit":"A"}"#,
                 r#"{"value":230.1,"unit":"V"}"#,
+                r#"{"value":2.4,"unit":"m"}"#,
+                r#"{"value":7.5,"unit":"m²"}"#,
             ]
         );
         assert_eq!(Kwh::UNIT, "kWh");
@@ -350,6 +366,16 @@ mod tests {
         assert_eq!(Ampere::new(1.0).min(Ampere::ZERO).value(), 0.0);
         assert_eq!(Volt::new(1.0).max(Volt::ZERO), Volt::new(1.0));
         assert_eq!(Volt::new(1.0).min(Volt::ZERO), Volt::ZERO);
+        assert_eq!(Metre::new(1.0).max(Metre::ZERO), Metre::new(1.0));
+        assert_eq!(Metre::new(1.0).min(Metre::ZERO), Metre::ZERO);
+        assert_eq!(
+            SquareMetre::new(1.0).max(SquareMetre::ZERO),
+            SquareMetre::new(1.0)
+        );
+        assert_eq!(
+            SquareMetre::new(1.0).min(SquareMetre::ZERO),
+            SquareMetre::ZERO
+        );
     }
 
     /// Exercises every additive operator for one type.

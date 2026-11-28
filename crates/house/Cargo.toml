@@ -1,0 +1,16 @@
+[package]
+name = "energybrain-house"
+description = "Pure house plan: the `house.toml` format, its validation, and plan geometry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+energybrain-core = { version = "0.1.0", path = "../core" }
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+toml = "1.2.1"
+
+[lints]
+workspace = true
