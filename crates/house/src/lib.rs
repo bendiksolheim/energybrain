@@ -569,6 +569,21 @@ mod tests {
         );
     }
 
+    /// The skill's format reference (skills/house-plan) must describe what this crate reads.
+    #[test]
+    fn the_skills_format_reference_matches() {
+        let reference = include_str!("../../../skills/house-plan/reference/format.md");
+        assert!(reference.starts_with(&format!("# house.toml, format version {VERSION}")));
+        let block = reference
+            .split("```toml\n")
+            .nth(1)
+            .and_then(|b| b.split("```").next())
+            .unwrap();
+        let house = parse(block).unwrap();
+        assert_eq!(house.storeys()[0].rooms[0].id.as_str(), "bathroom");
+        assert_eq!(house.warnings(&[]), Vec::<Warning>::new());
+    }
+
     #[test]
     fn ids() {
         assert_eq!(StoreyId::new("g").unwrap().to_string(), "g");

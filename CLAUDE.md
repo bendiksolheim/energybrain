@@ -418,3 +418,10 @@ keep it up to date if a decision changes.
   bumps the `PlanVersion` context so the header refetches it. `AppState::plans`
   (`PlanStore { latest, save }`, `energybrain::sqlite_plans`) opens a connection per call,
   like `/api/events`. Saving is open to the LAN, with no auth (user decision).
+- H4: the house-plan skill lives in `skills/house-plan/` (`SKILL.md`, `reference/format.md`,
+  `scripts/check_plan.py`); `just skill` zips it to `target/skill/house-plan.zip`, copying in
+  `config/house.example.toml`. The checker is standard-library Python (`tomllib`) and repeats
+  the `energybrain-house` rules and messages: change both together. It writes an SVG preview,
+  plus a PNG when matplotlib is there (the Claude app's sandbox). Python is outside the gate.
+  A test in `energybrain-house` parses the format reference's example. User docs:
+  `docs/house-plan.md`.

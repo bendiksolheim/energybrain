@@ -44,6 +44,16 @@ run config="config/example.toml": site
 docker:
     docker build -f deploy/Dockerfile -t energybrain .
 
+# The house-plan skill for the Claude app (PLAN.md §12) as target/skill/house-plan.zip: upload it
+# under Settings → Capabilities → Skills. The example house is copied in from config/.
+skill:
+    rm -rf target/skill && mkdir -p target/skill/house-plan/examples
+    cp -r skills/house-plan/. target/skill/house-plan/
+    cp config/house.example.toml target/skill/house-plan/examples/
+    find target/skill -name __pycache__ -prune -exec rm -rf {} +
+    cd target/skill && python3 -c "import shutil; shutil.make_archive('house-plan', 'zip', '.', 'house-plan')"
+    @echo "target/skill/house-plan.zip"
+
 # Architecture diagrams (docs/architecture): render, then show with kitty graphics, in a new Rex
 # tab when inside Rex. `just arch engine` shows one view.
 arch *views="system engine crates": arch-render

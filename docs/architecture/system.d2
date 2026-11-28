@@ -66,6 +66,7 @@ eb: energybrain process {
 
 db: "SQLite /data\nhours · devices · events · samples\n· house plans" {shape: cylinder; class: external}
 browser: "Browser\nenergybrain-web as WASM\n(hydrated pages)" {class: external}
+skill: "house-plan skill\n(Claude app, skills/house-plan)\ndrawings → house.toml" {class: external}
 
 house.pulse -> broker: "tibber\nHDLC frames"
 house.ztrm <-> broker: "setpoint · power · kWh\n…/set writes"
@@ -76,6 +77,7 @@ broker <-> eb.mqtt.transport
 eb.store -> db
 eb.http -> db: "history queries,\nhouse plan uploads" {style.stroke-dash: 3}
 browser -> eb.web: "HTML · /fn · /pkg"
+skill -> browser: "house.toml\n(uploaded on /house/edit)" {style.stroke-dash: 3}
 browser -> eb.http: "/api · /metrics"
 eb.easee <-> easee_cloud: "HTTPS: login,\nobservations, commands"
 easee_cloud <-> house.easee_charger

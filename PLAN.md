@@ -1415,7 +1415,8 @@ can seed the example house), read at startup. `just dev` loads the example house
 **H3 — Upload. ✅** `/house/edit`: upload → errors, warnings and preview → save; the front page
 picks up the new plan without a restart.
 
-**H4 — The skill.** `skills/house-plan/SKILL.md` with the format, the area check and the
+**H4 — The skill. ✅ (built; the trial on the real drawings is the user's)**
+`skills/house-plan/SKILL.md` with the format, the area check and the
 worked example, plus a small Python renderer for the preview in the desktop app's sandbox,
 and a `just` recipe that zips it for upload. Then try it on the real drawings: this decides
 whether the planner fallback is needed. It doesn't depend on H2/H3.
