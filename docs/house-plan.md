@@ -1,7 +1,9 @@
 # House plan
 
-The front page can show the house as a floor plan, with rooms tinted by their floor heating
-and the EV charger and other devices as icons (PLAN.md §12). The plan is a small file,
+The front page can show the house as a stack of storeys seen at an angle, with rooms tinted
+by their floor heating and the EV charger and other devices as icons (PLAN.md §12). One storey
+is drawn solid and the others faded but still coloured; the arrows beside the plan switch
+storeys. The plan is a small file,
 `house.toml`. You don't write it by hand: the **house-plan skill** in the Claude app writes
 it from your drawings.
 
@@ -34,6 +36,12 @@ In `energybrain.toml`, add `room = "<room id>"` to each `[[device]]` (the skill 
 lines), optionally `position = [x, y]` in metres, and restart energybrain. A floor tints its
 whole room; other devices are icons in the room's centre or at their position. Devices
 without a room stay in the device list only.
+
+## Changing the angle or the first storey
+
+`view = "se"` at the top of `house.toml` picks the corner of the drawing the house is seen
+from (`ne`, `nw`, `se`, `sw`), and `default = true` on a storey shows that storey first. Edit
+the file and upload it again.
 
 ## Format
 

@@ -398,7 +398,7 @@ mod tests {
         // The monitor sits in its room; the car has its own position.
         assert_eq!(room("laundry").icons[0].device, "heat_pump");
         assert_eq!(room("laundry").icons[0].kind, DeviceKind::Monitor);
-        let ground = &p.storeys[0];
+        let ground = &p.storeys[1];
         assert_eq!(ground.pins.len(), 1);
         assert_eq!(ground.pins[0].icon.device, "car");
         // 14 m + margins wide, 9 m + margins high; the car at 12.5 m, 8 m.
@@ -474,11 +474,11 @@ mod tests {
         );
         assert_eq!(check.unplaced, ["Basement", "Heat pump"]);
 
-        let (check, house) = check_plan("version = 2", &fixtures::site());
+        let (check, house) = check_plan("[[storey]]\nid = \"g\"", &fixtures::site());
         assert!(house.is_none());
         assert_eq!(
             check.error.as_deref(),
-            Some("version 2 is not supported (this energybrain reads version 1)")
+            Some("storey[0].room: at least one [[storey.room]] is required")
         );
         assert_eq!(check.preview, None);
         let huge = "#".repeat(MAX_PLAN_BYTES + 1);
@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn rooms_take_their_most_notable_floor_state() {
         use DeviceState::{Drawing, Idle, Overridden, Shed};
-        let mut room = plan().storeys[0].rooms[0].clone();
+        let mut room = plan().storeys[1].rooms[0].clone();
         assert_eq!(room_state(&room, &[]), None);
         room.floors = vec!["a".into(), "b".into()];
         let chips = |a, b| [chip("a", a), chip("b", b)];

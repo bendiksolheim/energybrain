@@ -1,10 +1,57 @@
 ---
 source: crates/view/src/house.rs
-assertion_line: 242
+assertion_line: 383
 expression: "serde_json::to_string_pretty(&plan()).unwrap()"
 ---
 {
   "storeys": [
+    {
+      "id": "basement",
+      "name": "Basement",
+      "width": 1050.0,
+      "height": 550.0,
+      "rooms": [
+        {
+          "id": "basement",
+          "name": "Family room",
+          "path": "M25 25L625 25L625 525L25 525Z",
+          "outdoor": false,
+          "floors": [
+            "basement"
+          ],
+          "left": 31.7,
+          "top": 49.5,
+          "icons": []
+        },
+        {
+          "id": "laundry",
+          "name": "Laundry",
+          "path": "M625 25L1025 25L1025 325L625 325Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 79.0,
+          "top": 30.9,
+          "icons": [
+            {
+              "device": "heat_pump",
+              "name": "Heat pump",
+              "kind": "monitor"
+            }
+          ]
+        },
+        {
+          "id": "storage",
+          "name": "Storage",
+          "path": "M625 325L1025 325L1025 525L625 525Z",
+          "outdoor": false,
+          "floors": [],
+          "left": 79.0,
+          "top": 76.4,
+          "icons": []
+        }
+      ],
+      "pins": []
+    },
     {
       "id": "ground",
       "name": "Ground floor",
@@ -85,53 +132,6 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
           "top": 86.8
         }
       ]
-    },
-    {
-      "id": "basement",
-      "name": "Basement",
-      "width": 1050.0,
-      "height": 550.0,
-      "rooms": [
-        {
-          "id": "basement",
-          "name": "Family room",
-          "path": "M25 25L625 25L625 525L25 525Z",
-          "outdoor": false,
-          "floors": [
-            "basement"
-          ],
-          "left": 31.7,
-          "top": 49.5,
-          "icons": []
-        },
-        {
-          "id": "laundry",
-          "name": "Laundry",
-          "path": "M625 25L1025 25L1025 325L625 325Z",
-          "outdoor": false,
-          "floors": [],
-          "left": 79.0,
-          "top": 30.9,
-          "icons": [
-            {
-              "device": "heat_pump",
-              "name": "Heat pump",
-              "kind": "monitor"
-            }
-          ]
-        },
-        {
-          "id": "storage",
-          "name": "Storage",
-          "path": "M625 325L1025 325L1025 525L625 525Z",
-          "outdoor": false,
-          "floors": [],
-          "left": 79.0,
-          "top": 76.4,
-          "icons": []
-        }
-      ],
-      "pins": []
     },
     {
       "id": "guest",

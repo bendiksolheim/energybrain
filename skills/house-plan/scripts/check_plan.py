@@ -7,8 +7,9 @@ Prints errors (energybrain refuses the file) and warnings (it accepts the file, 
 looks wrong), then writes <preview-basename>.svg, plus <preview-basename>.png when matplotlib is
 installed. Exit code 0: no errors (warnings allowed); 1: errors; 2: usage.
 
-Mirrors energybrain's `energybrain-house` crate (format version 1). Standard library only,
-except the optional PNG.
+Mirrors energybrain's `energybrain-house` crate. Standard library only, except the optional PNG.
+The preview draws every storey in the same frame (they share one origin), bottom storey first,
+with the storey below as a faint dashed outline, so you can see that they line up.
 """
 
 import math
@@ -16,14 +17,14 @@ import re
 import sys
 import tomllib
 
-VERSION = 1
 MIN_AREA = 0.01  # m²: smaller outlines are mistakes
 AREA_TOLERANCE = 0.10  # outline area vs area_m2
 OVERLAP_TOLERANCE = 0.05  # m: walls drawn twice are fine
 OVERLAP_STEP = 0.05  # m: grid of the overlap check
 ID = re.compile(r"^[a-z0-9_-]+$")
-HOUSE_KEYS = {"version", "storey"}
-STOREY_KEYS = {"id", "name", "room"}
+HOUSE_KEYS = {"view", "storey"}
+STOREY_KEYS = {"id", "name", "default", "room"}
+VIEWS = ["ne", "nw", "se", "sw"]
 ROOM_KEYS = {"id", "name", "outline", "area_m2", "outdoor"}
 
 
@@ -173,18 +174,23 @@ def parse(text):
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise PlanError(f"not valid TOML: {e}") from e
-    if "version" not in raw:
-        fail("version", f"required (use {VERSION})")
-    if raw["version"] != VERSION:
-        raise PlanError(f"version {raw['version']} is not supported (this energybrain reads version {VERSION})")
     unknown(raw, HOUSE_KEYS, "(top level)")
+    view = raw.get("view", "se")
+    if view not in VIEWS:
+        fail("view", f"unknown variant `{view}`, expected one of " + ", ".join(f"`{v}`" for v in VIEWS))
     storeys = raw.get("storey", [])
     if not storeys:
         fail("storey", "at least one [[storey]] is required")
-    storey_ids, room_ids, out = {}, {}, []
+    storey_ids, room_ids, out, default = {}, {}, [], None
     for i, s in enumerate(storeys):
         at = f"storey[{i}]"
         unknown(s, STOREY_KEYS, at)
+        if not isinstance(s.get("default", False), bool):
+            fail(f"{at}.default", "must be true or false")
+        if s.get("default", False):
+            if default is not None:
+                fail(f"{at}.default", f"only one storey can be the default (also storey[{default}])")
+            default = i
         sid = s.get("id")
         if not isinstance(sid, str) or not sid:
             fail(f"{at}.id", "must not be empty")
@@ -231,7 +237,7 @@ def parse(text):
                     "outdoor": bool(r.get("outdoor", False)),
                 }
             )
-        out.append({"id": sid, "name": s.get("name", sid), "rooms": checked})
+        out.append({"id": sid, "name": s.get("name", sid), "default": bool(s.get("default", False)), "rooms": checked})
     return out
 
 
@@ -258,15 +264,13 @@ GAP = 30  # pixels between storeys
 
 
 def layout(storeys):
-    """Each storey's offset and size in pixels, side by side."""
-    x, panels = 0.0, []
-    for s in storeys:
-        pts = [p for r in s["rooms"] for p in r["points"]]
-        (x0, y0), (x1, y1) = bounds(pts)
-        w, h = (x1 - x0 + 2 * PAD) * PX, (y1 - y0 + 2 * PAD) * PX + 24
-        panels.append((s, x, (x0 - PAD, y0 - PAD), w, h))
-        x += w + GAP
-    return panels, x - GAP, max(p[4] for p in panels)
+    """Each storey's offset and size in pixels, side by side, all in the same frame (the
+    storeys share one origin), together with the storey below it (or None)."""
+    pts = [p for s in storeys for r in s["rooms"] for p in r["points"]]
+    (x0, y0), (x1, y1) = bounds(pts)
+    w, h = (x1 - x0 + 2 * PAD) * PX, (y1 - y0 + 2 * PAD) * PX + 24
+    panels = [(s, i * (w + GAP), (x0 - PAD, y0 - PAD), w, h, storeys[i - 1] if i else None) for i, s in enumerate(storeys)]
+    return panels, len(storeys) * (w + GAP) - GAP, h
 
 
 def svg(storeys):
@@ -276,9 +280,12 @@ def svg(storeys):
         f'viewBox="0 0 {width:.0f} {height:.0f}" font-family="sans-serif">',
         f'<rect width="{width:.0f}" height="{height:.0f}" fill="#fcfcfb"/>',
     ]
-    for s, ox, (mx, my), w, h in panels:
+    for s, ox, (mx, my), w, h, below in panels:
         out.append(f'<text x="{ox + 4:.0f}" y="16" font-size="14" font-weight="600">{esc(s["name"])}</text>')
         to_px = lambda p: (ox + (p[0] - mx) * PX, 24 + (p[1] - my) * PX)  # noqa: E731,B023
+        for r in below["rooms"] if below else []:
+            d = " ".join(f"{x:.1f},{y:.1f}" for x, y in map(to_px, r["points"]))
+            out.append(f'<polygon points="{d}" fill="none" stroke="#c3c2b7" stroke-width="1" stroke-dasharray="3 3"/>')
         for r in s["rooms"]:
             d = " ".join(f"{x:.1f},{y:.1f}" for x, y in map(to_px, r["points"]))
             dash = ' stroke-dasharray="6 4" fill="none"' if r["outdoor"] else ' fill="#f0efec"'
@@ -313,7 +320,11 @@ def png(storeys, path):
     except ImportError:
         return False
     fig, axes = plt.subplots(1, len(storeys), figsize=(6 * len(storeys), 6), squeeze=False)
-    for ax, s in zip(axes[0], storeys, strict=True):
+    everything = [p for s in storeys for r in s["rooms"] for p in r["points"]]
+    (x0, y0), (x1, y1) = bounds(everything)
+    for i, (ax, s) in enumerate(zip(axes[0], storeys, strict=True)):
+        for r in storeys[i - 1]["rooms"] if i else []:
+            ax.add_patch(Patch(r["points"], closed=True, facecolor="none", edgecolor="#c3c2b7", linestyle=":"))
         for r in s["rooms"]:
             ax.add_patch(
                 Patch(
@@ -327,8 +338,6 @@ def png(storeys, path):
             lx, ly = label_point(r["points"])
             printed = f" / {r['printed']:g}" if r["printed"] else ""
             ax.text(lx, ly, f"{r['name']}\n{r['id']} · {area(r['points']):.1f}{printed} m²", ha="center", va="center", fontsize=8)
-        pts = [p for r in s["rooms"] for p in r["points"]]
-        (x0, y0), (x1, y1) = bounds(pts)
         ax.set_xlim(x0 - PAD, x1 + PAD)
         ax.set_ylim(y1 + PAD, y0 - PAD)  # y grows downwards, as on the drawing
         ax.set_aspect("equal")
@@ -355,7 +364,7 @@ def main(argv):
     for w in warnings(storeys):
         print(f"WARNING {w}")
     for s in storeys:
-        print(f"storey {s['id']} ({s['name']}):")
+        print(f"storey {s['id']} ({s['name']}){' [default]' if s['default'] else ''}:")
         for r in s["rooms"]:
             printed = f", drawing says {r['printed']:g}" if r["printed"] else ""
             print(f"  {r['id']:<14} {r['name']:<20} {area(r['points']):6.1f} m²{printed}{' (outdoor)' if r['outdoor'] else ''}")

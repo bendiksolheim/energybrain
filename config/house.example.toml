@@ -3,25 +3,50 @@
 #
 # Written by the house-plan skill from the drawings; you shouldn't need to edit it by hand.
 #
-#   version    Format version (1).
-#   [[storey]] One panel per storey, in this order.
+#   view       Optional, default "se": the corner of the drawing the house is seen from
+#              ("ne", "nw", "se" or "sw"; the drawing's top counts as north).
+#   [[storey]] One per storey, listed from the bottom up; drawn as a stack.
 #     id       Lower-case letters, digits, _ or -; unique among storeys.
 #     name     Optional, defaults to the id.
+#     default  Optional, at most one storey: shown first (otherwise the bottom one).
 #   [[storey.room]]
 #     id       Lower-case letters, digits, _ or -; unique across the house. A device is placed
 #              in a room with `room = "<id>"` in energybrain.toml.
 #     name     Optional, defaults to the id.
 #     outline  Corner points [x, y] in metres, in order around the room: x grows to the right,
-#              y downwards, as on the drawing. Each storey has its own origin. Roughly to scale
-#              is enough; rooms that share a wall share its corner points.
+#              y downwards, as on the drawing. All storeys share one origin, so walls that are
+#              above each other have the same coordinates. Roughly to scale is enough; rooms
+#              that share a wall share its corner points.
 #     area_m2  Optional: the area printed on the drawing. A warning if the outline is >10 % off.
 #     outdoor  Optional, default false: an outdoor area (driveway, terrace), drawn dashed.
 
-version = 1
+view = "se"
+
+[[storey]]
+id = "basement"
+name = "Basement"
+
+[[storey.room]]
+id = "basement"
+name = "Family room"
+outline = [[0, 0], [6, 0], [6, 5], [0, 5]]
+area_m2 = 30
+
+[[storey.room]]
+id = "laundry"
+name = "Laundry"
+outline = [[6, 0], [10, 0], [10, 3], [6, 3]]
+area_m2 = 12
+
+[[storey.room]]
+id = "storage"
+name = "Storage"
+outline = [[6, 3], [10, 3], [10, 5], [6, 5]]
 
 [[storey]]
 id = "ground"
 name = "Ground floor"
+default = true
 
 [[storey.room]]
 id = "living"
@@ -58,27 +83,6 @@ id = "driveway"
 name = "Driveway"
 outline = [[11, 4], [14, 4], [14, 9], [11, 9]]
 outdoor = true
-
-[[storey]]
-id = "basement"
-name = "Basement"
-
-[[storey.room]]
-id = "basement"
-name = "Family room"
-outline = [[0, 0], [6, 0], [6, 5], [0, 5]]
-area_m2 = 30
-
-[[storey.room]]
-id = "laundry"
-name = "Laundry"
-outline = [[6, 0], [10, 0], [10, 3], [6, 3]]
-area_m2 = 12
-
-[[storey.room]]
-id = "storage"
-name = "Storage"
-outline = [[6, 3], [10, 3], [10, 5], [6, 5]]
 
 [[storey]]
 id = "guest"

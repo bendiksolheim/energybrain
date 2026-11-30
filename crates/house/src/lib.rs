@@ -1,5 +1,6 @@
 //! The house plan (PLAN.md §12): storeys of rooms drawn as polygons in metres, read from a
-//! `house.toml` written by the house-plan skill.
+//! `house.toml` written by the house-plan skill. Every storey shares one origin and they are
+//! listed bottom to top, so the front page can draw them as a stack.
 //!
 //! [`parse`] rejects what can't be drawn ([`HouseError`]); [`House::warnings`] lists what can
 //! be drawn but looks wrong ([`Warning`]): an outline that doesn't match the area printed on
@@ -16,9 +17,6 @@ use energybrain_core::units::{Metre, SquareMetre};
 use serde::Deserialize;
 
 pub use geometry::{Bounds, OutlineError, Point, Polygon};
-
-/// The `house.toml` format version this build reads.
-pub const VERSION: i64 = 1;
 
 /// How far the outline's area may be from `area_m2` before it is a warning (fraction).
 const AREA_TOLERANCE: f64 = 0.1;
@@ -93,12 +91,6 @@ pub enum HouseError {
     /// Not valid TOML, or a key that doesn't belong.
     #[error("{0}")]
     Toml(#[from] toml::de::Error),
-    /// A format version this build doesn't read.
-    #[error("version {found} is not supported (this energybrain reads version {VERSION})")]
-    Version {
-        /// The file's version.
-        found: i64,
-    },
     /// A value that can't be used, at `key` (e.g. `storey[0].room[2].outline`).
     #[error("{key}: {reason}")]
     Invalid {
@@ -120,9 +112,26 @@ fn invalid(key: impl Into<String>, reason: impl Into<String>) -> HouseError {
 #[derive(Debug, Clone, PartialEq)]
 pub struct House {
     storeys: Vec<Storey>,
+    view: View,
+    default_storey: usize,
 }
 
-/// One storey, drawn as its own panel. Its rooms share a coordinate system.
+/// The corner of the drawing the house is seen from (the drawing's top is taken as north).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    /// From the top right.
+    Ne,
+    /// From the top left.
+    Nw,
+    /// From the bottom right.
+    #[default]
+    Se,
+    /// From the bottom left.
+    Sw,
+}
+
+/// One storey. All storeys share one coordinate system, so they line up when stacked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Storey {
     /// Id.
@@ -229,9 +238,19 @@ impl fmt::Display for Warning {
 }
 
 impl House {
-    /// The storeys, in file order (display order).
+    /// The storeys, bottom to top (file order).
     pub fn storeys(&self) -> &[Storey] {
         &self.storeys
+    }
+
+    /// Where the house is seen from.
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// The index of the storey shown first: the one marked `default`, else the bottom one.
+    pub fn default_storey(&self) -> usize {
+        self.default_storey
     }
 
     /// A room by id, with its storey.
@@ -320,27 +339,15 @@ fn overlap(a: &Polygon, b: &Polygon) -> bool {
 
 /// Parses and validates `house.toml`.
 pub fn parse(text: &str) -> Result<House, HouseError> {
-    let header: RawHeader = toml::from_str(text)?;
-    match header.version {
-        None => return Err(invalid("version", format!("required (use {VERSION})"))),
-        Some(VERSION) => {}
-        Some(found) => return Err(HouseError::Version { found }),
-    }
     let raw: RawHouse = toml::from_str(text)?;
     raw.validate()
-}
-
-/// Read first, so a file in another version gets a version error, not unknown keys.
-#[derive(Deserialize)]
-struct RawHeader {
-    version: Option<i64>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawHouse {
-    #[allow(dead_code)] // Checked by `RawHeader`.
-    version: i64,
+    #[serde(default)]
+    view: View,
     #[serde(default, rename = "storey")]
     storeys: Vec<RawStorey>,
 }
@@ -350,6 +357,8 @@ struct RawHouse {
 struct RawStorey {
     id: String,
     name: Option<String>,
+    #[serde(default)]
+    default: bool,
     #[serde(default, rename = "room")]
     rooms: Vec<RawRoom>,
 }
@@ -373,8 +382,18 @@ impl RawHouse {
         let mut storey_ids = BTreeMap::new();
         let mut room_ids = BTreeMap::new();
         let mut storeys = Vec::new();
+        let mut default_storey = None;
         for (i, s) in self.storeys.into_iter().enumerate() {
             let at = format!("storey[{i}]");
+            if s.default {
+                if let Some(other) = default_storey {
+                    return Err(invalid(
+                        format!("{at}.default"),
+                        format!("only one storey can be the default (also storey[{other}])"),
+                    ));
+                }
+                default_storey = Some(i);
+            }
             let id =
                 StoreyId::new(&s.id).map_err(|e| invalid(format!("{at}.id"), e.to_string()))?;
             if let Some(other) = storey_ids.insert(id.clone(), at.clone()) {
@@ -407,7 +426,11 @@ impl RawHouse {
                 rooms,
             });
         }
-        Ok(House { storeys })
+        Ok(House {
+            storeys,
+            view: self.view,
+            default_storey: default_storey.unwrap_or(0),
+        })
     }
 }
 
@@ -463,7 +486,6 @@ mod tests {
     }
 
     const ONE_ROOM: &str = r#"
-        version = 1
         [[storey]]
         id = "ground"
         [[storey.room]]
@@ -475,7 +497,9 @@ mod tests {
     fn parses_the_example_house() {
         let house = parse(EXAMPLE).unwrap();
         let ids: Vec<_> = house.storeys().iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["ground", "basement", "guest"]);
+        assert_eq!(ids, ["basement", "ground", "guest"]);
+        assert_eq!(house.view(), View::Se);
+        assert_eq!(house.default_storey(), 1);
         let (storey, bath) = house.room(&room("bathroom")).unwrap();
         assert_eq!(storey.name, "Ground floor");
         assert_eq!(bath.name, "Bathroom");
@@ -494,32 +518,52 @@ mod tests {
         assert_eq!(s.rooms[0].name, "hall");
         assert_eq!(s.rooms[0].outline.area(), SquareMetre::new(6.0));
         assert_eq!(s.rooms[0].printed_area, None);
+        // No `view` or `default`: seen from the south-east, the bottom storey first.
+        assert_eq!(house.view(), View::Se);
+        assert_eq!(house.default_storey(), 0);
     }
 
     #[test]
-    fn version_is_checked_first() {
-        assert_eq!(err("[[storey]]\nid = \"g\""), "version: required (use 1)");
+    fn rejects_bad_toml_and_unknown_keys() {
+        assert!(err("floors = []").contains("unknown field `floors`"));
+        // The format isn't versioned: a `version` key is just unknown.
+        assert!(err("version = 1").contains("unknown field `version`"));
+        assert!(err("view = ").contains("TOML parse error"));
+        assert!(err("view = \"n\"").contains("unknown variant `n`"));
+    }
+
+    #[test]
+    fn view_and_default_storey() {
+        let two = |view: &str, a: &str, b: &str| {
+            format!(
+                "{view}\n[[storey]]\nid = \"a\"\n{a}\n[[storey.room]]\nid = \"r1\"\n\
+                 outline = [[0, 0], [2, 0], [2, 3]]\n\
+                 [[storey]]\nid = \"b\"\n{b}\n[[storey.room]]\nid = \"r2\"\n\
+                 outline = [[0, 0], [2, 0], [2, 3]]"
+            )
+        };
+        let house = parse(&two("view = \"nw\"", "", "default = true")).unwrap();
+        assert_eq!((house.view(), house.default_storey()), (View::Nw, 1));
+        for (text, view) in [("ne", View::Ne), ("sw", View::Sw), ("se", View::Se)] {
+            let house = parse(&two(&format!("view = \"{text}\""), "default = false", "")).unwrap();
+            assert_eq!((house.view(), house.default_storey()), (view, 0));
+        }
         assert_eq!(
-            err("version = 2\nfloors = []"),
-            "version 2 is not supported (this energybrain reads version 1)"
+            err(&two("", "default = true", "default = true")),
+            "storey[1].default: only one storey can be the default (also storey[0])"
         );
-        assert!(err("version = 1\nfloors = []").contains("unknown field `floors`"));
-        assert!(err("version = ").contains("TOML parse error"));
     }
 
     #[test]
     fn rejects_structural_mistakes() {
+        assert_eq!(err(""), "storey: at least one [[storey]] is required");
         assert_eq!(
-            err("version = 1"),
-            "storey: at least one [[storey]] is required"
-        );
-        assert_eq!(
-            err("version = 1\n[[storey]]\nid = \"g\""),
+            err("[[storey]]\nid = \"g\""),
             "storey[0].room: at least one [[storey.room]] is required"
         );
         let with = |storey: &str, room: &str| {
             format!(
-                "version = 1\n[[storey]]\n{storey}\n[[storey.room]]\n{room}\n\
+                "[[storey]]\n{storey}\n[[storey.room]]\n{room}\n\
                  outline = [[0, 0], [2, 0], [2, 3]]"
             )
         };
@@ -540,10 +584,8 @@ mod tests {
             "storey[0].room[0].area_m2: must be a positive number"
         );
         assert_eq!(
-            err(
-                "version = 1\n[[storey]]\nid = \"g\"\n[[storey.room]]\nid = \"a\"\n\
-                 outline = [[0, 0], [1, 0]]"
-            ),
+            err("[[storey]]\nid = \"g\"\n[[storey.room]]\nid = \"a\"\n\
+                 outline = [[0, 0], [1, 0]]"),
             "storey[0].room[0].outline: needs at least 3 points"
         );
         assert!(
@@ -573,7 +615,7 @@ mod tests {
     #[test]
     fn the_skills_format_reference_matches() {
         let reference = include_str!("../../../skills/house-plan/reference/format.md");
-        assert!(reference.starts_with(&format!("# house.toml, format version {VERSION}")));
+        assert!(reference.starts_with("# house.toml\n"));
         let block = reference
             .split("```toml\n")
             .nth(1)
@@ -600,7 +642,7 @@ mod tests {
     /// Two rooms side by side on one storey; `second` is shifted by `dx`.
     fn pair(dx: f64, area: f64) -> House {
         parse(&format!(
-            "version = 1\n[[storey]]\nid = \"g\"\n\
+            "[[storey]]\nid = \"g\"\n\
              [[storey.room]]\nid = \"a\"\noutline = [[0, 0], [2, 0], [2, 2], [0, 2]]\n\
              area_m2 = {area}\n\
              [[storey.room]]\nid = \"b\"\noutline = [[{}, 0], [{}, 0], [{}, 2], [{}, 2]]",

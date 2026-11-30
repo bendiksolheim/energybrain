@@ -603,7 +603,7 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
 fn the_stored_house_plan_is_used_only_if_it_parses() {
     let store = SqliteStore::open_in_memory().unwrap();
     assert_eq!(stored_house(store.latest_plan()), None);
-    store.save_plan(ts(NOW), "version = 2").unwrap();
+    store.save_plan(ts(NOW), "[[storey]]").unwrap();
     assert_eq!(stored_house(store.latest_plan()), None);
     let example = include_str!("../../../config/house.example.toml");
     store.save_plan(ts(NOW), example).unwrap();

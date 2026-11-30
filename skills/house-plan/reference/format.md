@@ -1,13 +1,17 @@
-# house.toml, format version 1
+# house.toml
 
-energybrain reads exactly this; unknown keys are errors.
+energybrain reads exactly this; unknown keys are errors. energybrain draws the storeys as a
+stack seen at an angle from one corner, one storey solid and the others faded, with arrows to
+switch between them.
 
 ```toml
-version = 1                   # required, always 1
+view = "se"                   # optional, default "se": the corner of the drawing the house is
+                              # seen from: "ne", "nw", "se" or "sw" (the drawing's top is north)
 
-[[storey]]                    # one per storey; drawn as panels in this order
+[[storey]]                    # one per storey, listed from the BOTTOM up
 id = "ground"                 # required: a-z, 0-9, _ and - only; unique among storeys
 name = "Ground floor"         # optional, defaults to the id
+default = true                # optional, on at most one storey: shown first (else the bottom one)
 
 [[storey.room]]               # at least one per storey
 id = "bathroom"               # required: a-z, 0-9, _ and - only; unique in the whole house
@@ -20,7 +24,10 @@ outdoor = false               # optional: true for a driveway, carport or terrac
 ## Coordinates
 
 - Metres. x grows to the right, y grows **downwards**, as on the drawing.
-- Each storey has its own origin; storeys are not aligned with each other.
+- **All storeys share one origin.** A wall that stands above another has the same coordinates
+  on both storeys, so the storeys line up when stacked. Pick the origin from a wall that runs
+  through every storey (usually an outer wall); storeys may differ in size and position, e.g.
+  a basement under part of the house.
 - Numbers may be integers or decimals (`3` or `3.0`).
 
 ## Outlines
@@ -33,7 +40,8 @@ outdoor = false               # optional: true for a driveway, carport or terrac
 
 ## What energybrain refuses (errors)
 
-A wrong or missing `version`, unknown keys, a missing `id` or `outline`, bad ids, duplicate
+Unknown keys (including an old `version` key), a `view` other than the four corners, more
+than one `default` storey, a missing `id` or `outline`, bad ids, duplicate
 ids, no storeys, a storey without rooms, a bad outline (above), a non-positive `area_m2`.
 
 ## What energybrain accepts but warns about

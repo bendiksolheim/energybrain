@@ -5,8 +5,9 @@ description: Turns floor plan drawings (photos, scans, PDFs or screenshots of a 
 
 # House plan for energybrain
 
-energybrain shows the house as a 2D floor plan on its front page, with each room tinted by
-the state of its floor heating, and the EV charger and other devices drawn as icons. The plan
+energybrain shows the house on its front page as a stack of storeys seen at an angle, with each
+room tinted by the state of its floor heating, and the EV charger and other devices drawn as
+icons. The plan
 comes from a small TOML file, `house.toml`: storeys, and rooms as polygons in metres. Your
 job is to write that file from the user's drawings, check it, show the user a preview, take
 their corrections, and hand them the finished file.
@@ -39,7 +40,8 @@ energybrain will, and draws a preview.
 2. **Read each drawing carefully before writing anything.** For every room write down: its
    name, the printed area if any (Norwegian drawings write "7,5 m²" or "BRA 7,5": comma is
    the decimal separator), and any dimension lines (often in millimetres: "2400" = 2.4 m).
-   Note which rooms are neighbours and which walls line up across the storey.
+   Note which rooms are neighbours and which walls line up across the storey, and which walls
+   stand above each other from one storey to the next (outer walls, the stairwell).
 
 3. **Find the scale.** Prefer dimension lines. Without them, use printed areas: take a large,
    clearly rectangular room, measure its sides in the image (pixels), and pick the scale that
@@ -47,13 +49,24 @@ energybrain will, and draws a preview.
    (PIL) and measure pixel positions of walls instead of estimating by eye; long dark
    horizontal and vertical runs of pixels are walls. Snap coordinates to 5 cm.
 
-4. **Write the outlines.** Put each storey's origin at its top-left corner, x to the right,
-   y downwards, as on the drawing. Go around each room in order (either direction).
+4. **Line the storeys up.** All storeys share **one origin**, so the stack lines up. Pick a
+   corner of an outer wall that every storey has (e.g. the top-left corner of the house on the
+   main floor) as `[0, 0]`, and place every other storey relative to it: a wall above another
+   wall gets the same coordinates. Drawings of different storeys are often at different scales
+   or cropped differently; line them up by those shared walls, not by the edge of the image.
+   If storeys share no wall at all, ask the user how they sit relative to each other.
+
+5. **Write the outlines.** x to the right, y downwards, as on the drawing. Go around each room in order (either direction).
    Rectangles need 4 points; an L-shaped room 6. Reuse the exact numbers of shared corners.
    Small spaces (a closet, a shaft) can be merged into the room they open onto, or left out.
    Ask if unsure.
 
-5. **Check.** Save the file as `house.toml` and run:
+   List storeys **from the bottom up** (basement first). Mark the storey the user looks at
+   most (usually the main floor) with `default = true`. Leave `view` out unless the user wants
+   the house seen from another corner: `"se"` is from the drawing's bottom right; the user may
+   pick the corner whose view shows the important rooms best.
+
+6. **Check.** Save the file as `house.toml` and run:
 
        python3 scripts/check_plan.py house.toml preview
 
@@ -62,13 +75,14 @@ energybrain will, and draws a preview.
      than 10 % off its printed area. Usually a misread dimension or a wrong corner. Fix it,
      or explain it (printed areas sometimes exclude a shower or a stairwell).
    - `WARNING rooms a and b overlap`: two outlines overlap by more than a wall. Fix it.
-   The preview lists each room's drawn and printed area.
+   The preview lists each room's drawn and printed area, and draws each storey in the same
+   frame with the storey below as a faint dashed outline: check that the outer walls line up.
 
-6. **Show the preview** (`preview.png` if it was written, else `preview.svg`) next to the
+7. **Show the preview** (`preview.png` if it was written, else `preview.svg`) next to the
    user's drawing, and ask them to compare. Take corrections in their words ("the hall is
-   wider", "bathroom and laundry are swapped", "skip the loft") and repeat from step 5.
+   wider", "bathroom and laundry are swapped", "skip the loft") and repeat from step 6.
 
-7. **Hand over the file** once the user is happy. Give them `house.toml` as a file to
+8. **Hand over the file** once the user is happy. Give them `house.toml` as a file to
    download, and tell them:
    - In energybrain, open the front page and tap "Add a house plan" (or "Change the house
      plan"), choose the file, tap Check, then Save. The front page shows it straight away.

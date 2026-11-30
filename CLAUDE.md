@@ -425,3 +425,9 @@ keep it up to date if a decision changes.
   plus a PNG when matplotlib is there (the Claude app's sandbox). Python is outside the gate.
   A test in `energybrain-house` parses the format reference's example. User docs:
   `docs/house-plan.md`.
+- H5 (stacked view, PLAN.md §12, user decision 2026-11-30): `house.toml` is **not versioned**
+  (no backwards compatibility needed: the `version` key is gone and now an unknown key). All
+  storeys share one origin and are listed bottom to top; top-level `view` (`ne`/`nw`/`se`/`sw`,
+  default `se`, `House::view`) and `default = true` on at most one storey
+  (`House::default_storey`, else 0). The skill's checker preview draws every storey in one
+  frame with the storey below dashed, to check alignment.

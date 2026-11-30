@@ -385,13 +385,17 @@ mod tests {
         let empty = plan_editor(&state).await.unwrap();
         assert_eq!((empty.text.as_str(), empty.saved), ("", None));
         assert_eq!(
-            check_plan_text(&state, "version = 2").error.as_deref(),
-            Some("version 2 is not supported (this energybrain reads version 1)")
+            check_plan_text(&state, "[[storey]]\nid = \"g\"")
+                .error
+                .as_deref(),
+            Some("storey[0].room: at least one [[storey.room]] is required")
         );
         // An unusable plan is refused and changes nothing.
         assert_eq!(
-            save_plan(&state, "version = 2".into()).await.unwrap_err(),
-            "version 2 is not supported (this energybrain reads version 1)"
+            save_plan(&state, "[[storey]]\nid = \"g\"".into())
+                .await
+                .unwrap_err(),
+            "storey[0].room: at least one [[storey.room]] is required"
         );
         assert_eq!(house_plan(&state), None);
         assert_eq!(plan_editor(&state).await.unwrap().saved, None);
@@ -431,7 +435,7 @@ mod tests {
         let plan = house_plan(&state).unwrap();
         assert_eq!(plan.storeys.len(), 3);
         // The fixture site's car is pinned on the ground floor.
-        assert_eq!(plan.storeys[0].pins[0].icon.device, "car");
+        assert_eq!(plan.storeys[1].pins[0].icon.device, "car");
     }
 
     #[test]
