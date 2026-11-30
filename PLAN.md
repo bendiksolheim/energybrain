@@ -1332,12 +1332,12 @@ migration 4 with `SqliteStore::adopt_charger`, `TopicConfig::sheddable`, the mon
 ## 12. House plan (devices on a floor plan)
 
 Goal: the front page shows the house as a floor plan, with each device in its room and
-coloured by its state, so you can see at a glance what is on. It's 2D first, built so an
-isometric view can come later from the same data. A real 3D view (WebGL) is out: it would
+coloured by its state, so you can see at a glance what is on. It started as flat 2D panels;
+since 2026-11-30 it's a stacked perspective view (see "Stacked view" below). A real 3D view (WebGL) is out: it would
 break the web app's "no JS" rule (§10). Decided with the user on 2026-11-28.
 
 ### Decisions
-- **Look:** one SVG panel per storey, stacked on a phone, drawn in Rust like the charts
+- **Look:** *(H1–H4; replaced by the stacked view below)* one SVG panel per storey, stacked on a phone, drawn in Rust like the charts
   (§10). Rooms are polygons, roughly to scale (±20 cm is plenty). Walls are just the shared
   edges: no wall thickness, doors or windows in format version 1.
 - **Colour = device state**, the four states the device list already uses
@@ -1421,4 +1421,43 @@ worked example, plus a small Python renderer for the preview in the desktop app'
 and a `just` recipe that zips it for upload. Then try it on the real drawings: this decides
 whether the planner fallback is needed. It doesn't depend on H2/H3.
 
-**Later.** Isometric view (storey `elevation`/`height`); doors and windows.
+### Stacked view (decided with the user on 2026-11-30)
+The one-panel-per-storey look took a whole laptop screen for a long three-storey house
+(20 × 8 m drawn tall). It's replaced, not kept as an option, by **one panel showing the storeys
+as an exploded stack in perspective**. The decisions came from a throwaway mockup with three
+made-up houses (long 3-storey, compact 2-storey, L-shaped bungalow), because it has to work
+for most houses, not just this one.
+- **Projection:** seen from a **diagonal** only (`ne`, `nw`, `se`, `sw`; straight-on views
+  were rejected in the mockup: with perspective they read as a stretched rectangle). Fixed by
+  us: tilt **30°** above the horizon, gap **3.5 m** between storey slabs, **low walls** (0.5 m)
+  on every indoor room edge, a thin slab edge (0.22 m), perspective with the camera at
+  `3.1 × size` from the house centre, where `size` = the footprint's diagonal + storeys ×
+  (gap + wall height). Shapes are drawn back to front (storeys bottom up; inside a storey:
+  slab edges, floors, walls, each sorted far to near). Room names and icons stay upright and
+  flat; a name is left out when the room is too small on screen, colour and icons stay.
+- **Ghosted:** one storey is solid; the others are drawn in place (the picture doesn't jump)
+  with their room colours at half strength, without names or icons, so what's on elsewhere is
+  still visible. ↑/↓ arrows on the right with the storey's name switch storeys (a client-side
+  signal; not in the URL, not remembered, no automatic switching). Before hydration the
+  default storey shows and the arrows do nothing. A one-storey house is one slab, no arrows.
+- **Format changes** (no versioning and no backwards compatibility: the real plan isn't made
+  yet, so the `version` key goes away): every storey shares **one origin** (the skill lines
+  them up by a common outer wall); storeys are listed **bottom to top**; top-level
+  `view = "se"` (default `se`); `default = true` on at most one storey (two is an error;
+  none means the bottom one). Storeys may differ in size and position.
+- Phones get the same view; the `/house/edit` preview uses it too.
+
+**H5 — Format for stacking.** Drop `version`; shared origin and bottom-to-top order
+documented; `view` and `default` parsed and validated; `config/house.example.toml`, the
+skill's `reference/format.md`, `SKILL.md` (aligning storeys) and `scripts/check_plan.py`
+updated together.
+
+**H6 — Projection.** `energybrain-view::house`: the stacked perspective scene (projection,
+draw order, slab edges, walls, label visibility, ghosting per selected storey) fitted to one
+view box, plus label/icon positions in percent; insta snapshots for each diagonal and for
+one- and three-storey houses.
+
+**H7 — Web.** One panel on `/` and in the editor's preview, arrows and the selected-storey
+signal, the per-storey panels removed. Checked on the phone width and in the dev house.
+
+**Later.** Doors and windows.
