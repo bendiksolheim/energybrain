@@ -1,49 +1,62 @@
-//! The house plan on the front page (PLAN.md §12): every storey as a panel, rooms as SVG
-//! paths, floors tinting their room, other devices as icons at the room's label point or at
-//! their own position.
+//! The house plan on the front page (PLAN.md §12): the storeys as a stack of slabs seen in
+//! perspective from one corner ([`crate::stack`]), rooms as SVG paths, floors tinting their
+//! room, other devices as icons at the room's label point or at their own position. The page
+//! shows one storey solid and the others faded, and switches between them.
 //!
 //! The geometry ([`PlanView`]) only changes when a new plan is uploaded; the colours come from
 //! the live status ([`DeviceChip`]s) through [`room_state`] and [`device_state`].
 
-use std::fmt::Write;
+use std::collections::BTreeMap;
 
-use energybrain_house::{House, Point};
+use energybrain_house::{House, Point, Room, RoomId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::fmt::{LocalClock, short_date};
 use crate::history::{DeviceKind, Site};
+use crate::stack::{Camera, Fit, SLAB, WALL, floor_height, path, room_around};
 use crate::status::{DeviceChip, DeviceState};
 
 /// Plans larger than this are refused (the example is 3 KB).
 pub const MAX_PLAN_BYTES: usize = 256 * 1024;
 
-/// Space around each storey's rooms, in metres, so outlines and labels at the edge aren't cut.
-const MARGIN: f64 = 0.25;
-/// View-box units per metre (centimetres).
-const UNITS: f64 = 100.0;
+/// Plan widths (CSS px) at which a room's name may start to show; the page hides names in
+/// narrower plans with container queries. A name that needs more than the last never shows.
+pub const NAME_WIDTHS: [u32; 6] = [0, 400, 560, 720, 900, 1200];
+/// About how wide a room name's characters are (11 px system font), and its padding.
+const CHAR_PX: f64 = 6.0;
+const NAME_PAD_PX: f64 = 8.0;
+/// Height a label needs: a name alone, or a name above icons.
+const NAME_PX: f64 = 16.0;
+const NAME_AND_ICONS_PX: f64 = 40.0;
 
-/// The whole plan.
+/// The whole plan: one SVG of `width` × `height` view-box units holding every storey, with
+/// labels and icons laid over it in percent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanView {
-    /// Storeys, in the plan's order.
+    /// View-box width.
+    pub width: f64,
+    /// View-box height.
+    pub height: f64,
+    /// Storeys, bottom to top (the order they are drawn in).
     pub storeys: Vec<StoreyView>,
+    /// The storey shown first (index into `storeys`).
+    pub default_storey: usize,
 }
 
-/// One storey: an SVG of `width` × `height` view-box units (cm) holding the rooms, with labels
-/// and icons laid over it in percent.
+/// One storey: its slab, rooms and walls, each drawn in this order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoreyView {
     /// Storey id.
     pub id: String,
     /// Display name.
     pub name: String,
-    /// View-box width.
-    pub width: f64,
-    /// View-box height.
-    pub height: f64,
+    /// The slab's edges, as one SVG path.
+    pub slab: String,
     /// Rooms, in the plan's order.
     pub rooms: Vec<RoomView>,
+    /// The low walls on indoor rooms' edges, far to near.
+    pub walls: Vec<String>,
     /// Devices drawn at their own position.
     pub pins: Vec<Pin>,
 }
@@ -55,16 +68,19 @@ pub struct RoomView {
     pub id: String,
     /// Display name.
     pub name: String,
-    /// SVG path data in view-box units.
+    /// SVG path data in view-box units: the room's floor.
     pub path: String,
-    /// An outdoor area (drawn dashed).
+    /// An outdoor area (drawn dashed, without walls).
     pub outdoor: bool,
     /// The floors heating this room (device ids): they tint it.
     pub floors: Vec<String>,
-    /// Label point, percent of the storey's width.
+    /// Label point, percent of the plan's width.
     pub left: f64,
-    /// Label point, percent of the storey's height.
+    /// Label point, percent of the plan's height.
     pub top: f64,
+    /// The narrowest plan width (one of [`NAME_WIDTHS`]) at which the name fits in the room;
+    /// `None`: the room is always too small for it.
+    pub name_from: Option<u32>,
     /// Other devices in the room without their own position, shown under its name.
     pub icons: Vec<Icon>,
 }
@@ -85,130 +101,219 @@ pub struct Icon {
 pub struct Pin {
     /// The device.
     pub icon: Icon,
-    /// Percent of the storey's width.
+    /// Percent of the plan's width.
     pub left: f64,
-    /// Percent of the storey's height.
+    /// Percent of the plan's height.
     pub top: f64,
 }
 
-/// Maps a storey's metres to its view box.
-struct Frame {
-    origin: (f64, f64),
-    size: (f64, f64),
-}
-
-impl Frame {
-    fn units(&self, p: Point) -> (f64, f64) {
-        (
-            (p.x.value() - self.origin.0) * UNITS,
-            (p.y.value() - self.origin.1) * UNITS,
-        )
-    }
-
-    /// Percent of the width and height, to 0.1 %.
-    fn percent(&self, p: Point) -> (f64, f64) {
-        let (x, y) = self.units(p);
-        let pct = |v: f64, of: f64| (v / of * 1000.0).round() / 10.0;
-        (pct(x, self.size.0), pct(y, self.size.1))
-    }
+/// What the configured devices put in each room.
+#[derive(Default)]
+struct Contents {
+    floors: Vec<String>,
+    icons: Vec<Icon>,
+    pins: Vec<(Icon, Point)>,
 }
 
 /// The plan as the page draws it, with the configured devices in their rooms. Placements in
 /// rooms the plan doesn't have are left out (the upload page warns about them); a floor
 /// always tints its whole room, even with a `position`.
 pub fn plan_view(house: &House, site: &Site) -> PlanView {
-    let mut storeys: Vec<StoreyView> = house
-        .storeys()
-        .iter()
-        .map(|storey| {
-            let frame = frame(storey);
-            let rooms = storey
-                .rooms
-                .iter()
-                .map(|room| {
-                    let (left, top) = frame.percent(room.outline.label_point());
-                    RoomView {
-                        id: room.id.to_string(),
-                        name: room.name.clone(),
-                        path: path(&frame, room.outline.points()),
-                        outdoor: room.outdoor,
-                        floors: Vec::new(),
-                        left,
-                        top,
-                        icons: Vec::new(),
-                    }
-                })
-                .collect();
-            StoreyView {
-                id: storey.id.to_string(),
-                name: storey.name.clone(),
-                width: frame.size.0,
-                height: frame.size.1,
-                rooms,
-                pins: Vec::new(),
-            }
-        })
-        .collect();
+    let mut contents: BTreeMap<RoomId, Contents> = BTreeMap::new();
     for placement in &site.placements {
         let Some(device) = site.devices.iter().find(|d| d.id == placement.device) else {
             continue;
         };
-        let Some((s, r)) = house.storeys().iter().enumerate().find_map(|(s, storey)| {
-            storey
-                .rooms
-                .iter()
-                .position(|room| room.id == placement.room)
-                .map(|r| (s, r))
-        }) else {
+        if house.room(&placement.room).is_none() {
             continue;
-        };
+        }
         let icon = Icon {
             device: device.id.to_string(),
             name: device.name.clone(),
             kind: device.kind,
         };
-        let storey = &mut storeys[s];
+        let room = contents.entry(placement.room.clone()).or_default();
         match (device.kind, placement.position) {
-            (DeviceKind::Floor, _) => storey.rooms[r].floors.push(icon.device),
-            (DeviceKind::EvCharger | DeviceKind::Monitor, None) => storey.rooms[r].icons.push(icon),
-            (DeviceKind::EvCharger | DeviceKind::Monitor, Some(at)) => {
-                let (left, top) = frame(&house.storeys()[s]).percent(at);
-                storey.pins.push(Pin { icon, left, top });
-            }
+            (DeviceKind::Floor, _) => room.floors.push(icon.device),
+            (DeviceKind::EvCharger | DeviceKind::Monitor, None) => room.icons.push(icon),
+            (DeviceKind::EvCharger | DeviceKind::Monitor, Some(at)) => room.pins.push((icon, at)),
         }
     }
-    PlanView { storeys }
+
+    let camera = camera(house);
+    let storeys: Vec<_> = house
+        .storeys()
+        .iter()
+        .enumerate()
+        .map(|(i, storey)| Scene::of(&camera, &storey.rooms, floor_height(i)))
+        .collect();
+    let fit = Fit::new(storeys.iter().flat_map(Scene::points));
+    let storeys = house
+        .storeys()
+        .iter()
+        .zip(storeys)
+        .map(|(storey, scene)| {
+            let z = scene.z;
+            let mut pins = Vec::new();
+            let rooms = storey
+                .rooms
+                .iter()
+                .zip(scene.floors)
+                .map(|(room, floor)| {
+                    let inside = contents.remove(&room.id).unwrap_or_default();
+                    for (icon, at) in inside.pins {
+                        let (left, top) =
+                            fit.percent(camera.project(at.x.value(), at.y.value(), z));
+                        pins.push(Pin { icon, left, top });
+                    }
+                    room_view(room, &floor, &fit, &camera, z, inside.floors, inside.icons)
+                })
+                .collect();
+            StoreyView {
+                id: storey.id.to_string(),
+                name: storey.name.clone(),
+                slab: scene
+                    .slab
+                    .into_iter()
+                    .map(|face| path(face.into_iter().map(|p| fit.units(p))))
+                    .collect(),
+                rooms,
+                walls: scene
+                    .walls
+                    .into_iter()
+                    .map(|face| path(face.into_iter().map(|p| fit.units(p))))
+                    .collect(),
+                pins,
+            }
+        })
+        .collect();
+    PlanView {
+        width: Fit::WIDTH,
+        height: fit.height,
+        storeys,
+        default_storey: house.default_storey(),
+    }
 }
 
-/// The storey's rooms' bounds plus the margin.
-fn frame(storey: &energybrain_house::Storey) -> Frame {
+/// The camera for the whole house: every storey shares one origin.
+fn camera(house: &House) -> Camera {
     let (mut lo, mut hi) = (
         (f64::INFINITY, f64::INFINITY),
         (f64::NEG_INFINITY, f64::NEG_INFINITY),
     );
-    for room in &storey.rooms {
+    for room in house.storeys().iter().flat_map(|s| &s.rooms) {
         let b = room.outline.bounds();
         lo = (lo.0.min(b.min.x.value()), lo.1.min(b.min.y.value()));
         hi = (hi.0.max(b.max.x.value()), hi.1.max(b.max.y.value()));
     }
-    let size = |from: f64, to: f64| ((to - from + 2.0 * MARGIN) * UNITS).round();
-    Frame {
-        origin: (lo.0 - MARGIN, lo.1 - MARGIN),
-        size: (size(lo.0, hi.0), size(lo.1, hi.1)),
+    Camera::new(house.view(), lo, hi, house.storeys().len())
+}
+
+type Face = Vec<(f64, f64)>;
+
+/// One storey in picture coordinates, before fitting.
+struct Scene {
+    z: f64,
+    /// Each room's floor, in the plan's order.
+    floors: Vec<Face>,
+    slab: Vec<Face>,
+    walls: Vec<Face>,
+}
+
+impl Scene {
+    fn of(camera: &Camera, rooms: &[Room], z: f64) -> Self {
+        let at = |p: Point, z: f64| camera.project(p.x.value(), p.y.value(), z);
+        // Every indoor edge once (rooms sharing a wall share its corners), far to near.
+        let mut edges: BTreeMap<_, (Point, Point)> = BTreeMap::new();
+        for room in rooms.iter().filter(|r| !r.outdoor) {
+            let points = room.outline.points();
+            for (i, &a) in points.iter().enumerate() {
+                let b = points[(i + 1) % points.len()];
+                let (ka, kb) = (corner_key(a), corner_key(b));
+                edges.entry((ka.min(kb), ka.max(kb))).or_insert((a, b));
+            }
+        }
+        let mut edges: Vec<_> = edges.into_values().collect();
+        let nearness = |(a, b): &(Point, Point)| {
+            camera.nearness(
+                f64::midpoint(a.x.value(), b.x.value()),
+                f64::midpoint(a.y.value(), b.y.value()),
+            )
+        };
+        edges.sort_by(|e, f| nearness(e).total_cmp(&nearness(f)));
+        let face = |(a, b): &(Point, Point), from: f64, to: f64| {
+            vec![at(*a, from), at(*b, from), at(*b, to), at(*a, to)]
+        };
+        Self {
+            z,
+            floors: rooms
+                .iter()
+                .map(|r| r.outline.points().iter().map(|&p| at(p, z)).collect())
+                .collect(),
+            slab: edges.iter().map(|e| face(e, z, z - SLAB)).collect(),
+            walls: edges.iter().map(|e| face(e, z, z + WALL)).collect(),
+        }
+    }
+
+    fn points(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.floors
+            .iter()
+            .chain(&self.slab)
+            .chain(&self.walls)
+            .flatten()
+            .copied()
     }
 }
 
-/// `M x y L x y … Z` in whole view-box units.
-fn path(frame: &Frame, points: &[Point]) -> String {
-    let mut d = String::new();
-    for (i, p) in points.iter().enumerate() {
-        let (x, y) = frame.units(*p);
-        let command = if i == 0 { "M" } else { "L" };
-        // Writing to a `String` cannot fail.
-        let _ = write!(d, "{command}{x:.0} {y:.0}");
+/// A corner's key for finding walls drawn by two rooms: whole centimetres. Plans are tens of
+/// metres (validated finite), far within `i64`.
+#[allow(clippy::cast_possible_truncation)]
+fn corner_key(p: Point) -> (i64, i64) {
+    (
+        (p.x.value() * 100.0).round() as i64,
+        (p.y.value() * 100.0).round() as i64,
+    )
+}
+
+fn room_view(
+    room: &Room,
+    floor: &[(f64, f64)],
+    fit: &Fit,
+    camera: &Camera,
+    z: f64,
+    floors: Vec<String>,
+    icons: Vec<Icon>,
+) -> RoomView {
+    let label = room.outline.label_point();
+    let label = camera.project(label.x.value(), label.y.value(), z);
+    let (left, top) = fit.percent(label);
+    let floor: Vec<_> = floor.iter().map(|&p| fit.units(p)).collect();
+    let (across, down) = room_around(&floor, fit.units(label));
+    // The label needs `px` in a room `2 × units` wide: the plan must be `px × WIDTH / (2 ×
+    // units)` px wide.
+    let need = |px: f64, units: f64| px * Fit::WIDTH / (2.0 * units);
+    // Character counts of names are tiny; the conversion is exact.
+    #[allow(clippy::cast_precision_loss)]
+    let name_px = room.name.chars().count() as f64 * CHAR_PX + NAME_PAD_PX;
+    let height_px = if icons.is_empty() {
+        NAME_PX
+    } else {
+        NAME_AND_ICONS_PX
+    };
+    let width = need(name_px, across).max(need(height_px, down));
+    RoomView {
+        id: room.id.to_string(),
+        name: room.name.clone(),
+        path: path(floor),
+        outdoor: room.outdoor,
+        floors,
+        left,
+        top,
+        name_from: NAME_WIDTHS
+            .into_iter()
+            .find(|&w| width <= f64::from(w.max(300))),
+        icons,
     }
-    d.push('Z');
-    d
 }
 
 /// A stored plan, as the editor needs it.
@@ -401,13 +506,53 @@ mod tests {
         let ground = &p.storeys[1];
         assert_eq!(ground.pins.len(), 1);
         assert_eq!(ground.pins[0].icon.device, "car");
-        // 14 m + margins wide, 9 m + margins high; the car at 12.5 m, 8 m.
-        assert_eq!((ground.width, ground.height), (1450.0, 950.0));
-        assert_eq!((ground.pins[0].left, ground.pins[0].top), (87.9, 86.8));
         assert!(room("driveway").outdoor);
-        assert_eq!(room("bathroom").path, "M325 675L625 675L625 925L325 925Z");
-        // The bathroom's label is within a grid cell (7.5 cm) of its centre (32.8 %, 84.2 %).
-        assert_eq!((room("bathroom").left, room("bathroom").top), (32.5, 84.1));
+        // The example says so: seen from the south-east, the ground floor first.
+        assert_eq!(p.default_storey, 1);
+        assert_eq!(p.width, 1000.0);
+        // Three storeys of a 14 × 9 m house, stacked, are about as tall as they are wide.
+        assert_eq!(p.height, 905.0);
+        assert_eq!((ground.pins[0].left, ground.pins[0].top), (69.8, 85.1));
+        // Seen from a corner, the rectangular bathroom is a rhombus, nearer edges larger.
+        assert_eq!(room("bathroom").path, "M287 495L434 566L301 627L153 554Z");
+        assert_eq!((room("bathroom").left, room("bathroom").top), (29.2, 61.7));
+        // Every indoor edge has a wall, once: shared walls with the same corners count once,
+        // the outdoor driveway has none.
+        let walls: Vec<_> = p.storeys.iter().map(|s| s.walls.len()).collect();
+        assert_eq!(walls, [11, 19, 7]);
+        assert_eq!(ground.slab.matches('M').count(), 19);
+        // The example's rooms are big enough for their names in any plan.
+        assert!(
+            p.storeys
+                .iter()
+                .flat_map(|s| &s.rooms)
+                .all(|r| r.name_from == Some(0))
+        );
+    }
+
+    /// A storey with one wide room and a long, narrow one (`name`), seen from `view`.
+    fn narrow(view: &str, name: &str, width: f64) -> RoomView {
+        let house = energybrain_house::parse(&format!(
+            "view = \"{view}\"\n[[storey]]\nid = \"g\"\n\
+             [[storey.room]]\nid = \"big\"\noutline = [[0, 0], [12, 0], [12, 8], [0, 8]]\n\
+             [[storey.room]]\nid = \"n\"\nname = \"{name}\"\n\
+             outline = [[12, 0], [{0}, 0], [{0}, 8], [12, 8]]",
+            12.0 + width
+        ))
+        .unwrap();
+        plan_view(&house, &fixtures::site()).storeys[0].rooms[1].clone()
+    }
+
+    #[test]
+    fn names_show_only_where_they_fit() {
+        assert_eq!(narrow("se", "Hall", 4.0).name_from, Some(0));
+        assert_eq!(narrow("se", "Hall", 1.0).name_from, Some(400));
+        assert_eq!(narrow("se", "Hall", 0.5).name_from, Some(900));
+        assert_eq!(
+            narrow("nw", "A rather long room name", 2.0).name_from,
+            Some(1200)
+        );
+        assert_eq!(narrow("se", "A rather long room name", 1.0).name_from, None);
     }
 
     #[test]

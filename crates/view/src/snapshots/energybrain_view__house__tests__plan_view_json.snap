@@ -1,36 +1,39 @@
 ---
 source: crates/view/src/house.rs
-assertion_line: 383
+assertion_line: 476
 expression: "serde_json::to_string_pretty(&plan()).unwrap()"
 ---
 {
+  "width": 1000.0,
+  "height": 905.0,
   "storeys": [
     {
       "id": "basement",
       "name": "Basement",
-      "width": 1050.0,
-      "height": 550.0,
+      "slab": "M230 637L473 526L473 539L231 650ZM473 526L757 660L757 673L473 539ZM613 731L757 660L757 673L613 744ZM757 660L959 755L959 768L757 673ZM514 780L230 637L231 650L514 793ZM757 660L514 780L514 793L757 673ZM514 780L613 731L613 744L514 793ZM816 830L613 731L613 744L815 843ZM959 755L816 830L815 843L959 768ZM717 881L514 780L514 793L716 895ZM816 830L717 881L716 895L815 843Z",
       "rooms": [
         {
           "id": "basement",
           "name": "Family room",
-          "path": "M25 25L625 25L625 525L25 525Z",
+          "path": "M473 526L757 660L514 780L230 637Z",
           "outdoor": false,
           "floors": [
             "basement"
           ],
-          "left": 31.7,
-          "top": 49.5,
+          "left": 49.8,
+          "top": 71.7,
+          "name_from": 0,
           "icons": []
         },
         {
           "id": "laundry",
           "name": "Laundry",
-          "path": "M625 25L1025 25L1025 325L625 325Z",
+          "path": "M757 660L959 755L816 830L613 731Z",
           "outdoor": false,
           "floors": [],
           "left": 79.0,
-          "top": 30.9,
+          "top": 82.1,
+          "name_from": 0,
           "icons": [
             {
               "device": "heat_pump",
@@ -42,84 +45,124 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
         {
           "id": "storage",
           "name": "Storage",
-          "path": "M625 325L1025 325L1025 525L625 525Z",
+          "path": "M613 731L816 830L717 881L514 780Z",
           "outdoor": false,
           "floors": [],
-          "left": 79.0,
-          "top": 76.4,
+          "left": 66.9,
+          "top": 88.9,
+          "name_from": 0,
           "icons": []
         }
+      ],
+      "walls": [
+        "M230 637L473 526L473 497L229 607Z",
+        "M473 526L757 660L757 630L473 497Z",
+        "M613 731L757 660L757 630L613 700Z",
+        "M757 660L959 755L960 724L757 630Z",
+        "M514 780L230 637L229 607L514 749Z",
+        "M757 660L514 780L514 749L757 630Z",
+        "M514 780L613 731L613 700L514 749Z",
+        "M816 830L613 731L613 700L816 799Z",
+        "M959 755L816 830L816 799L960 724Z",
+        "M717 881L514 780L514 749L717 850Z",
+        "M816 830L717 881L717 850L816 799Z"
       ],
       "pins": []
     },
     {
       "id": "ground",
       "name": "Ground floor",
-      "width": 1450.0,
-      "height": 950.0,
+      "slab": "M222 394L471 289L471 302L223 408ZM471 289L761 416L760 430L471 302ZM12 483L222 394L223 408L12 497ZM761 416L968 507L967 521L760 430ZM512 530L222 394L223 408L512 544ZM761 416L512 530L512 544L760 430ZM222 394L720 627L719 641L223 408ZM153 554L12 483L12 497L154 568ZM287 495L153 554L154 568L287 509ZM287 495L434 566L435 580L287 509ZM968 507L720 627L719 641L967 521ZM720 627L512 530L512 544L719 641ZM642 665L287 495L287 509L642 679ZM301 627L153 554L154 568L301 641ZM434 566L301 627L301 641L435 580ZM434 566L642 665L642 679L435 580ZM720 627L642 665L642 679L719 641ZM508 730L301 627L301 641L508 745ZM642 665L508 730L508 745L642 679Z",
       "rooms": [
         {
           "id": "living",
           "name": "Living room",
-          "path": "M25 25L625 25L625 525L25 525Z",
+          "path": "M471 289L761 416L512 530L222 394Z",
           "outdoor": false,
           "floors": [],
-          "left": 22.9,
-          "top": 28.7,
+          "left": 49.6,
+          "top": 44.9,
+          "name_from": 0,
           "icons": []
         },
         {
           "id": "kitchen",
           "name": "Kitchen",
-          "path": "M625 25L1025 25L1025 525L625 525Z",
+          "path": "M761 416L968 507L720 627L512 530Z",
           "outdoor": false,
           "floors": [],
-          "left": 56.5,
-          "top": 28.3,
+          "left": 74.1,
+          "top": 56.9,
+          "name_from": 0,
           "icons": []
         },
         {
           "id": "hallway",
           "name": "Hallway",
-          "path": "M25 525L1025 525L1025 675L325 675L325 925L25 925Z",
+          "path": "M222 394L720 627L642 665L287 495L153 554L12 483Z",
           "outdoor": false,
           "floors": [],
-          "left": 12.9,
-          "top": 69.7,
+          "left": 22.7,
+          "top": 50.9,
+          "name_from": 0,
           "icons": []
         },
         {
           "id": "bathroom",
           "name": "Bathroom",
-          "path": "M325 675L625 675L625 925L325 925Z",
+          "path": "M287 495L434 566L301 627L153 554Z",
           "outdoor": false,
           "floors": [
             "bathroom"
           ],
-          "left": 32.5,
-          "top": 84.1,
+          "left": 29.2,
+          "top": 61.7,
+          "name_from": 0,
           "icons": []
         },
         {
           "id": "bedroom",
           "name": "Bedroom",
-          "path": "M625 675L1025 675L1025 925L625 925Z",
+          "path": "M434 566L642 665L508 730L301 627Z",
           "outdoor": false,
           "floors": [],
-          "left": 57.2,
-          "top": 84.2,
+          "left": 47.3,
+          "top": 71.5,
+          "name_from": 0,
           "icons": []
         },
         {
           "id": "driveway",
           "name": "Driveway",
-          "path": "M1125 425L1425 425L1425 925L1125 925Z",
+          "path": "M824 627L990 704L728 839L561 757Z",
           "outdoor": true,
           "floors": [],
-          "left": 87.5,
-          "top": 70.4,
+          "left": 77.7,
+          "top": 80.3,
+          "name_from": 0,
           "icons": []
         }
+      ],
+      "walls": [
+        "M222 394L471 289L470 259L221 363Z",
+        "M471 289L761 416L761 385L470 259Z",
+        "M12 483L222 394L221 363L10 452Z",
+        "M761 416L968 507L969 475L761 385Z",
+        "M512 530L222 394L221 363L512 498Z",
+        "M761 416L512 530L512 498L761 385Z",
+        "M222 394L720 627L720 594L221 363Z",
+        "M153 554L12 483L10 452L152 522Z",
+        "M287 495L153 554L152 522L286 463Z",
+        "M287 495L434 566L434 534L286 463Z",
+        "M968 507L720 627L720 594L969 475Z",
+        "M720 627L512 530L512 498L720 594Z",
+        "M642 665L287 495L286 463L642 632Z",
+        "M301 627L153 554L152 522L300 594Z",
+        "M434 566L301 627L300 594L434 534Z",
+        "M434 566L642 665L642 632L434 534Z",
+        "M720 627L642 665L642 632L720 594Z",
+        "M508 730L301 627L300 594L508 697Z",
+        "M642 665L508 730L508 697L642 632Z"
       ],
       "pins": [
         {
@@ -128,39 +171,50 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
             "name": "Car",
             "kind": "ev_charger"
           },
-          "left": 87.9,
-          "top": 86.8
+          "left": 69.8,
+          "top": 85.1
         }
       ]
     },
     {
       "id": "guest",
       "name": "Guest unit",
-      "width": 850.0,
-      "height": 400.0,
+      "slab": "M292 110L468 42L468 56L293 124ZM468 42L663 120L663 134L468 56ZM487 193L292 110L293 124L487 207ZM663 120L487 193L487 207L663 134ZM663 120L869 203L869 218L663 134ZM693 280L487 193L487 207L693 295ZM869 203L693 280L693 295L869 218Z",
       "rooms": [
         {
           "id": "guest_1",
           "name": "Guest room 1",
-          "path": "M25 25L425 25L425 375L25 375Z",
+          "path": "M468 42L663 120L487 193L292 110Z",
           "outdoor": false,
           "floors": [],
-          "left": 25.9,
-          "top": 50.0,
+          "left": 47.5,
+          "top": 12.6,
+          "name_from": 0,
           "icons": []
         },
         {
           "id": "guest_2",
           "name": "Guest room 2",
-          "path": "M425 25L825 25L825 375L425 375Z",
+          "path": "M663 120L869 203L693 280L487 193Z",
           "outdoor": false,
           "floors": [],
-          "left": 74.1,
-          "top": 50.0,
+          "left": 68.0,
+          "top": 22.0,
+          "name_from": 0,
           "icons": []
         }
       ],
+      "walls": [
+        "M292 110L468 42L468 10L291 78Z",
+        "M468 42L663 120L663 88L468 10Z",
+        "M487 193L292 110L291 78L487 160Z",
+        "M663 120L487 193L487 160L663 88Z",
+        "M663 120L869 203L870 170L663 88Z",
+        "M693 280L487 193L487 160L693 246Z",
+        "M869 203L693 280L693 246L870 170Z"
+      ],
       "pins": []
     }
-  ]
+  ],
+  "default_storey": 1
 }

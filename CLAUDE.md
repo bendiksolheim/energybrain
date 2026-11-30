@@ -431,3 +431,13 @@ keep it up to date if a decision changes.
   default `se`, `House::view`) and `default = true` on at most one storey
   (`House::default_storey`, else 0). The skill's checker preview draws every storey in one
   frame with the storey below dashed, to check alignment.
+- H6–H7: `energybrain-view::stack` holds the projection (`Camera`: yaw per `View`, 30° tilt,
+  perspective at 3.1 × size; `Fit` to a 1000-unit-wide view box; `room_around` for label
+  room). `PlanView` is one view box for the whole stack (`StoreyView { slab, rooms, walls,
+  pins }`, bottom to top, `default_storey`); walls are deduplicated by corner (whole cm) and
+  sorted far to near. `RoomView::name_from` is the narrowest plan width (`NAME_WIDTHS`) at
+  which the name fits; the page hides names with `@container` queries on `.plan-stack`. The
+  selected storey is a `StoreyChoice` signal owned by the header, because the plan is
+  rebuilt with every streamed status. Room fills are opaque (shed too: `color-mix`) so the
+  slab edges under them don't show through. Checked by driving headless Chromium over CDP
+  (a stdlib-Python websocket client; no node on the dev machine).

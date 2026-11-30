@@ -1446,18 +1446,21 @@ for most houses, not just this one.
   `view = "se"` (default `se`); `default = true` on at most one storey (two is an error;
   none means the bottom one). Storeys may differ in size and position.
 - Phones get the same view; the `/house/edit` preview uses it too.
+- **Fitting the page** (H7): the plan is never taller than 60 % of the screen (a wide screen
+  gets a narrower plan). A room's name shows only where the plan is wide enough for it in that
+  room (`RoomView::name_from`, CSS container queries, no JS); colour and icons always show.
 
-**H5 — Format for stacking.** Drop `version`; shared origin and bottom-to-top order
+**H5 — Format for stacking. ✅** Drop `version`; shared origin and bottom-to-top order
 documented; `view` and `default` parsed and validated; `config/house.example.toml`, the
 skill's `reference/format.md`, `SKILL.md` (aligning storeys) and `scripts/check_plan.py`
 updated together.
 
-**H6 — Projection.** `energybrain-view::house`: the stacked perspective scene (projection,
+**H6 — Projection. ✅** `energybrain-view::house`: the stacked perspective scene (projection,
 draw order, slab edges, walls, label visibility, ghosting per selected storey) fitted to one
 view box, plus label/icon positions in percent; insta snapshots for each diagonal and for
 one- and three-storey houses.
 
-**H7 — Web.** One panel on `/` and in the editor's preview, arrows and the selected-storey
+**H7 — Web. ✅** One panel on `/` and in the editor's preview, arrows and the selected-storey
 signal, the per-storey panels removed. Checked on the phone width and in the dev house.
 
 **Later.** Doors and windows.

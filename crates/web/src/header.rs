@@ -8,7 +8,7 @@ use leptos_router::hooks::use_location;
 use crate::api::{latest_status, load_plan};
 use crate::app::PlanVersion;
 use crate::in_browser;
-use crate::plan::HousePlan;
+use crate::plan::{HousePlan, StoreyChoice};
 
 /// CSS class for a tone.
 pub fn tone(t: Tone) -> &'static str {
@@ -32,12 +32,14 @@ pub fn Header() -> impl IntoView {
     // Pushed by `/api/stream` once the page runs in the browser; until then (and on the
     // server) the header shows the status the page was rendered with.
     let live = RwSignal::new(None::<StatusBar>);
+    // The storey picked with the plan's arrows outlives the plan's redraws.
+    let choice: StoreyChoice = RwSignal::new(None);
     in_browser(move || subscribe(live.write_only()));
     view! {
         <header class="top">
             <Suspense fallback=|| view! { <Brand status=None/><p class="empty">"Loading…"</p> }>
                 {move || live.get().map(|s| Ok(Some(s))).or_else(|| status.get()).map(|r| match r {
-                    Ok(Some(s)) => view! { <Brand status=Some(s.clone())/><Status status=s front=front() plan=front_plan()/> }.into_any(),
+                    Ok(Some(s)) => view! { <Brand status=Some(s.clone())/><Status status=s front=front() plan=front_plan() choice/> }.into_any(),
                     Ok(None) => view! { <Brand status=None/><p class="empty">"No status from the engine yet."</p> }.into_any(),
                     Err(e) => view! { <Brand status=None/><p class="empty">"Status unavailable: " {e.to_string()}</p> }.into_any(),
                 })}
@@ -88,7 +90,12 @@ fn Brand(status: Option<StatusBar>) -> impl IntoView {
 }
 
 #[component]
-fn Status(status: StatusBar, front: bool, plan: Option<PlanView>) -> impl IntoView {
+fn Status(
+    status: StatusBar,
+    front: bool,
+    plan: Option<PlanView>,
+    choice: StoreyChoice,
+) -> impl IntoView {
     let StatusBar {
         hour,
         tiles,
@@ -100,7 +107,7 @@ fn Status(status: StatusBar, front: bool, plan: Option<PlanView>) -> impl IntoVi
         <div class="tiles">{tiles.into_iter().map(|t| view! { <TileView tile=t/> }).collect_view()}</div>
         {front.then(|| match plan {
             Some(p) => view! {
-                <HousePlan plan=p devices=devices.clone()/>
+                <HousePlan plan=p devices=devices.clone() choice/>
                 <a class="plan-edit" href="/house/edit">"Change the house plan"</a>
             }.into_any(),
             None => view! { <a class="plan-edit" href="/house/edit">"Add a house plan"</a> }.into_any(),

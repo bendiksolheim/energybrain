@@ -9,6 +9,8 @@
   --muted: #898781;
   --grid: #e1e0d9;
   --axis: #c3c2b7;
+  --wall: #dcdad2;
+  --edge: #b9b7ab;
   --ring: rgba(11, 11, 11, 0.10);
   --s1: #2a78d6;
   --s1-soft: rgba(42, 120, 214, 0.40);
@@ -44,6 +46,8 @@
     --muted: #898781;
     --grid: #2c2c2a;
     --axis: #45443f;
+    --wall: #34332f;
+    --edge: #56544e;
     --ring: rgba(255, 255, 255, 0.10);
     --s1: #5a9cec;
     --s1-soft: rgba(90, 156, 236, 0.40);
@@ -201,23 +205,45 @@ main { padding-bottom: 32px; display: grid; gap: 12px; }
 .heat a, .heat .cell { aspect-ratio: 1; border-radius: 2px; background: var(--heat-0); display: block; }
 .scale { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
 
-/* House plan (PLAN.md §12): one panel per storey. Colours match the device list's dots:
-   drawing orange, shed warn with a ring, overridden blue. */
+/* House plan (PLAN.md §12): the storeys as a stack in perspective, one solid and the rest
+   faded, arrows on the right. Colours match the device list's dots: drawing orange, shed warn
+   with a ring, overridden blue. Room names hide (container queries) where the room view says
+   they don't fit: `fit-N` shows the name from a plan N px wide. */
 .plan {
-  display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  display: flex; gap: 8px; align-items: center;
   background: var(--surface); border: 1px solid var(--ring); border-radius: 12px;
   padding: 10px 14px 14px;
 }
-.storey { margin: 0; min-width: 0; }
-.storey figcaption { color: var(--ink-2); font-size: 12px; margin-bottom: 6px; }
-.storey-plan { position: relative; width: 100%; }
-.storey-plan > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.plan-stack { position: relative; flex: 1 1 auto; margin: 0 auto; container-type: inline-size; }
+.plan-stack > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.storey-labels { position: absolute; inset: 0; pointer-events: none; }
+.storey-labels.off { display: none; }
+.slab { fill: var(--edge); stroke: var(--edge); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.wall {
+  fill: var(--wall); stroke: var(--edge); stroke-width: 0.8px;
+  vector-effect: non-scaling-stroke; stroke-linejoin: round;
+}
+.storey.ghost .slab, .storey.ghost .wall { opacity: 0.18; }
+.storey.ghost .room { opacity: 0.5; }
+.plan-nav { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 52px; flex: none; }
+.plan-nav button {
+  width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--ring);
+  background: var(--page); color: var(--ink); font-size: 16px; cursor: pointer;
+}
+.plan-nav button:disabled { opacity: 0.3; cursor: default; }
+.plan-nav span { font-size: 11px; color: var(--ink-2); text-align: center; line-height: 1.15; }
+.plan .room-name { white-space: nowrap; max-width: none; }
+@container (max-width: 399.98px) { .fit-400 .room-name { display: none; } }
+@container (max-width: 559.98px) { .fit-560 .room-name { display: none; } }
+@container (max-width: 719.98px) { .fit-720 .room-name { display: none; } }
+@container (max-width: 899.98px) { .fit-900 .room-name { display: none; } }
+@container (max-width: 1199.98px) { .fit-1200 .room-name { display: none; } }
 .room {
   fill: var(--page); stroke: var(--axis); stroke-width: 1.5px;
   vector-effect: non-scaling-stroke; stroke-linejoin: round;
 }
 .room.heating { fill: color-mix(in srgb, var(--s2) 35%, var(--page)); }
-.room.shed { fill: var(--shed); stroke: var(--warn); stroke-width: 2px; }
+.room.shed { fill: color-mix(in srgb, var(--warn) 22%, var(--page)); stroke: var(--warn); stroke-width: 2px; }
 .room.overridden { fill: color-mix(in srgb, var(--s1) 28%, var(--page)); }
 .room.outdoor { fill: none; stroke-dasharray: 4 3; }
 .room-label, .pin {
