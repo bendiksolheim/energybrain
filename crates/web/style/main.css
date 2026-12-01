@@ -87,6 +87,9 @@ h1 { font-size: 18px; margin: 0; font-weight: 650; }
 h2 { font-size: 16px; margin: 0; font-weight: 600; }
 h3 { font-size: 14px; margin: 12px 0 4px; font-weight: 600; color: var(--ink-2); }
 a { color: var(--s1); }
+/* Rapid taps on buttons and links shouldn't zoom the page (double-tap zoom); pinch still works.
+   The storey nav as a whole, since a tap may land on a just-disabled button or the name. */
+a, button, .plan-nav { touch-action: manipulation; }
 .sub { margin: 2px 0 10px; color: var(--ink-2); font-size: 13px; }
 .empty { color: var(--muted); padding: 16px 0; margin: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
