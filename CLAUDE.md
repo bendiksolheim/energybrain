@@ -445,6 +445,6 @@ keep it up to date if a decision changes.
   through the rooms as a second outline.
 - The selected storey stays in the middle of the plan box (user request): `StoreyView::middle`
   (percent of the view box) drives a `translateY` on `.plan-shift` (SVG + labels), animated
-  0.2 s (none with `prefers-reduced-motion`). The box keeps the whole stack's size, clips
+  0.1 s ease-in-out (none with `prefers-reduced-motion`). The box keeps the whole stack's size, clips
   what slides out and fades its top and bottom edges with a mask. Checked by driving headless Chromium over CDP
   (a stdlib-Python websocket client; no node on the dev machine).
