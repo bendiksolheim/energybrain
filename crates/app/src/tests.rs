@@ -187,6 +187,23 @@ impl World {
         .await
         .unwrap_or_else(|_| panic!("never saw {topic} = {payload}"));
     }
+
+    /// Waits until every pair has been seen, in any order. Use it for retained state: if
+    /// this client subscribes after energybrain published it, the broker delivers the
+    /// retained topics in no particular order, and a chain of `expect`s would skip some.
+    async fn expect_all(&mut self, wanted: &[(&str, &str)]) {
+        let mut missing = wanted.to_vec();
+        timeout(Duration::from_secs(10), async {
+            while let Some((t, p)) = self.seen.recv().await {
+                missing.retain(|&(topic, payload)| (topic, payload) != (t.as_str(), p.as_str()));
+                if missing.is_empty() {
+                    return;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("never saw {missing:?}"));
+    }
 }
 
 #[test]
@@ -536,9 +553,11 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     }));
 
     let mut world = World::connect(mqtt_port).await;
-    world.expect("energybrain/mode", "observe").await;
     world
-        .expect("energybrain/device/car/shed_allowed", "1")
+        .expect_all(&[
+            ("energybrain/mode", "observe"),
+            ("energybrain/device/car/shed_allowed", "1"),
+        ])
         .await;
     // 6.4 kW from the meter with the car at 15 A: observe mode limits the charger on paper.
     world.send("tibber", fixture("kaifa_ma304h3e_list1")).await;
