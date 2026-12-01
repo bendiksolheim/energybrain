@@ -250,7 +250,13 @@ impl Scene {
                 .iter()
                 .map(|r| r.outline.points().iter().map(|&p| at(p, z)).collect())
                 .collect(),
-            slab: edges.iter().map(|e| face(e, z, z - SLAB)).collect(),
+            // One SVG path holds the whole slab, so its faces must all wind the same way: with
+            // the default `nonzero` fill, overlapping faces of opposite winding cancel out and
+            // leave holes in the slab's edge.
+            slab: edges
+                .iter()
+                .map(|e| clockwise(face(e, z, z - SLAB)))
+                .collect(),
             walls: edges.iter().map(|e| face(e, z, z + WALL)).collect(),
         }
     }
@@ -263,6 +269,22 @@ impl Scene {
             .flatten()
             .copied()
     }
+}
+
+/// `face` wound clockwise on screen (y grows downwards): positive shoelace area.
+fn clockwise(mut face: Face) -> Face {
+    if shoelace(&face) < 0.0 {
+        face.reverse();
+    }
+    face
+}
+
+/// Twice the signed area of a polygon, positive when it winds clockwise on screen.
+fn shoelace(face: &[(f64, f64)]) -> f64 {
+    face.iter()
+        .zip(face.iter().cycle().skip(1))
+        .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+        .sum()
 }
 
 /// A corner's key for finding walls drawn by two rooms: whole centimetres. Plans are tens of
@@ -486,6 +508,23 @@ mod tests {
     #[test]
     fn plan_view_json() {
         insta::assert_snapshot!(serde_json::to_string_pretty(&plan()).unwrap());
+    }
+
+    #[test]
+    fn slab_faces_all_wind_clockwise() {
+        // Faces of opposite winding in the one slab path would cancel out where they overlap.
+        let house = energybrain_house::parse(EXAMPLE).unwrap();
+        let camera = camera(&house);
+        for (i, storey) in house.storeys().iter().enumerate() {
+            let scene = Scene::of(&camera, &storey.rooms, floor_height(i));
+            assert!(scene.slab.iter().all(|f| shoelace(f) > 0.0));
+        }
+        let square = vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        assert_eq!(shoelace(&square), 2.0);
+        let mut reversed = square.clone();
+        reversed.reverse();
+        assert_eq!(clockwise(reversed), square);
+        assert_eq!(clockwise(square.clone()), square);
     }
 
     #[test]

@@ -439,5 +439,8 @@ keep it up to date if a decision changes.
   which the name fits; the page hides names with `@container` queries on `.plan-stack`. The
   selected storey is a `StoreyChoice` signal owned by the header, because the plan is
   rebuilt with every streamed status. Room fills are opaque (shed too: `color-mix`) so the
-  slab edges under them don't show through. Checked by driving headless Chromium over CDP
+  slab edges under them don't show through. A storey's slab is one SVG path, so every face is
+  wound clockwise (`nonzero` fill: overlapping faces of opposite winding left holes); ghost
+  storeys fade as a group (`.storey.ghost { opacity }`), not per shape, or the slab shows
+  through the rooms as a second outline. Checked by driving headless Chromium over CDP
   (a stdlib-Python websocket client; no node on the dev machine).

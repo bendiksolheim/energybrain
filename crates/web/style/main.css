@@ -226,8 +226,8 @@ main { padding-bottom: 32px; display: grid; gap: 12px; }
   fill: var(--wall); stroke: var(--edge); stroke-width: 0.8px;
   vector-effect: non-scaling-stroke; stroke-linejoin: round;
 }
-.storey.ghost .slab, .storey.ghost .wall { opacity: 0.18; }
-.storey.ghost .room { opacity: 0.5; }
+/* A ghost fades as one group: faded separately, the slab's edges showed through the rooms. */
+.storey.ghost { opacity: 0.4; }
 .plan-nav { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 52px; flex: none; }
 .plan-nav button {
   width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--ring);
