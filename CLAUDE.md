@@ -442,5 +442,9 @@ keep it up to date if a decision changes.
   slab edges under them don't show through. A storey's slab is one SVG path, so every face is
   wound clockwise (`nonzero` fill: overlapping faces of opposite winding left holes); ghost
   storeys fade as a group (`.storey.ghost { opacity }`), not per shape, or the slab shows
-  through the rooms as a second outline. Checked by driving headless Chromium over CDP
+  through the rooms as a second outline.
+- The selected storey stays in the middle of the plan box (user request): `StoreyView::middle`
+  (percent of the view box) drives a `translateY` on `.plan-shift` (SVG + labels), animated
+  0.2 s (none with `prefers-reduced-motion`). The box keeps the whole stack's size, clips
+  what slides out and fades its top and bottom edges with a mask. Checked by driving headless Chromium over CDP
   (a stdlib-Python websocket client; no node on the dev machine).

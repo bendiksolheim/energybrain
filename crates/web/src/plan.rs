@@ -31,6 +31,12 @@ pub fn HousePlan(
     let default = plan.default_storey;
     let current = move || choice.get().filter(|&i| i < count).unwrap_or(default);
     let names: Arc<Vec<String>> = Arc::new(plan.storeys.iter().map(|s| s.name.clone()).collect());
+    // Shift the stack so the selected storey's middle is the box's middle (CSS animates it).
+    let middles: Vec<f64> = plan.storeys.iter().map(|s| s.middle).collect();
+    let shift = move || {
+        let middle = middles.get(current()).copied().unwrap_or(50.0);
+        format!("translateY({:.1}%)", 50.0 - middle)
+    };
     let view_box = format!("0 0 {} {}", plan.width, plan.height);
     let ratio = format!("{} / {}", plan.width, plan.height);
     // Never taller than about half the screen: a wide plan gets narrower instead.
@@ -65,8 +71,10 @@ pub fn HousePlan(
     view! {
         <section class="plan" aria-label="House plan">
             <div class="plan-stack" style:aspect-ratio=ratio style:max-width=max_width>
-                <svg viewBox=view_box aria-hidden="true">{shapes}</svg>
-                {labels}
+                <div class="plan-shift" style:transform=shift>
+                    <svg viewBox=view_box aria-hidden="true">{shapes}</svg>
+                    {labels}
+                </div>
             </div>
             {nav}
         </section>

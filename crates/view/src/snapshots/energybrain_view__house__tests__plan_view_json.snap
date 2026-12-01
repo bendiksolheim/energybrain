@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/house.rs
-assertion_line: 510
+assertion_line: 522
 expression: "serde_json::to_string_pretty(&plan()).unwrap()"
 ---
 {
@@ -67,7 +67,8 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
         "M717 881L514 780L514 749L717 850Z",
         "M816 830L717 881L717 850L816 799Z"
       ],
-      "pins": []
+      "pins": [],
+      "middle": 76.9
     },
     {
       "id": "ground",
@@ -174,7 +175,8 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
           "left": 69.8,
           "top": 85.1
         }
-      ]
+      ],
+      "middle": 60.7
     },
     {
       "id": "guest",
@@ -213,7 +215,8 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
         "M693 280L487 193L487 160L693 246Z",
         "M869 203L693 280L693 246L870 170Z"
       ],
-      "pins": []
+      "pins": [],
+      "middle": 16.8
     }
   ],
   "default_storey": 1

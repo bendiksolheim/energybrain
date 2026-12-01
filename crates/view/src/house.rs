@@ -59,6 +59,10 @@ pub struct StoreyView {
     pub walls: Vec<String>,
     /// Devices drawn at their own position.
     pub pins: Vec<Pin>,
+    /// The storey's vertical middle (halfway between its highest and lowest point), in percent
+    /// of the view box's height: the page shifts the stack to put the selected storey's middle
+    /// in the middle of the box.
+    pub middle: f64,
 }
 
 /// One room.
@@ -154,6 +158,13 @@ pub fn plan_view(house: &House, site: &Site) -> PlanView {
         .zip(storeys)
         .map(|(storey, scene)| {
             let z = scene.z;
+            let (top, bottom) = scene
+                .points()
+                .map(|p| fit.units(p).1)
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| {
+                    (lo.min(y), hi.max(y))
+                });
+            let middle = (f64::midpoint(top, bottom) / fit.height * 1000.0).round() / 10.0;
             let mut pins = Vec::new();
             let rooms = storey
                 .rooms
@@ -184,6 +195,7 @@ pub fn plan_view(house: &House, site: &Site) -> PlanView {
                     .map(|face| path(face.into_iter().map(|p| fit.units(p))))
                     .collect(),
                 pins,
+                middle,
             }
         })
         .collect();
@@ -560,6 +572,9 @@ mod tests {
         let walls: Vec<_> = p.storeys.iter().map(|s| s.walls.len()).collect();
         assert_eq!(walls, [11, 19, 7]);
         assert_eq!(ground.slab.matches('M').count(), 19);
+        // Storeys are listed bottom to top, so their middles climb the view box (y down).
+        let middles: Vec<_> = p.storeys.iter().map(|s| s.middle).collect();
+        assert_eq!(middles, [76.9, 60.7, 16.8]);
         // The example's rooms are big enough for their names in any plan.
         assert!(
             p.storeys
