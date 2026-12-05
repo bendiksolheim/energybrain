@@ -5,6 +5,8 @@
 #![allow(clippy::unused_async, clippy::unused_async_trait_impl)]
 
 use energybrain_view::day::DayPage;
+use energybrain_view::device::DevicePage;
+use energybrain_view::events::EventsPage;
 use energybrain_view::house::{PlanCheck, PlanEditor, PlanView};
 use energybrain_view::month::MonthPage;
 use energybrain_view::status::StatusBar;
@@ -58,6 +60,27 @@ pub async fn load_day(date: Option<String>) -> Result<DayPage, ServerFnError> {
 #[server(prefix = "/fn")]
 pub async fn load_month(month: Option<String>) -> Result<MonthPage, ServerFnError> {
     energybrain_http::month_page(&state()?, month.as_deref())
+        .await
+        .map_err(ServerFnError::new)
+}
+
+/// A day's events (`YYYY-MM-DD`; today when empty), filtered by category and device.
+#[server(prefix = "/fn")]
+pub async fn load_events(
+    date: Option<String>,
+    kind: Option<String>,
+    device: Option<String>,
+) -> Result<EventsPage, ServerFnError> {
+    let filter = energybrain_http::Filter { kind, device };
+    energybrain_http::events_page(&state()?, date.as_deref(), filter)
+        .await
+        .map_err(ServerFnError::new)
+}
+
+/// One device's day (`YYYY-MM-DD`; today when empty).
+#[server(prefix = "/fn")]
+pub async fn load_device(id: String, date: Option<String>) -> Result<DevicePage, ServerFnError> {
+    energybrain_http::device_page(&state()?, &id, date.as_deref())
         .await
         .map_err(ServerFnError::new)
 }

@@ -28,6 +28,8 @@ use serde_json::json;
 use tokio::sync::watch;
 
 use energybrain_view::day::DayPage;
+use energybrain_view::device::DevicePage;
+pub use energybrain_view::events::{EventsPage, Filter};
 use energybrain_view::history;
 pub use energybrain_view::history::{
     Detail, DeviceKind, History, HistoryQuery, MAX_DAY_EVENTS, Site, SiteDevice,
@@ -290,6 +292,33 @@ pub async fn month_page(st: &AppState, month: Option<&str>) -> Result<MonthPage,
     let found = blocking(move || query(range.0, range.1, Detail::Hours)).await?;
     let view = history::month_view(&site, day, range, today, &found);
     Ok(energybrain_view::month::month_page(&site, &view))
+}
+
+/// The events page for `date` (as [`day_page`]), filtered by category and device.
+pub async fn events_page(
+    st: &AppState,
+    date: Option<&str>,
+    filter: Filter,
+) -> Result<EventsPage, String> {
+    let day = day_page(st, date).await?;
+    Ok(energybrain_view::events::events_page(&day, &filter))
+}
+
+/// The page of the device `id` for `date` (as [`day_page`]). An unknown device is an error.
+pub async fn device_page(
+    st: &AppState,
+    id: &str,
+    date: Option<&str>,
+) -> Result<DevicePage, String> {
+    let device = st
+        .site
+        .devices
+        .iter()
+        .find(|d| d.id.as_str() == id)
+        .ok_or_else(|| format!("There is no device called {id}."))?
+        .clone();
+    let day = day_page(st, date).await?;
+    Ok(energybrain_view::device::device_page(&device, &day))
 }
 
 fn error(code: StatusCode, message: &str) -> Response {
@@ -678,6 +707,37 @@ mod tests {
                 )
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn events_and_device_pages_read_the_day() {
+        let r = rig_with(
+            no_events(),
+            Arc::new(|_, _, _| Ok(history::fixtures::day_history())),
+        );
+        let events = events_page(&r.state, None, Filter::default())
+            .await
+            .unwrap();
+        assert_eq!(events.date, "2026-11-15");
+        assert_eq!(events.shown, events.total);
+        let device = device_page(&r.state, "bathroom", Some("2026-11-14"))
+            .await
+            .unwrap();
+        assert_eq!(
+            (device.id.as_str(), device.date.as_str()),
+            ("bathroom", "2026-11-14")
+        );
+        assert_eq!(
+            device_page(&r.state, "nope", None).await.unwrap_err(),
+            "There is no device called nope."
+        );
+        // A bad date is still an error for both.
+        assert!(
+            events_page(&r.state, Some("x"), Filter::default())
+                .await
+                .is_err()
+        );
+        assert!(device_page(&r.state, "bathroom", Some("x")).await.is_err());
     }
 
     #[tokio::test]

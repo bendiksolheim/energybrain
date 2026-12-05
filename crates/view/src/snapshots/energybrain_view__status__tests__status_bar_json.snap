@@ -1,12 +1,47 @@
 ---
 source: crates/view/src/status.rs
-assertion_line: 435
+assertion_line: 464
 expression: "serde_json::to_string_pretty(&bar).unwrap()"
 ---
 {
   "at": 1794763200,
   "updated": "18:20",
   "mode": "observe",
+  "power": "6.00 kW",
+  "health": "warn",
+  "headline": {
+    "value": "6.00",
+    "unit": "kW",
+    "sentence": "Would shed bathroom and car (observing)",
+    "tone": "warn"
+  },
+  "month": {
+    "value": "3.40",
+    "unit": "kW",
+    "tier": "2–5 kW",
+    "price": "233 kr/month",
+    "days": null
+  },
+  "callouts": [
+    {
+      "device": "bathroom",
+      "name": "bathroom",
+      "text": "Would shed to 22.5 °C · base 26.5 °C",
+      "tone": "warn"
+    },
+    {
+      "device": "hallway",
+      "name": "hallway",
+      "text": "Override until 20:00",
+      "tone": "normal"
+    },
+    {
+      "device": "car",
+      "name": "car",
+      "text": "Would limit to 10 A",
+      "tone": "warn"
+    }
+  ],
   "hour": {
     "label": "18:00–19:00",
     "used": 1.2,

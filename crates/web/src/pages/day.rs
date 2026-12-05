@@ -1,17 +1,17 @@
-//! The day page: energy per hour (tap an hour to zoom), then minute charts that share the
-//! visible range and the cursor.
+//! The energy page's day (`/energy`, PLAN.md §13): energy per hour (tap an hour to zoom), then
+//! the house's power and the hour budget, which share the visible range and the cursor.
+//! Per-device charts are on the device pages, events on the events page.
 
 use std::sync::Arc;
 
 use energybrain_view::chart::{Linear, bar, value_axis};
-use energybrain_view::day::{Band, DayPage as Day, EvSamples, HourBar, KindSamples};
-use energybrain_view::fmt::LocalClock;
+use energybrain_view::day::{Band, DayPage as Day, HourBar};
 use leptos::prelude::*;
 use leptos_router::hooks::use_query_map;
 
 use crate::api::load_day;
-use crate::chart::{Fill, Frame, Kind, Series, Shade, TimeChart};
-use crate::pages::refresh_every_minute;
+use crate::chart::{Fill, Frame, Kind, Minutes, Series, Shade, TimeChart};
+use crate::pages::{EnergyTabs, refresh_every_minute};
 
 #[component]
 pub fn DayPage() -> impl IntoView {
@@ -38,51 +38,8 @@ pub fn DayPage() -> impl IntoView {
 /// `?date=…&hour=…` links.
 fn href(date: &str, hour: Option<usize>) -> String {
     match hour {
-        Some(h) => format!("/?date={date}&hour={h}"),
-        None => format!("/?date={date}"),
-    }
-}
-
-/// What every minute chart of the day needs besides its series.
-#[derive(Clone)]
-struct Minutes {
-    frame: Frame,
-    at: Arc<Vec<i64>>,
-    hours: Arc<Vec<i64>>,
-    clock: LocalClock,
-}
-
-fn series(
-    name: &'static str,
-    class: &'static str,
-    kind: Kind,
-    values: &[Option<f64>],
-    unit: &'static str,
-    digits: usize,
-) -> Series {
-    Series {
-        name,
-        class,
-        kind,
-        values: Arc::new(values.to_vec()),
-        unit,
-        digits,
-    }
-}
-
-fn shade(class: &'static str, on: Vec<bool>) -> Shade {
-    Shade {
-        class,
-        on: Arc::new(on),
-        strip: false,
-    }
-}
-
-/// A thin strip along the bottom of a chart where `on` holds.
-fn strip(class: &'static str, on: Vec<bool>) -> Shade {
-    Shade {
-        strip: true,
-        ..shade(class, on)
+        Some(h) => format!("/energy?date={date}&hour={h}"),
+        None => format!("/energy?date={date}"),
     }
 }
 
@@ -121,22 +78,19 @@ fn DayView(page: Day, cursor: RwSignal<Option<i64>>) -> impl IntoView {
     } else {
         view! {
             <PowerCard m=m.clone() page=page.clone()/>
-            {page.devices.iter().filter_map(|d| d.detail.as_ev_charger().map(|ev| (d.name.clone(), ev.clone())))
-                .map(|(name, ev)| view! { <EvCard m=m.clone() name ev/> }).collect_view()}
             <BudgetCard m=m.clone() page=page.clone()/>
-            <ZonesCard m=m.clone() page=page.clone()/>
-            <MonitorsCard m=m.clone() page=page.clone()/>
         }
         .into_any()
     };
     view! {
+        <EnergyTabs/>
         <nav class="pager" aria-label="Day">
             <a href=href(&page.prev, None) aria-label="Previous day">"‹"</a>
             <span class="label">{page.title.clone()}</span>
             <a href=href(&page.next, None) aria-label="Next day">"›"</a>
         </nav>
         <div class="actions">
-            {(!page.is_today).then(|| view! { <a class="ghost" href="/">"Today"</a> })}
+            {(!page.is_today).then(|| view! { <a class="ghost" href="/energy">"Today"</a> })}
             {
                 let date = date.clone();
                 move || zoom.get().map(|_| view! { <a class="ghost" href=href(&date, None)>"Whole day"</a> })
@@ -149,7 +103,7 @@ fn DayView(page: Day, cursor: RwSignal<Option<i64>>) -> impl IntoView {
             <HourBars hours=hours.clone() date=date.clone() zoom/>
         </section>
         {charts}
-        <EventsCard page=page.clone() date cursor/>
+        <a class="more" href=format!("/events?date={date}")>"This day's events →"</a>
     }
 }
 
@@ -157,12 +111,12 @@ fn DayView(page: Day, cursor: RwSignal<Option<i64>>) -> impl IntoView {
 fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
     let s = &page.samples;
     let mut lines = vec![
-        series("House", "s1", Kind::Line, &s.power, "kW", 2),
-        series("Floors", "s2", Kind::Line, &s.floors, "kW", 2),
+        Series::of("House", "s1", Kind::Line, &s.power, "kW", 2),
+        Series::of("Floors", "s2", Kind::Line, &s.floors, "kW", 2),
     ];
     let monitored = s.monitors.iter().any(Option::is_some);
     if monitored {
-        lines.push(series(
+        lines.push(Series::of(
             "Monitors",
             "muted",
             Kind::Line,
@@ -173,7 +127,7 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
     }
     let charger = page.devices.iter().find_map(|d| d.detail.as_ev_charger());
     let fill = charger.map(|ev| {
-        lines.push(series(
+        lines.push(Series::of(
             "Floors + EV",
             "s3",
             Kind::Line,
@@ -181,7 +135,7 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
             "kW",
             2,
         ));
-        lines.push(series("EV", "s3", Kind::Readout, &ev.power, "kW", 2));
+        lines.push(Series::of("EV", "s3", Kind::Readout, &ev.power, "kW", 2));
         Fill {
             class: "s3",
             lower: Arc::new(s.measured.clone()),
@@ -202,36 +156,18 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
 }
 
 #[component]
-fn EvCard(m: Minutes, name: String, ev: EvSamples) -> impl IntoView {
-    let lines = vec![
-        series("Offered", "s3", Kind::Step, &ev.offered, "A", 0),
-        series("Guard limit", "s2", Kind::Step, &ev.limit, "A", 0),
-        series("Charger limit", "muted", Kind::Step, &ev.max, "A", 0),
-    ];
-    view! {
-        <section class="card">
-            <h2>"EV charger · " {name}</h2>
-            <p class="sub">"The current the charger offers the car, the charger limit set in the Easee app, and the guard's limit (in observe mode: the limit it would have set; 0 A is a pause)."</p>
-            <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock series=lines
-                shades=vec![shade("override", ev.overridden)] unit="A" min_top=16.0/>
-            <div class="bands"><span><i class="sw override"></i>"Temporary limit from the app"</span></div>
-        </section>
-    }
-}
-
-#[component]
 fn BudgetCard(m: Minutes, page: Day) -> impl IntoView {
     let s = &page.samples;
     let flags = |b: Band| s.band.iter().map(|x| *x == Some(b)).collect();
     let lines = vec![
-        series("Used", "s1", Kind::Line, &s.used, "kWh", 2),
-        series("Projected", "s2", Kind::Line, &s.projected, "kWh", 2),
-        series("Limit", "ink", Kind::Step, &s.limit, "kWh", 2),
+        Series::of("Used", "s1", Kind::Line, &s.used, "kWh", 2),
+        Series::of("Projected", "s2", Kind::Line, &s.projected, "kWh", 2),
+        Series::of("Limit", "ink", Kind::Step, &s.limit, "kWh", 2),
     ];
     let shades = vec![
-        shade("shed", flags(Band::Shedding)),
-        shade("unreachable", flags(Band::LimitUnreachable)),
-        shade("stale", flags(Band::MeterStale)),
+        Shade::band("shed", flags(Band::Shedding)),
+        Shade::band("unreachable", flags(Band::LimitUnreachable)),
+        Shade::band("stale", flags(Band::MeterStale)),
     ];
     view! {
         <section class="card">
@@ -248,133 +184,6 @@ fn BudgetCard(m: Minutes, page: Day) -> impl IntoView {
     }
 }
 
-#[component]
-fn ZonesCard(m: Minutes, page: Day) -> impl IntoView {
-    let zones = page
-        .devices
-        .into_iter()
-        .filter_map(|d| d.detail.as_floor().cloned().map(|z| (d.name, z)))
-        .map(|(name, z)| {
-            let lines = vec![
-                series("Reported", "s1", Kind::Step, &z.reported, "°C", 1),
-                series("Decision", "s2", Kind::Step, &z.decision, "°C", 1),
-                series("Base", "muted", Kind::Step, &z.base, "°C", 1),
-                series("Power", "muted", Kind::Readout, &z.power, "kW", 2),
-            ];
-            let m = m.clone();
-            view! {
-                <div class="zone-chart">
-                    <h3>{name}</h3>
-                    <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock series=lines
-                        shades=vec![shade("shed", z.shed), strip("heating", z.heating)]
-                        unit="°C" min_top=10.0 short=true/>
-                </div>
-            }
-        })
-        .collect_view();
-    view! {
-        <section class="card">
-            <h2>"Floors"</h2>
-            <p class="sub">"Setpoints per floor. Shaded where the guard shed the zone (in observe mode: would have shed it); the strip along the bottom marks when the floor was drawing power."</p>
-            <div class="zone-charts">{zones}</div>
-            <div class="bands">
-                <span><i class="sw shed"></i>"Shed"</span>
-                <span><i class="sw heating"></i>"Heating"</span>
-            </div>
-        </section>
-    }
-}
-
-#[component]
-fn MonitorsCard(m: Minutes, page: Day) -> impl IntoView {
-    let monitors: Vec<_> = page
-        .devices
-        .into_iter()
-        .filter_map(|d| match d.detail {
-            KindSamples::Monitor { power, drawing } => Some((d.name, power, drawing)),
-            KindSamples::Floor(_) | KindSamples::EvCharger(_) => None,
-        })
-        .collect();
-    if monitors.is_empty() {
-        return ().into_any();
-    }
-    let charts = monitors
-        .into_iter()
-        .map(|(name, power, drawing)| {
-            let lines = vec![series("Power", "s1", Kind::Line, &power, "kW", 2)];
-            let m = m.clone();
-            view! {
-                <div class="zone-chart">
-                    <h3>{name}</h3>
-                    <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock series=lines
-                        shades=vec![strip("heating", drawing)] unit="kW" min_top=0.5 short=true/>
-                </div>
-            }
-        })
-        .collect_view();
-    view! {
-        <section class="card">
-            <h2>"Monitors"</h2>
-            <p class="sub">"Loads that are only measured, never shed."</p>
-            <div class="zone-charts">{charts}</div>
-        </section>
-    }
-    .into_any()
-}
-
-#[component]
-fn EventsCard(page: Day, date: String, cursor: RwSignal<Option<i64>>) -> impl IntoView {
-    if page.events.is_empty() {
-        return view! {
-            <section class="card"><h2>"Events"</h2><p class="empty">"No events this day."</p></section>
-        }
-        .into_any();
-    }
-    let groups = page
-        .events
-        .into_iter()
-        .map(|g| {
-            let link = href(&date, Some(g.hour));
-            let rows = g
-                .rows
-                .into_iter()
-                .map(|r| {
-                    let at = r.at;
-                    view! {
-                        <tr class="row">
-                            <td><a href=link.clone() on:click=move |_| cursor.set(Some(at))>{r.time}</a></td>
-                            <td>{r.what}</td>
-                            <td>{r.device}</td>
-                            <td class="detail">{r.detail}</td>
-                        </tr>
-                    }
-                })
-                .collect_view();
-            view! {
-                <tr class="hour" class:over=g.over>
-                    <td><a href=link.clone()>{g.title}</a></td>
-                    <td colspan="3">{g.summary}{g.over.then(|| view! { <span class="flag">"over the limit"</span> })}</td>
-                </tr>
-                {rows}
-            }
-        })
-        .collect_view();
-    view! {
-        <section class="card">
-            <h2>"Events"</h2>
-            <p class="sub">"Every decision of the day, newest first, by hour (energy used / limit). Tap a time to zoom to its hour."</p>
-            <div class="table-wrap">
-                <table class="events">
-                    <thead><tr><th>"Time"</th><th>"What"</th><th>"Device"</th><th>"Details"</th></tr></thead>
-                    <tbody>{groups}</tbody>
-                </table>
-            </div>
-        </section>
-    }
-    .into_any()
-}
-
-/// Energy per hour: bars against each hour's limit; every hour is a link that zooms to it.
 #[component]
 fn HourBars(hours: Arc<Vec<HourBar>>, date: String, zoom: Memo<Option<usize>>) -> impl IntoView {
     let (Some(first), Some(last)) = (hours.first(), hours.last()) else {

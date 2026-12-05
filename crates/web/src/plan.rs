@@ -2,21 +2,25 @@
 //! and the others faded (still tinted), arrows to switch storeys. Everything is computed by
 //! `energybrain_view::house`; this only draws it.
 //!
-//! The components return `AnyView`: the plan sits inside the header's view, and without erasing
+//! Devices in an exceptional state get a callout pinned to them (PLAN.md §13), shown with their
+//! storey; the arrows carry a dot when another storey has one.
+//!
+//! The components return `AnyView`: the plan sits inside the dashboard's view, and without erasing
 //! its type the browser build overflows the compiler's query depth (`cargo check` doesn't see
 //! that, only a real build such as `just site`).
 
 use std::sync::Arc;
 
+use energybrain_view::dashboard::Callout;
 use energybrain_view::history::DeviceKind;
 use energybrain_view::house::{Icon, PlanView, StoreyView, device_state, room_state};
 use energybrain_view::status::DeviceChip;
 use leptos::prelude::*;
 
-use crate::header::state_class;
+use crate::parts::{state_class, tone};
 
 /// The selected storey: `None` until the arrows are used (then the plan's default shows).
-/// The header keeps it outside the plan, which is redrawn with every status.
+/// The dashboard keeps it outside the plan, which is redrawn with every status.
 pub type StoreyChoice = RwSignal<Option<usize>>;
 
 #[component]
@@ -24,6 +28,7 @@ pub fn HousePlan(
     plan: PlanView,
     devices: Vec<DeviceChip>,
     #[prop(optional)] choice: Option<StoreyChoice>,
+    #[prop(optional)] callouts: Vec<Callout>,
 ) -> AnyView {
     let choice = choice.unwrap_or_else(|| RwSignal::new(None));
     let devices = Arc::new(devices);
@@ -41,6 +46,29 @@ pub fn HousePlan(
     let ratio = format!("{} / {}", plan.width, plan.height);
     // Never taller than about half the screen: a wide plan gets narrower instead.
     let max_width = format!("calc(60svh * {:.3})", plan.width / plan.height);
+    // Each callout with where it goes; those not on the plan aren't shown here.
+    let pinned: Vec<_> = callouts
+        .into_iter()
+        .filter_map(|c| plan.anchor(&c.device).map(|a| (a, c)))
+        .collect();
+    let storeys_with: Arc<Vec<usize>> = Arc::new(pinned.iter().map(|(a, _)| a.storey).collect());
+    let notes = pinned
+        .into_iter()
+        .map(|(a, c)| {
+            let side = if a.left < 55.0 { "right" } else { "left" };
+            view! {
+                <a class=format!("callout {} {side}", tone(c.tone)) href=format!("/devices/{}", c.device)
+                    class:off=move || current() != a.storey
+                    style:left=format!("{:.2}%", a.left) style:top=format!("{:.2}%", a.top)>
+                    <i class="ring" aria-hidden="true"></i>
+                    <span class="note">
+                        <small>{c.name}</small>
+                        <span>{c.text}</span>
+                    </span>
+                </a>
+            }
+        })
+        .collect_view();
     let shapes = plan
         .storeys
         .iter()
@@ -56,15 +84,20 @@ pub fn HousePlan(
     let nav = (count > 1).then(|| {
         let at_top = move || current() + 1 >= count;
         let at_bottom = move || current() == 0;
+        let above = {
+            let s = storeys_with.clone();
+            move || s.iter().any(|&i| i > current())
+        };
+        let below = move || storeys_with.iter().any(|&i| i < current());
         let step = move |by: isize| {
             let next = current().saturating_add_signed(by).min(count - 1);
             choice.set(Some(next));
         };
         view! {
             <nav class="plan-nav" aria-label="Storeys">
-                <button type="button" aria-label="Storey up" disabled=at_top on:click=move |_| step(1)>"↑"</button>
+                <button type="button" aria-label="Storey up" disabled=at_top class:flagged=above on:click=move |_| step(1)>"↑"</button>
                 <span>{move || names[current()].clone()}</span>
-                <button type="button" aria-label="Storey down" disabled=at_bottom on:click=move |_| step(-1)>"↓"</button>
+                <button type="button" aria-label="Storey down" disabled=at_bottom class:flagged=below on:click=move |_| step(-1)>"↓"</button>
             </nav>
         }
     });
@@ -74,6 +107,7 @@ pub fn HousePlan(
                 <div class="plan-shift" style:transform=shift>
                     <svg viewBox=view_box aria-hidden="true">{shapes}</svg>
                     {labels}
+                    {notes}
                 </div>
             </div>
             {nav}

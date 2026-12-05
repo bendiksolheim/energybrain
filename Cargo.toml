@@ -49,6 +49,8 @@ lib-profile-release = "wasm-release"
 site-root = "target/site"
 site-pkg-dir = "pkg"
 style-file = "crates/web/style/main.css"
+# Copied as is into the site root: the vendored font (PLAN.md §13).
+assets-dir = "crates/web/public"
 env = "PROD"
 # Dev builds would otherwise use `--cfg erase_components`, which changes the view types: the
 # browser bundle then fails to hydrate pages from servers built by plain `cargo` (the simulator).

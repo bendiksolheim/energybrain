@@ -1,4 +1,5 @@
-//! The month page: the tier tiles, each day's highest hour, and a day × hour heatmap.
+//! The energy page's month (`/energy/month`): the tier tiles, each day's highest hour, and a
+//! day × hour heatmap.
 
 use energybrain_view::chart::{Linear, bar, value_axis};
 use energybrain_view::month::MonthPage as Month;
@@ -6,8 +7,8 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_query_map;
 
 use crate::api::load_month;
-use crate::header::TileView;
-use crate::pages::refresh_every_minute;
+use crate::pages::{EnergyTabs, refresh_every_minute};
+use crate::parts::TileView;
 
 #[component]
 pub fn MonthPage() -> impl IntoView {
@@ -31,7 +32,7 @@ pub fn MonthPage() -> impl IntoView {
 }
 
 fn day_href(date: &str) -> String {
-    format!("/?date={date}")
+    format!("/energy?date={date}")
 }
 
 #[component]
@@ -43,13 +44,14 @@ fn MonthView(page: Month) -> impl IntoView {
         .map(|t| view! { <TileView tile=t/> })
         .collect_view();
     view! {
+        <EnergyTabs/>
         <nav class="pager" aria-label="Month">
-            <a href=format!("/month?month={}", page.prev) aria-label="Previous month">"‹"</a>
+            <a href=format!("/energy/month?month={}", page.prev) aria-label="Previous month">"‹"</a>
             <span class="label">{page.title.clone()}</span>
-            <a href=format!("/month?month={}", page.next) aria-label="Next month">"›"</a>
+            <a href=format!("/energy/month?month={}", page.next) aria-label="Next month">"›"</a>
         </nav>
         <div class="actions">
-            {(!page.is_current).then(|| view! { <a class="ghost" href="/month">"This month"</a> })}
+            {(!page.is_current).then(|| view! { <a class="ghost" href="/energy/month">"This month"</a> })}
         </div>
         <div class="tiles">{tiles}</div>
         <section class="card">

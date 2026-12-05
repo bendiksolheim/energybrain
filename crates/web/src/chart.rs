@@ -68,6 +68,59 @@ pub struct Fill {
     pub upper: Arc<Vec<Option<f64>>>,
 }
 
+impl Series {
+    /// A series from a slice of samples.
+    pub fn of(
+        name: &'static str,
+        class: &'static str,
+        kind: Kind,
+        values: &[Option<f64>],
+        unit: &'static str,
+        digits: usize,
+    ) -> Self {
+        Self {
+            name,
+            class,
+            kind,
+            values: Arc::new(values.to_vec()),
+            unit,
+            digits,
+        }
+    }
+}
+
+impl Shade {
+    /// Shading over the full height where `on` holds.
+    pub fn band(class: &'static str, on: Vec<bool>) -> Self {
+        Self {
+            class,
+            on: Arc::new(on),
+            strip: false,
+        }
+    }
+
+    /// A thin strip along the bottom where `on` holds.
+    pub fn strip(class: &'static str, on: Vec<bool>) -> Self {
+        Self {
+            strip: true,
+            ..Self::band(class, on)
+        }
+    }
+}
+
+/// What every minute chart of a day needs besides its series.
+#[derive(Clone)]
+pub struct Minutes {
+    /// The visible range and the cursor.
+    pub frame: Frame,
+    /// Sample times.
+    pub at: Arc<Vec<i64>>,
+    /// The day's hour starts.
+    pub hours: Arc<Vec<i64>>,
+    /// Local time.
+    pub clock: LocalClock,
+}
+
 /// Turns a pointer position into a cursor time.
 fn point_at(e: &leptos::ev::PointerEvent, frame: Frame) {
     let el: leptos::web_sys::HtmlElement = event_target(e);

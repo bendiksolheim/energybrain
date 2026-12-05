@@ -10,6 +10,7 @@ use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
+use crate::dashboard::{Callout, Headline, MonthCard, callouts, headline, month_card};
 use crate::fmt::{LocalClock, num, qty};
 
 /// A device counts as drawing above this (as the engine's floor power learning does).
@@ -122,6 +123,16 @@ pub struct StatusBar {
     pub updated: String,
     /// Mode, as configured (`off`, `observe`, `active`).
     pub mode: String,
+    /// The house's power now (`"2.41 kW"`, `"–"` without a reading).
+    pub power: String,
+    /// The worst of the hour, the guard and the meter: the live pill's dot.
+    pub health: Tone,
+    /// The dashboard's headline.
+    pub headline: Headline,
+    /// The dashboard's month card.
+    pub month: MonthCard,
+    /// Devices in an exceptional state, for the dashboard's plan.
+    pub callouts: Vec<Callout>,
     /// The running hour.
     pub hour: HourBudget,
     /// Mode, guard, power, EV, month.
@@ -156,12 +167,13 @@ pub fn status_bar(status: &Status, tz: &TimeZone) -> StatusBar {
             Tone::Normal
         },
     };
+    let power = qty(status.power.map(Kw::value), 2, Kw::UNIT);
     let tiles = vec![
         Tile::new("Mode", status.mode.as_str(), None, Tone::Normal),
         guard_tile(status.guard),
         Tile::new(
             "Power",
-            qty(status.power.map(Kw::value), 2, Kw::UNIT),
+            power.clone(),
             match status.freshness {
                 Freshness::Fresh => None,
                 other => Some(format!("meter {}", freshness(other))),
@@ -186,9 +198,23 @@ pub fn status_bar(status: &Status, tz: &TimeZone) -> StatusBar {
         at: status.at.as_second(),
         updated: LocalClock::of(tz, &[status.at]).hm(status.at.as_second()),
         mode: status.mode.as_str().to_owned(),
+        power,
+        headline: headline(status, tz),
+        month: month_card(status),
+        callouts: callouts(status, tz),
+        health: tiles.iter().map(|t| t.tone).fold(hour.tone, worst),
         hour,
         tiles,
         devices: status.devices.iter().map(device_chip).collect(),
+    }
+}
+
+/// The tone that stands out more.
+fn worst(a: Tone, b: Tone) -> Tone {
+    match (a, b) {
+        (Tone::Alert, _) | (_, Tone::Alert) => Tone::Alert,
+        (Tone::Warn, _) | (_, Tone::Warn) => Tone::Warn,
+        (Tone::Normal, Tone::Normal) => Tone::Normal,
     }
 }
 
@@ -321,7 +347,7 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use energybrain_core::charger::{ChargerReading, ChargerStatus};
     use energybrain_core::io::{FloorStatus, Load, fixtures};
     use energybrain_core::mode::Mode;
@@ -446,6 +472,24 @@ mod tests {
         assert_eq!(tone(&s), Tone::Normal);
         s.used = Kwh::new(4.8);
         assert_eq!(tone(&s), Tone::Alert);
+    }
+
+    #[test]
+    fn health_is_the_worst_tone() {
+        let health = |s: &Status| status_bar(s, &oslo()).health;
+        let mut s = status();
+        // Shedding: warn.
+        assert_eq!(health(&s), Tone::Warn);
+        s.guard = GuardStatus::Idle;
+        s.projected = None;
+        assert_eq!(health(&s), Tone::Normal);
+        // A stale meter or an hour over the limit: alert.
+        s.freshness = Freshness::Stale;
+        assert_eq!(health(&s), Tone::Alert);
+        s.freshness = Freshness::Fresh;
+        s.used = Kwh::new(4.8);
+        assert_eq!(health(&s), Tone::Alert);
+        assert_eq!(worst(Tone::Warn, Tone::Normal), Tone::Warn);
     }
 
     #[test]

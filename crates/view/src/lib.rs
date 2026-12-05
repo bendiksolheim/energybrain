@@ -3,7 +3,10 @@
 //! and functions, and they are tested here under the coverage gate (PLAN.md §10).
 
 pub mod chart;
+pub mod dashboard;
 pub mod day;
+pub mod device;
+pub mod events;
 pub mod fmt;
 pub mod history;
 pub mod house;

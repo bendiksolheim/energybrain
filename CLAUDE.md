@@ -448,3 +448,12 @@ keep it up to date if a decision changes.
   0.15 s ease-in-out, `will-change: transform` (none with `prefers-reduced-motion`). The box keeps the whole stack's size, clips
   what slides out and fades its top and bottom edges with a mask. Checked by driving headless Chromium over CDP
   (a stdlib-Python websocket client; no node on the dev machine).
+- Redesign (PLAN.md §13, user decision 2026-12-05): warm, **light-only** look (dark mode
+  dropped on purpose), frosted cards, amber accent; pages Dashboard `/`, Devices `/devices` +
+  `/devices/<id>`, Energy `/energy` + `/energy/month`, Events `/events` (`/month` is gone).
+  The old header is replaced by a top bar (pills on wide screens, bottom tab bar on phones)
+  and a live pill; the status is one app-wide `Live` context. **Outfit** (SIL OFL, variable
+  woff2, Latin subset, fontsource 5.3.0, identical from jsdelivr and unpkg) is vendored in
+  `crates/web/public/fonts/` and copied into the site by cargo-leptos `assets-dir`; not a Rust
+  dependency. Headless Chromium screenshots of pages with the SSE stream open never finish
+  with `--virtual-time-budget`: use `--timeout=6000`.

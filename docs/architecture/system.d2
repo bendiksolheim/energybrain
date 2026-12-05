@@ -42,7 +42,7 @@ eb: energybrain process {
   config: "energybrain-config\nTOML [[device]] kind + driver → Config" {class: io}
   plan: "energybrain-house\nhouse.toml: storeys, rooms\n(polygons in m), warnings\npure" {class: pure}
   store: "energybrain-store\nSQLite, own thread" {class: io}
-  http: "energybrain-http\naxum: /api, /api/stream,\n/metrics, /healthz;\nday and month pages,\nhouse plan editor (check · save)" {class: io}
+  http: "energybrain-http\naxum: /api, /api/stream,\n/metrics, /healthz;\nday, month, events and\ndevice pages; house plan\neditor (check · save)" {class: io}
   view: "energybrain-view\nhistory views, presentation\npure: native + wasm32" {class: pure}
   web: "energybrain-web\nLeptos: pages, server functions\n(server half)" {class: io}
 

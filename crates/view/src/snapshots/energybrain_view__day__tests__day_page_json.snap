@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/day.rs
-assertion_line: 528
+assertion_line: 597
 expression: "serde_json::to_string_pretty(&page).unwrap()"
 ---
 {
@@ -572,6 +572,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
       "rows": [
         {
           "at": 1794762330,
+          "category": "other",
           "time": "18:05",
           "what": "event",
           "device": "–",
@@ -579,6 +580,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
         },
         {
           "at": 1794762300,
+          "category": "other",
           "time": "18:05",
           "what": "event",
           "device": "–",
@@ -594,6 +596,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
       "rows": [
         {
           "at": 1794761940,
+          "category": "other",
           "time": "17:59",
           "what": "event",
           "device": "–",
@@ -609,6 +612,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
       "rows": [
         {
           "at": 1794756600,
+          "category": "other",
           "time": "16:30",
           "what": "event",
           "device": "–",

@@ -324,14 +324,21 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     assert!(health.starts_with("HTTP/1.1 200"), "{health}");
     let events = http_get(http_port, "/api/events").await;
     assert!(events.contains(r#""type":"shed""#), "{events}");
-    // The web app's pages render from the store. The clock stands still, so the sample log
-    // holds the first status only (17:30Z, embedded in the page's resolved data).
-    let day = http_get(http_port, "/").await;
-    assert!(day.starts_with("HTTP/1.1 200"), "{day}");
+    // The web app's pages render from the status and the store. The clock stands still, so
+    // the sample log holds the first status only (17:30Z, embedded in the page's resolved
+    // data).
+    let dashboard = http_get(http_port, "/").await;
+    assert!(dashboard.starts_with("HTTP/1.1 200"), "{dashboard}");
+    assert!(dashboard.contains("This month"), "{dashboard}");
+    let day = http_get(http_port, "/energy").await;
     assert!(day.contains("Sunday 15 November 2026"), "{day}");
     assert!(day.contains("[1794763800]"), "{day}");
-    let month = http_get(http_port, "/month").await;
+    let month = http_get(http_port, "/energy/month").await;
     assert!(month.contains("November 2026"), "{month}");
+    let events = http_get(http_port, "/events?kind=shed").await;
+    assert!(events.contains("Would shed"), "{events}");
+    let device = http_get(http_port, "/devices/bathroom").await;
+    assert!(device.contains("Setpoint"), "{device}");
     let metrics = http_get(http_port, "/metrics").await;
     assert!(
         metrics.contains("energybrain_zone_writes_total{device=\"bathroom\"} 1"),

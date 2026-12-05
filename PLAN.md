@@ -1511,23 +1511,32 @@ shown lives in `energybrain-view` (or `energybrain-http` for loading), under the
   that update live use `font-variant-numeric: tabular-nums` where the font supports it.
 
 ### Milestones
-**R1 — Frame.** Palette tokens (light only), Outfit, frosted cards, background; the nav
+**R1 — Frame. ✅** Palette tokens (light only), Outfit, frosted cards, background; the nav
 (top pills / bottom tab bar) and the tiny live pill; the new routes with the existing content
 moved onto them (dashboard = today's header content, energy = today's day/month pages,
 events and devices as plain lists for now). Old header removed.
 
-**R2 — Dashboard.** `energybrain-view::dashboard` (tested): the headline sentence, the two
+**R2 — Dashboard. ✅** `energybrain-view::dashboard` (tested): the headline sentence, the two
 cards, and the exception callouts with their anchor on the plan (the device's pin, else the
 room's label point). Hero layout: plan big beside the cards on wide screens, on top on phones.
 
-**R3 — Energy.** The trimmed day and month pages in the new look; the per-device and event
+**R3 — Energy. ✅** The trimmed day and month pages in the new look; the per-device and event
 sections removed from the day.
 
-**R4 — Devices.** List grouped by kind; `/devices/<id>` with `energybrain_http::device_page`
+**R4 — Devices. ✅** List grouped by kind; `/devices/<id>` with `energybrain_http::device_page`
 (gated) and its day chart and events.
 
-**R5 — Events.** Day pager, kind and device chips (`?date=…&kind=…&device=…`), links to the
+**R5 — Events. ✅** Day pager, kind and device chips (`?date=…&kind=…&device=…`), links to the
 energy hour. Filtering in `energybrain-view` (tested).
 
 **R6 — Polish.** Check every page at phone and desktop widths in headless Chromium, docs and
-architecture diagram updated.
+architecture diagram updated. *(First pass done with R1–R5 in the dev house; the user's review
+in `just dev` decides the rest.)*
+
+As built (R1–R5, one step): the dashboard's data (`dashboard::{Headline, MonthCard, Callout}`)
+rides on the streamed `StatusBar` (also `power` and `health` for the live pill), so it stays live
+with no extra stream. Callouts are anchored with `PlanView::anchor` (pin, else room label point)
+and only show on their storey; a storey arrow gets a dot when the other way has one. Events get
+an `EventCategory` (`shed`, `release`, `override`, `limit`, `mode`, `other`);
+`energybrain-view::events` filters a `DayPage` and `device::device_page` slices one device out
+of it (the http loaders read the whole day: simple, and fast enough for one house).

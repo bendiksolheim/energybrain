@@ -504,11 +504,15 @@ fn rank(s: DeviceState) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::history::fixtures;
 
     const EXAMPLE: &str = include_str!("../../../config/house.example.toml");
+
+    pub(crate) fn example_plan() -> PlanView {
+        plan()
+    }
 
     fn plan() -> PlanView {
         plan_view(

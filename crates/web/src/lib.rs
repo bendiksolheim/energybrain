@@ -8,8 +8,10 @@
 pub mod api;
 pub mod app;
 mod chart;
-mod header;
+mod frame;
+mod live;
 mod pages;
+mod parts;
 mod plan;
 #[cfg(feature = "ssr")]
 mod server;

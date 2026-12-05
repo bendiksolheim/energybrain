@@ -157,6 +157,8 @@ pub struct FloorSamples {
 pub struct EventRow {
     /// When (Unix seconds).
     pub at: i64,
+    /// What sort of event it is (the events page filters by it).
+    pub category: EventCategory,
     /// "17:05".
     pub time: String,
     /// "Would shed".
@@ -165,6 +167,72 @@ pub struct EventRow {
     pub device: String,
     /// The numbers behind it.
     pub detail: String,
+}
+
+/// What sort of event a row is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventCategory {
+    /// A device shed, or the charger limited or paused.
+    Shed,
+    /// A device or the charger released.
+    Release,
+    /// The user's override started or ended, or the app's temporary charger limit.
+    Override,
+    /// The limit couldn't be reached by shedding.
+    Limit,
+    /// The mode changed.
+    Mode,
+    /// Anything else.
+    Other,
+}
+
+impl EventCategory {
+    /// Every category, in the order the page lists them.
+    pub const ALL: [Self; 6] = [
+        Self::Shed,
+        Self::Release,
+        Self::Override,
+        Self::Limit,
+        Self::Mode,
+        Self::Other,
+    ];
+
+    /// Its key in a URL.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Shed => "shed",
+            Self::Release => "release",
+            Self::Override => "override",
+            Self::Limit => "limit",
+            Self::Mode => "mode",
+            Self::Other => "other",
+        }
+    }
+
+    /// Its name on a filter chip.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shed => "Sheds",
+            Self::Release => "Releases",
+            Self::Override => "Overrides",
+            Self::Limit => "Limit unreachable",
+            Self::Mode => "Mode",
+            Self::Other => "Other",
+        }
+    }
+
+    /// The category of a stored event's `kind`.
+    fn of(kind: &Value) -> Self {
+        match (kind["type"].as_str(), kind["event"]["type"].as_str()) {
+            (Some("guard"), Some("shed" | "charger_limit")) => Self::Shed,
+            (Some("guard"), Some("release" | "charger_release")) => Self::Release,
+            (Some("guard"), Some("limit_unreachable")) => Self::Limit,
+            (Some("override" | "override_expired" | "charger_override"), _) => Self::Override,
+            (Some("mode_changed"), _) => Self::Mode,
+            _ => Self::Other,
+        }
+    }
 }
 
 /// The events of one hour.
@@ -492,6 +560,7 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
     };
     EventRow {
         at,
+        category: EventCategory::of(k),
         time: clock.hm(at),
         what,
         device,
@@ -630,7 +699,14 @@ mod tests {
     }
 
     fn text(r: &EventRow) -> String {
-        format!("{} | {} | {} | {}", r.time, r.what, r.device, r.detail)
+        format!(
+            "{} | {} | {} | {} | {}",
+            r.time,
+            r.category.key(),
+            r.what,
+            r.device,
+            r.detail
+        )
     }
 
     #[test]
@@ -730,15 +806,15 @@ mod tests {
         );
         assert_eq!(
             text(&r),
-            r#"00:00 | something_new | – | {"type":"something_new","x":1}"#
+            r#"00:00 | other | something_new | – | {"type":"something_new","x":1}"#
         );
         let r = event_row(&clock, &serde_json::json!({}));
-        assert_eq!(text(&r), "00:00 | event | – | null");
+        assert_eq!(text(&r), "00:00 | other | event | – | null");
         let r = event_row(
             &clock,
             &serde_json::json!({ "kind": { "type": "override", "setpoint": 3, "until": 5 } }),
         );
-        assert_eq!(text(&r), "00:00 | Override | – | – until –");
+        assert_eq!(text(&r), "00:00 | override | Override | – | – until –");
         let r = event_row(
             &clock,
             &serde_json::json!({ "kind": { "type": "guard", "event": { "type": "release", "reason": "new_reason" } } }),
@@ -750,9 +826,9 @@ mod tests {
         );
         assert_eq!(
             text(&r),
-            r#"00:00 | new_decision | – | {"type":"new_decision"}"#
+            r#"00:00 | other | new_decision | – | {"type":"new_decision"}"#
         );
         let r = event_row(&clock, &serde_json::json!({ "kind": { "type": "guard" } }));
-        assert_eq!(text(&r), "00:00 | guard | – | null");
+        assert_eq!(text(&r), "00:00 | other | guard | – | null");
     }
 }
