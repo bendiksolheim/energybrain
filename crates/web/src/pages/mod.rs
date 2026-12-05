@@ -19,17 +19,24 @@ use leptos_router::components::A;
 pub use month::MonthPage;
 
 /// Bumps `tick` every minute while `live()` holds (today, this month), so a page whose
-/// resource depends on `tick` refetches and keeps filling in.
-pub fn refresh_every_minute(tick: RwSignal<u32>, live: impl Fn() -> bool + 'static) {
+/// resource depends on `tick` refetches and keeps filling in; also, while `live()` holds, when
+/// the page comes back to the foreground (an installed app resuming, PLAN.md §14).
+pub fn refresh_every_minute(tick: RwSignal<u32>, live: impl Fn() -> bool + Copy + 'static) {
+    let bump = move || {
+        if live() {
+            tick.update(|n| *n += 1);
+        }
+    };
+    let resumed = crate::live::Live::get();
     crate::in_browser(move || {
-        set_interval(
-            move || {
-                if live() {
-                    tick.update(|n| *n += 1);
-                }
-            },
-            std::time::Duration::from_secs(60),
-        );
+        set_interval(bump, std::time::Duration::from_secs(60));
+        Effect::new(move |seen: Option<u32>| {
+            let now = resumed.resumed();
+            if seen.is_some_and(|seen| seen != now) {
+                bump();
+            }
+            now
+        });
     });
 }
 

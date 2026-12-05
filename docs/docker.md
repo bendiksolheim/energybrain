@@ -66,6 +66,11 @@ The web app is at `http://<host>:8080/`. Its minute graphs fill in from the firs
 on; `store.sample_retention_days` (default 90) sets how long they are kept, at about 0.5 MB a
 day in `/data`.
 
+**On a phone.** The web app can be installed as an app: in Safari on iOS, open it, tap Share →
+*Add to Home Screen*. It then opens full screen with its own icon, without Safari's bars. It
+needs no HTTPS for that. Behind a reverse proxy (e.g. for HTTPS), turn off response buffering for
+`/api/stream` (nginx: `proxy_buffering off;`), or the live status only arrives in bursts.
+
 `/healthz` returns 503 until the first meter reading arrives and whenever MQTT is
 disconnected. If it stays 503, check the broker address and credentials, and that the Tibber
 Pulse publishes to `[meter] topic`.

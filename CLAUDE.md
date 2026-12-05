@@ -457,3 +457,10 @@ keep it up to date if a decision changes.
   `crates/web/public/fonts/` and copied into the site by cargo-leptos `assets-dir`; not a Rust
   dependency. Headless Chromium screenshots of pages with the SSE stream open never finish
   with `--virtual-time-budget`: use `--timeout=6000`.
+- PWA (PLAN.md §14, user decision 2026-12-05): static `manifest.webmanifest` + iOS head tags,
+  no service worker (it would be the first hand-written JS). The phone uses HTTPS through a
+  LAN/VPN-only reverse proxy. Status bar `default`, not `black-translucent`: the latter's
+  white text is unreadable on the light theme. The icon PNGs are rendered from
+  `crates/web/public/icon.svg` by `just icons` (headless Chromium) and committed. The SSE
+  stream closes while the page is hidden and reopens on `visibilitychange`; pages refetch
+  through `Live::resumed`.

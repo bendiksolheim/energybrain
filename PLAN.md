@@ -1540,3 +1540,34 @@ and only show on their storey; a storey arrow gets a dot when the other way has 
 an `EventCategory` (`shed`, `release`, `override`, `limit`, `mode`, `other`);
 `energybrain-view::events` filters a `DayPage` and `device::device_page` slices one device out
 of it (the http loaders read the whole day: simple, and fast enough for one house).
+
+## 14. Installable web app (PWA) (decided with the user on 2026-12-05)
+
+Goal: "Add to Home Screen" on iOS gives an app that opens full screen with its own icon. The
+phone reaches energybrain over HTTPS through a reverse proxy that is reachable only on the
+LAN/VPN, so the unauthenticated plan upload (§12) stays acceptable.
+
+### Decisions
+- A static `manifest.webmanifest` (name `energybrain`, `start_url` `/`, `display: standalone`,
+  sand `theme_color`/`background_color`) plus the iOS head tags (`apple-touch-icon`,
+  `apple-mobile-web-app-*`) in the document shell. Files live in `crates/web/public` and are
+  copied into the site by cargo-leptos `assets-dir`, like the font.
+- **No service worker** (user decision): iOS installs and runs the app without one, all data
+  is live, and it would be our first hand-written JS. If an offline page or web push is
+  wanted later, it starts here (both need the HTTPS that is now in place).
+- Icon: the brand mark (amber sun, ink rays) on the sand gradient, full bleed, inside the
+  maskable safe zone. `icon.svg` is the source (also the favicon); `just icons` renders the
+  180/192/512 PNGs with headless Chromium, and they are committed.
+- Status bar: `default` (dark text) on the background's top colour. The user first picked an
+  edge-to-edge look (`black-translucent`), but that draws white status-bar text, which
+  vanishes on the light-only theme (§13). `viewport-fit=cover` and safe-area padding (top
+  bar, tab bar, sides in landscape) stay.
+- Resume: an installed app is suspended in the background. On `visibilitychange` the SSE
+  stream is closed while hidden and reopened when shown (the server sends the current status
+  first), and pages that refresh every minute also refetch at once (`Live::resumed`).
+
+### Milestones
+**P1 — Installable. ✅** Manifest, icons, head tags, safe areas, reconnect and refetch on resume.
+A test checks the manifest and the icon sizes, and that the page links the manifest.
+**P2 — Checked on the phone.** The user installs it on iOS and checks the icon, the status
+bar and resume after a few hours in the background.

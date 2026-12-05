@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The app icon (PLAN.md §14): the brand mark on the warm background. Full bleed, square:
+       iOS rounds the corners itself, and the mark stays inside the maskable safe zone. The
+       PNGs next to it are rendered from this file by scripts/icons.sh. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f2e9"/>
+      <stop offset="1" stop-color="#ebe1cf"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#e08a1e" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#e08a1e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="150" fill="url(#glow)"/>
+  <g transform="translate(106 106) scale(12.5)">
+    <circle cx="12" cy="12" r="3.4" fill="#e08a1e"/>
+    <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"
+          fill="none" stroke="#1f1b16" stroke-width="1.7" stroke-linecap="round"/>
+  </g>
+</svg>

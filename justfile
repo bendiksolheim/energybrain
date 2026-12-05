@@ -75,6 +75,11 @@ arch-render:
       d2 --layout=elk docs/architecture/$v.d2 target/arch/$v.png 2>&1 | grep -v '^success' || true; \
     done
 
+# Render the app icon's PNGs from crates/web/public/icon.svg (headless Chromium in Docker,
+# `EB_RUNTIME=container` on macOS). Commit the PNGs with the SVG.
+icons:
+    scripts/icons.sh
+
 # Live browser preview while editing a view: `just arch-edit engine`
 arch-edit view="system":
     d2 --watch --layout=elk docs/architecture/{{view}}.d2 target/arch/{{view}}.svg

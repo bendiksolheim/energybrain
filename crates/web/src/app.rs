@@ -17,9 +17,22 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
         <html lang="en">
             <head>
                 <meta charset="utf-8"/>
-                <meta name="viewport" content="width=device-width, initial-scale=1"/>
+                // `viewport-fit=cover`: the page runs to the screen's edges, and the CSS pads
+                // the top bar, tab bar and sides with `env(safe-area-inset-*)`.
+                <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
                 <meta name="color-scheme" content="light"/>
                 <title>"energybrain"</title>
+                // Installable as an app (PLAN.md §14): "Add to Home Screen" on iOS opens it
+                // standalone. The status bar stays `default` (dark text) and takes the
+                // background's top colour: `black-translucent` draws white text, which would
+                // vanish on the light background.
+                <link rel="manifest" href="/manifest.webmanifest"/>
+                <link rel="icon" href="/icon.svg" type="image/svg+xml"/>
+                <link rel="apple-touch-icon" href="/apple-touch-icon.png"/>
+                <meta name="theme-color" content="#f7f2e9"/>
+                <meta name="apple-mobile-web-app-capable" content="yes"/>
+                <meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+                <meta name="apple-mobile-web-app-title" content="energybrain"/>
                 <link rel="stylesheet" href="/pkg/energybrain.css"/>
                 <AutoReload options=options.clone()/>
                 <HydrationScripts options/>

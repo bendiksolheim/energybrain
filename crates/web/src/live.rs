@@ -14,6 +14,9 @@ pub struct Live {
     rendered: Resource<Result<Option<StatusBar>, ServerFnError>>,
     /// The latest status pushed by the stream; wins over `rendered` once there is one.
     pushed: RwSignal<Option<StatusBar>>,
+    /// Counts the times the page came back to the foreground (PLAN.md §14): an installed app
+    /// is suspended in the background, so pages refetch when this changes.
+    resumed: RwSignal<u32>,
 }
 
 impl Live {
@@ -22,8 +25,9 @@ impl Live {
         let live = Self {
             rendered: Resource::new(|| (), |()| latest_status()),
             pushed: RwSignal::new(None),
+            resumed: RwSignal::new(0),
         };
-        in_browser(move || subscribe(live.pushed.write_only()));
+        in_browser(move || subscribe(live.pushed.write_only(), live.resumed.write_only()));
         provide_context(live);
     }
 
@@ -32,6 +36,11 @@ impl Live {
         // Invariant: `App` provides `Live` before any route renders.
         #[allow(clippy::expect_used)]
         use_context::<Self>().expect("Live::provide runs in App")
+    }
+
+    /// How many times the page has come back to the foreground (tracked).
+    pub fn resumed(self) -> u32 {
+        self.resumed.get()
     }
 
     /// The current status: `None` while loading, then the result (`Ok(None)` before the
@@ -44,29 +53,52 @@ impl Live {
     }
 }
 
-/// Feeds every status from `/api/stream` into `pushed`. `EventSource` reconnects by itself.
+/// Feeds every status from `/api/stream` into `pushed`. `EventSource` reconnects by itself
+/// after errors, but a suspended app (iOS, PLAN.md §14) can come back to a stream that looks
+/// open and is dead: so the stream is closed while the page is hidden, reopened when it shows
+/// again (the server sends the current status first), and `resumed` is bumped.
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-fn subscribe(pushed: WriteSignal<Option<StatusBar>>) {
+fn subscribe(pushed: WriteSignal<Option<StatusBar>>, resumed: WriteSignal<u32>) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
+    use web_sys::js_sys::Function;
+    use web_sys::{EventSource, MessageEvent, VisibilityState};
 
-    let Ok(source) = web_sys::EventSource::new("/api/stream") else {
-        return;
+    let on_status = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+        if let Some(bar) = e
+            .data()
+            .as_string()
+            .and_then(|t| serde_json::from_str(&t).ok())
+        {
+            pushed.set(Some(bar));
+        }
+    });
+    let on_status: Function = on_status.into_js_value().unchecked_into();
+    let open = move || {
+        let source = EventSource::new("/api/stream").ok()?;
+        let _ = source.add_event_listener_with_callback("status", &on_status);
+        Some(source)
     };
-    let on_status =
-        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
-            if let Some(bar) = e
-                .data()
-                .as_string()
-                .and_then(|t| serde_json::from_str(&t).ok())
-            {
-                pushed.set(Some(bar));
-            }
-        });
-    let _ = source.add_event_listener_with_callback("status", on_status.as_ref().unchecked_ref());
-    // The app lives as long as the page: keep the listener (and the connection) for good.
-    on_status.forget();
+    let source = Rc::new(RefCell::new(open()));
+    let on_visibility = Closure::<dyn FnMut()>::new(move || {
+        if let Some(old) = source.borrow_mut().take() {
+            old.close();
+        }
+        if document().visibility_state() == VisibilityState::Visible {
+            *source.borrow_mut() = open();
+            resumed.update(|n| *n += 1);
+        }
+    });
+    let _ = document().add_event_listener_with_callback(
+        "visibilitychange",
+        on_visibility.as_ref().unchecked_ref(),
+    );
+    // The app lives as long as the page: keep the listeners for good.
+    on_visibility.forget();
 }
 
 #[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
-fn subscribe(_: WriteSignal<Option<StatusBar>>) {}
+fn subscribe(_: WriteSignal<Option<StatusBar>>, _: WriteSignal<u32>) {}

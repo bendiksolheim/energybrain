@@ -330,6 +330,11 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     let dashboard = http_get(http_port, "/").await;
     assert!(dashboard.starts_with("HTTP/1.1 200"), "{dashboard}");
     assert!(dashboard.contains("This month"), "{dashboard}");
+    // Installable on a phone's home screen (PLAN.md §14).
+    assert!(
+        dashboard.contains(r#"<link rel="manifest" href="/manifest.webmanifest">"#),
+        "{dashboard}"
+    );
     let day = http_get(http_port, "/energy").await;
     assert!(day.contains("Sunday 15 November 2026"), "{day}");
     assert!(day.contains("[1794763800]"), "{day}");
@@ -483,6 +488,36 @@ fn architecture_diagram_names_every_crate() {
         Vec::<String>::new(),
         "add these crates to system.d2"
     );
+}
+
+/// The web app's manifest (PLAN.md §14) is a static file in `crates/web/public`, outside the
+/// gate: it must parse, and every icon it names must exist with its stated size. iOS reads
+/// `apple-touch-icon.png` (180 px) instead.
+#[test]
+fn web_manifest_names_existing_icons_of_the_right_size() {
+    let public = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/public");
+    let manifest: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(public.join("manifest.webmanifest")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["start_url"], "/");
+    assert_eq!(manifest["display"], "standalone");
+    let png_size = |file: &str| {
+        let bytes = std::fs::read(public.join(file)).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{file} is not a PNG");
+        let be = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+        format!("{}x{}", be(16), be(20))
+    };
+    for icon in manifest["icons"].as_array().unwrap() {
+        let file = icon["src"].as_str().unwrap().trim_start_matches('/');
+        let sizes = icon["sizes"].as_str().unwrap();
+        if icon["type"] == "image/png" {
+            assert_eq!(png_size(file), sizes, "{file}");
+        } else {
+            assert!(public.join(file).is_file(), "{file}");
+        }
+    }
+    assert_eq!(png_size("apple-touch-icon.png"), "180x180");
 }
 
 /// A minimal Easee cloud: a car charging at 15 A, recording every command it gets.
