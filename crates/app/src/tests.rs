@@ -34,6 +34,12 @@ fn free_port() -> u16 {
 /// An embedded rumqttd broker on a free port requiring `user`/`pass`.
 fn broker() -> u16 {
     let port = free_port();
+    broker_on(port);
+    port
+}
+
+/// An embedded rumqttd broker on `port` requiring `user`/`pass`.
+fn broker_on(port: u16) {
     let toml = format!(
         r#"
         id = 0
@@ -60,7 +66,6 @@ fn broker() -> u16 {
     std::thread::spawn(move || {
         let _ = rumqttd::Broker::new(config).start();
     });
-    port
 }
 
 fn config(mqtt_port: u16, store: &Path) -> Config {
@@ -421,10 +426,14 @@ async fn a_failing_load_stops_startup() {
     );
 }
 
+/// Also the only deterministic test of `Sink::republish` with something to send: statuses
+/// published while the broker is down are retained and re-sent once it comes up. (In the
+/// end-to-end test the `ConnAck` usually beats the first tick, leaving nothing to republish.)
 #[tokio::test]
 async fn dead_broker_and_failing_writes_keep_running_and_stop_cleanly() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = config(free_port(), &dir.path().join("x.db"));
+    let mqtt_port = free_port();
+    let cfg = config(mqtt_port, &dir.path().join("x.db"));
     let (rt, http_port) = runtime(
         cfg,
         Box::new(FailingStore { load_fails: false }),
@@ -439,6 +448,21 @@ async fn dead_broker_and_failing_writes_keep_running_and_stop_cleanly() {
     let health = http_get(http_port, "/healthz").await;
     assert!(health.starts_with("HTTP/1.1 503"), "{health}");
     assert!(health.contains("mqtt disconnected"), "{health}");
+
+    // The broker comes up late: energybrain connects and republishes its retained state.
+    broker_on(mqtt_port);
+    let mut world = World::connect(mqtt_port).await;
+    world.expect("energybrain/mode", "observe").await;
+    timeout(Duration::from_secs(10), async {
+        while http_get(http_port, "/healthz")
+            .await
+            .contains("mqtt disconnected")
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
     stop.send(()).unwrap();
     timeout(Duration::from_secs(10), service)
         .await
