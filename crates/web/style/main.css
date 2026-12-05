@@ -9,6 +9,12 @@
   font-display: swap;
 }
 
+/* Crossfade between pages: full loads via this rule, client-side navigation through the
+   router's `transition` (document.startViewTransition). */
+@view-transition {
+  navigation: auto;
+}
+
 :root {
   color-scheme: light;
   --bg-top: #f7f2e9;

@@ -44,7 +44,7 @@ pub fn App() -> impl IntoView {
         <Router>
             <TopBar/>
             <main>
-                <Routes fallback=|| view! { <p class="empty">"Nothing here."</p> }>
+                <Routes transition=true fallback=|| view! { <p class="empty">"Nothing here."</p> }>
                     <Route path=path!("/") view=DashboardPage ssr=SsrMode::Async/>
                     <Route path=path!("/devices") view=DevicesPage ssr=SsrMode::Async/>
                     <Route path=path!("/devices/:id") view=DevicePage ssr=SsrMode::Async/>
