@@ -1464,3 +1464,70 @@ one- and three-storey houses.
 signal, the per-storey panels removed. Checked on the phone width and in the dev house.
 
 **Later.** Doors and windows.
+
+## 13. Redesign: calm pages, warm look (decided with the user on 2026-12-05)
+
+Goal: move the web app towards a clean, warm "smart home" look (reference: a Dribbble shot of
+a home dashboard: warm sand background, frosted cards, one amber accent, big thin numbers
+with small units, a top nav with one highlighted pill, the house as the centrepiece with one
+callout pinned to it). Clean comes first: every card says one thing, functionality is split
+across pages, and the dashboard is the overview. Still read-only, still phone-first, still
+no JS of our own. The coverage rules of §10 are unchanged: everything that decides what is
+shown lives in `energybrain-view` (or `energybrain-http` for loading), under the gate.
+
+### Decisions
+- **Pages** (top nav pills on wide screens, a bottom tab bar on phones):
+  - **Dashboard** `/`: a live **headline sentence** (big current power, under it e.g.
+    "Within budget · 1.1 kWh left this hour", or "Shedding bathroom, laundry" while the guard
+    acts); the **house plan as the hero**, with **callouts only for exceptions** (a device
+    shed, overridden, offline or stale; pinned to its room, tapping opens the device); and two
+    cards: **Now + this hour** (power, used vs. limit, projection: today's budget meter) and
+    **Month / tier** (capacity basis, tier, price). No device list, no events.
+  - **Devices** `/devices`: every floor, charger and monitor grouped by kind (name, state,
+    power, setpoint). `/devices/<id>`: that device's day chart (setpoint/power with shed bands
+    and overrides for floors, current/draw for the charger, power for monitors) with the day
+    pager, and its events that day. The per-device charts leave the day page.
+  - **Energy** `/energy` (day, `?date=…&hour=N` zoom as before) and `/energy/month`
+    (`?month=…`), a Day/Month toggle: day = energy per hour with the limit, power (measured +
+    EV stacked), hour budget; month = highest hour per day + the hour-of-day heatmap. Shared
+    cursor, zoom and the minute refresh stay as in §10.
+  - **Events** `/events`: one day at a time (same pager), filter chips by kind (shed, release,
+    override, unreachable hour, …) and by device, in the query string so they work before
+    hydration. An event's hour links to `/energy?date=…&hour=N`.
+  - `/house/edit` stays, linked from the dashboard's plan.
+  - The live header (tiles, plan, device list) is no longer on every page: the other pages
+    show the nav plus a **tiny live pill** (mode · current kW · a status dot), fed by the same
+    SSE stream.
+  - Old URLs (`/month`) simply go away (one user).
+- **Look:** **light only** (dark mode is dropped: the warm look is the point). A cream-to-sand
+  background gradient, translucent **frosted cards** (`backdrop-filter: blur`, a fallback
+  opaque colour where unsupported), generous padding and radii, one **amber accent** for
+  "ours/active"; the chart series colours are toned down to sit in that palette (state
+  colours still distinct: shed, override, unreachable, stale). Big numbers in a light weight
+  with small muted units.
+- **Font:** **Outfit** (variable, SIL OFL), vendored as woff2 (Latin subset) and served from
+  the site's own files via cargo-leptos `assets-dir`; no external requests. Not a Rust
+  dependency; checksum-verified against two sources when vendored, like uPlot was. Numbers
+  that update live use `font-variant-numeric: tabular-nums` where the font supports it.
+
+### Milestones
+**R1 — Frame.** Palette tokens (light only), Outfit, frosted cards, background; the nav
+(top pills / bottom tab bar) and the tiny live pill; the new routes with the existing content
+moved onto them (dashboard = today's header content, energy = today's day/month pages,
+events and devices as plain lists for now). Old header removed.
+
+**R2 — Dashboard.** `energybrain-view::dashboard` (tested): the headline sentence, the two
+cards, and the exception callouts with their anchor on the plan (the device's pin, else the
+room's label point). Hero layout: plan big beside the cards on wide screens, on top on phones.
+
+**R3 — Energy.** The trimmed day and month pages in the new look; the per-device and event
+sections removed from the day.
+
+**R4 — Devices.** List grouped by kind; `/devices/<id>` with `energybrain_http::device_page`
+(gated) and its day chart and events.
+
+**R5 — Events.** Day pager, kind and device chips (`?date=…&kind=…&device=…`), links to the
+energy hour. Filtering in `energybrain-view` (tested).
+
+**R6 — Polish.** Check every page at phone and desktop widths in headless Chromium, docs and
+architecture diagram updated.
