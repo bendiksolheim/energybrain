@@ -278,24 +278,29 @@ impl Engine {
                 .into_iter()
                 .collect(),
             Input::Charger { device, reading } => {
-                let detected = self
+                let charger = self
                     .devices
                     .get_mut(&device)
-                    .and_then(Device::as_charger_mut)
-                    .and_then(|c| c.on_reading(reading));
-                detected
-                    .map(|o| {
-                        self.event(
-                            reading.at,
-                            EventKind::ChargerOverride {
-                                device,
-                                current: o.current,
-                                until: o.until,
-                            },
-                        )
-                    })
-                    .into_iter()
-                    .collect()
+                    .and_then(Device::as_charger_mut);
+                let (hour, detected) = charger.map_or((None, None), |c| {
+                    (c.on_energy(&reading), c.on_reading(reading))
+                });
+                let hour = hour.map(|(hour, kwh)| Output::PersistDeviceHour {
+                    device: device.clone(),
+                    hour,
+                    kwh,
+                });
+                let event = detected.map(|o| {
+                    self.event(
+                        reading.at,
+                        EventKind::ChargerOverride {
+                            device,
+                            current: o.current,
+                            until: o.until,
+                        },
+                    )
+                });
+                hour.into_iter().chain(event).collect()
             }
             Input::SetMode { at, mode } => self.set_mode(at, mode),
             Input::SetShedAllowed { device, allowed } => {
@@ -1066,6 +1071,30 @@ mod tests {
             mode: Mode::Observe,
         });
         assert!(out.iter().any(|o| is_write(o, 26.5)), "{out:#?}");
+    }
+
+    #[test]
+    fn charger_session_energy_is_recorded_per_hour() {
+        use crate::charger::{ChargerMode, tests::reading};
+        let mut e = Engine::new(with_charger(), PersistedState::default(), ts(T0));
+        let mut feed = |at: &str, session: f64| {
+            let mut r = reading(at, ChargerMode::Charging, 2.3);
+            r.session = Kwh::new(session);
+            e.handle(Input::Charger {
+                device: id("car"),
+                reading: r,
+            })
+        };
+        assert_eq!(feed("2026-11-15T17:00:00Z", 1.0), Vec::new());
+        assert_eq!(feed("2026-11-15T17:30:00Z", 2.0), Vec::new());
+        assert_eq!(
+            feed("2026-11-15T18:00:00Z", 3.0),
+            [Output::PersistDeviceHour {
+                device: id("car"),
+                hour: HourStart::containing(ts("2026-11-15T17:00:00Z")),
+                kwh: Kwh::new(2.0),
+            }]
+        );
     }
 
     #[test]

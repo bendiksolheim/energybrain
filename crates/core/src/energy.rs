@@ -341,6 +341,43 @@ impl HourlyCounter {
     }
 }
 
+/// Turns a counter that starts over (an EV charger's session energy) into hourly energy: a
+/// rise counts in full and a drop is a new session counted from 0. The energy between the last
+/// reading of an hour and the first of the next is split between them by time. An hour's
+/// energy is returned with the first reading of the next hour; a gap of more than an hour
+/// gives nothing, and an older reading is ignored.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SessionCounter {
+    /// The open hour, its energy so far, and the latest reading.
+    open: Option<(HourStart, Kwh, Timestamp, Kwh)>,
+}
+
+impl SessionCounter {
+    /// Records a reading of the session counter.
+    pub fn record(&mut self, at: Timestamp, total: Kwh) -> Option<(HourStart, Kwh)> {
+        let hour = HourStart::containing(at);
+        let Some((open, sum, last_at, last)) = self.open else {
+            self.open = Some((hour, Kwh::ZERO, at, total));
+            return None;
+        };
+        if at <= last_at {
+            return None;
+        }
+        let added = if total >= last { total - last } else { total };
+        if hour == open {
+            self.open = Some((open, sum + added, at, total));
+            return None;
+        }
+        if hour != open.next() {
+            self.open = Some((hour, Kwh::ZERO, at, total));
+            return None;
+        }
+        let before = (hour.start() - last_at).as_secs_f64() / (at - last_at).as_secs_f64();
+        self.open = Some((hour, added * (1.0 - before), at, total));
+        Some((open, sum + added * before))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -648,5 +685,32 @@ mod tests {
             let sum: Kwh = latest.values().copied().sum();
             prop_assert!((sum.value() - (end_total - 1000.0)).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn session_energy_becomes_hourly_energy() {
+        let mut c = SessionCounter::default();
+        let mut at = |t: &str, kwh: f64| c.record(ts(t), Kwh::new(kwh));
+        let hour = |t: &str| HourStart::containing(ts(t));
+        assert_eq!(at("2026-11-15T16:50:00Z", 1.0), None);
+        assert_eq!(at("2026-11-15T16:55:00Z", 1.5), None);
+        // Older and repeated readings are ignored.
+        assert_eq!(at("2026-11-15T16:54:00Z", 0.2), None);
+        assert_eq!(at("2026-11-15T16:55:00Z", 0.2), None);
+        // 16:55–17:05 added 1.0: half of it before 17:00.
+        let (h, e) = at("2026-11-15T17:05:00Z", 2.5).unwrap();
+        assert_eq!(h, hour("2026-11-15T16:00:00Z"));
+        assert!(close(e, 1.0), "{e}");
+        // A new session: the counter dropped, the new one counts from 0.
+        assert_eq!(at("2026-11-15T17:30:00Z", 0.4), None);
+        let (h, e) = at("2026-11-15T18:00:00Z", 1.4).unwrap();
+        assert_eq!(h, hour("2026-11-15T17:00:00Z"));
+        assert!(close(e, 0.5 + 0.4 + 1.0), "{e}");
+        // A gap of over an hour gives nothing, and starts over.
+        assert_eq!(at("2026-11-15T20:30:00Z", 3.0), None);
+        assert_eq!(at("2026-11-15T20:50:00Z", 3.5), None);
+        let (h, e) = at("2026-11-15T21:00:00Z", 3.5).unwrap();
+        assert_eq!(h, hour("2026-11-15T20:00:00Z"));
+        assert!(close(e, 0.5), "{e}");
     }
 }

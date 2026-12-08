@@ -13,11 +13,12 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::energy::Freshness;
+use crate::energy::{Freshness, SessionCounter};
 use crate::guard::{GuardEvent, ReleaseReason};
 use crate::ids::DeviceId;
 use crate::ladder::{Down, Hold, Moment, Shed, Step, Up};
 use crate::mode::Mode;
+use crate::time::HourStart;
 use crate::units::{Ampere, Kw, Kwh, Volt};
 
 /// Two currents closer than this are the same setting (Easee works in whole amps).
@@ -274,6 +275,8 @@ pub struct Charger {
     /// The user's latest temporary limit, active or expired (kept so an expired one isn't
     /// detected again).
     pub manual: Option<ChargerOverride>,
+    /// Hourly energy from the readings' session energy.
+    energy: SessionCounter,
 }
 
 impl Charger {
@@ -287,7 +290,14 @@ impl Charger {
             last_would_write: None,
             shed_allowed_override: None,
             manual: None,
+            energy: SessionCounter::default(),
         }
+    }
+
+    /// Records a reading's session energy; returns the previous hour's energy once it is
+    /// complete.
+    pub fn on_energy(&mut self, reading: &ChargerReading) -> Option<(HourStart, Kwh)> {
+        self.energy.record(reading.at, reading.session)
     }
 
     /// Records a reading. One older than the latest (a slow poll overtaken by a faster
