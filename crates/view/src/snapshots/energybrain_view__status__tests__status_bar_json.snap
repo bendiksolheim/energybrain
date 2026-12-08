@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/status.rs
-assertion_line: 464
+assertion_line: 461
 expression: "serde_json::to_string_pretty(&bar).unwrap()"
 ---
 {
@@ -12,7 +12,7 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
   "headline": {
     "value": "6.00",
     "unit": "kW",
-    "sentence": "Would shed bathroom and car (observing)",
+    "sentence": "Heading over · 5.2 expected of 4.7 kWh · would shed bathroom and car",
     "tone": "warn"
   },
   "month": {
@@ -26,20 +26,23 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
     {
       "device": "bathroom",
       "name": "bathroom",
-      "text": "Would shed to 22.5 °C · base 26.5 °C",
-      "tone": "warn"
+      "text": "Would shed to 22.5 °C · normally 26.5 °C",
+      "tone": "normal",
+      "shed": true
     },
     {
       "device": "hallway",
       "name": "hallway",
       "text": "Override until 20:00",
-      "tone": "normal"
+      "tone": "normal",
+      "shed": false
     },
     {
       "device": "car",
       "name": "car",
       "text": "Would limit to 10 A",
-      "tone": "warn"
+      "tone": "normal",
+      "shed": true
     }
   ],
   "hour": {
@@ -62,7 +65,7 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
       "key": "Guard",
       "value": "shedding",
       "detail": null,
-      "tone": "warn"
+      "tone": "normal"
     },
     {
       "key": "Power",

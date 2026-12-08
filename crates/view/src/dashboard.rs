@@ -52,10 +52,12 @@ pub struct Callout {
     pub device: String,
     /// Its name.
     pub name: String,
-    /// What is going on, `"Shed to 22.5 °C · base 26.5 °C"`.
+    /// What is going on, `"Shed to 22.5 °C · normally 26.5 °C"`.
     pub text: String,
-    /// `Warn` for a shed, `Alert` for an offline device, `Normal` for an override.
+    /// `Alert` for an offline device, else `Normal`: a shed is a decision, not a problem.
     pub tone: Tone,
+    /// Whether the guard holds the device (it is drawn in the shed colour).
+    pub shed: bool,
 }
 
 /// Where a device sits on the plan: its storey and position (percent of the plan's view box).
@@ -103,31 +105,50 @@ pub fn headline(status: &Status, tz: &TimeZone) -> Headline {
             ),
             Tone::Alert,
         ),
-        GuardStatus::Shedding if observing => (
-            format!("Would shed {} (observing)", list(&shed)),
-            Tone::Warn,
-        ),
-        GuardStatus::Shedding => (format!("Shedding {}", list(&shed)), Tone::Warn),
-        GuardStatus::Idle | GuardStatus::Disabled if used > limit => (
-            format!("Over the limit · {} of {}", num(Some(used), 1), kwh(limit)),
-            Tone::Alert,
-        ),
-        GuardStatus::Idle | GuardStatus::Disabled if projected.is_some_and(|p| p > limit) => (
-            format!(
-                "Heading over · {} expected of {}",
-                num(projected, 1),
-                kwh(limit)
-            ),
-            Tone::Warn,
-        ),
-        GuardStatus::Disabled => (
-            format!("Guard off · {} left this hour", kwh(limit - used)),
-            Tone::Normal,
-        ),
-        GuardStatus::Idle => (
-            format!("Within budget · {} left this hour", kwh(limit - used)),
-            Tone::Normal,
-        ),
+        GuardStatus::Shedding | GuardStatus::Idle | GuardStatus::Disabled => {
+            let left = format!("{} left this hour", kwh(limit - used));
+            // The tone follows the hour's outcome: shedding is the guard doing its job.
+            let (outcome, tone) = if used > limit {
+                (
+                    format!("Over the limit · {} of {}", num(Some(used), 1), kwh(limit)),
+                    Tone::Alert,
+                )
+            } else if projected.is_some_and(|p| p > limit) {
+                (
+                    format!(
+                        "Heading over · {} expected of {}",
+                        num(projected, 1),
+                        kwh(limit)
+                    ),
+                    Tone::Warn,
+                )
+            } else {
+                match status.guard {
+                    GuardStatus::Disabled => (format!("Guard off · {left}"), Tone::Normal),
+                    GuardStatus::Shedding => (left, Tone::Normal),
+                    GuardStatus::Idle | GuardStatus::LimitUnreachable | GuardStatus::MeterStale => {
+                        (format!("Within budget · {left}"), Tone::Normal)
+                    }
+                }
+            };
+            if status.guard == GuardStatus::Shedding {
+                let names = list(&shed);
+                let (first, later) = if observing {
+                    ("Would shed", "would shed")
+                } else {
+                    ("Shedding", "shedding")
+                };
+                // What matters most goes first: the decision in a calm hour, else the outcome.
+                let sentence = if tone == Tone::Normal {
+                    format!("{first} {names} · {outcome}")
+                } else {
+                    format!("{outcome} · {later} {names}")
+                };
+                (sentence, tone)
+            } else {
+                (outcome, tone)
+            }
+        }
     };
     Headline {
         value: num(status.power.map(Kw::value), 2),
@@ -190,11 +211,11 @@ pub fn callouts(status: &Status, tz: &TimeZone) -> Vec<Callout> {
             let (text, tone) = match &d.detail {
                 DeviceDetail::Floor(f) if f.shed => (
                     format!(
-                        "{verb} to {} · base {}",
+                        "{verb} to {} · normally {}",
                         celsius(f.decision),
                         celsius(f.base)
                     ),
-                    Tone::Warn,
+                    Tone::Normal,
                 ),
                 DeviceDetail::Floor(f) => (
                     format!("Override until {}", until(f.override_until?)),
@@ -221,7 +242,7 @@ pub fn callouts(status: &Status, tz: &TimeZone) -> Vec<Callout> {
                             qty(Some(a.value()), 0, Ampere::UNIT)
                         ),
                     };
-                    (text, Tone::Warn)
+                    (text, Tone::Normal)
                 }
                 DeviceDetail::Monitor(_) => return None,
             };
@@ -241,6 +262,7 @@ fn callout(d: &DeviceStatus, text: String, tone: Tone) -> Callout {
         name: d.name.clone(),
         text,
         tone,
+        shed: d.shed_state().is_some_and(|s| s.shed),
     }
 }
 
@@ -300,18 +322,50 @@ mod tests {
         let mut s = status();
         let h = headline(&s, &oslo());
         assert_eq!((h.value.as_str(), h.unit.as_str()), ("6.00", "kW"));
+        // The fixture's hour is projected over its limit: that, not the shedding, warns.
         assert_eq!(
             sentence(&s),
             (
-                "Would shed bathroom and car (observing)".to_owned(),
+                "Heading over · 5.2 expected of 4.7 kWh · would shed bathroom and car".to_owned(),
                 Tone::Warn
             )
         );
         s.mode = Mode::Active;
         assert_eq!(
             sentence(&s),
-            ("Shedding bathroom and car".to_owned(), Tone::Warn)
+            (
+                "Heading over · 5.2 expected of 4.7 kWh · shedding bathroom and car".to_owned(),
+                Tone::Warn
+            )
         );
+        // Shedding within the limit is calm.
+        s.projected = Some(Kwh::new(4.0));
+        assert_eq!(
+            sentence(&s),
+            (
+                "Shedding bathroom and car · 3.5 kWh left this hour".to_owned(),
+                Tone::Normal
+            )
+        );
+        s.mode = Mode::Observe;
+        assert_eq!(
+            sentence(&s),
+            (
+                "Would shed bathroom and car · 3.5 kWh left this hour".to_owned(),
+                Tone::Normal
+            )
+        );
+        let used = s.used;
+        s.used = Kwh::new(4.9);
+        assert_eq!(
+            sentence(&s),
+            (
+                "Over the limit · 4.9 of 4.7 kWh · would shed bathroom and car".to_owned(),
+                Tone::Alert
+            )
+        );
+        s.used = used;
+        s.projected = Some(Kwh::new(5.2));
         s.guard = GuardStatus::LimitUnreachable;
         assert_eq!(
             sentence(&s),
@@ -455,13 +509,15 @@ mod tests {
             [
                 row(
                     "bathroom",
-                    "Would shed to 22.5 °C · base 26.5 °C",
-                    Tone::Warn
+                    "Would shed to 22.5 °C · normally 26.5 °C",
+                    Tone::Normal
                 ),
                 row("hallway", "Override until 20:00", Tone::Normal),
-                row("car", "Would limit to 10 A", Tone::Warn),
+                row("car", "Would limit to 10 A", Tone::Normal),
             ]
         );
+        let shed: Vec<bool> = callouts(&s, &oslo()).iter().map(|c| c.shed).collect();
+        assert_eq!(shed, [true, false, true]);
         assert_eq!(callouts(&s, &oslo())[0].name, "bathroom");
         s.mode = Mode::Active;
         s.devices = vec![
@@ -483,9 +539,9 @@ mod tests {
         assert_eq!(
             texts(&s),
             [
-                row("bathroom", "Shed to – · base –", Tone::Warn),
-                row("car", "Limited to 6 A", Tone::Warn),
-                row("car", "Paused", Tone::Warn),
+                row("bathroom", "Shed to – · normally –", Tone::Normal),
+                row("car", "Limited to 6 A", Tone::Normal),
+                row("car", "Paused", Tone::Normal),
                 row("car", "App limit until 20:30", Tone::Normal),
                 row("car", "Not responding", Tone::Alert),
                 row("car", "Not responding", Tone::Alert),
@@ -494,7 +550,7 @@ mod tests {
         );
         s.mode = Mode::Observe;
         s.devices = vec![charger(|c| c.limit = Some(ChargerTarget::Pause))];
-        assert_eq!(texts(&s), [row("car", "Would pause", Tone::Warn)]);
+        assert_eq!(texts(&s), [row("car", "Would pause", Tone::Normal)]);
     }
 
     #[test]

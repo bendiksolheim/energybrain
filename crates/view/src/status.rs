@@ -27,7 +27,7 @@ pub(crate) fn heating(kw: f64) -> bool {
 pub enum Tone {
     /// Nothing to note.
     Normal,
-    /// The guard is acting.
+    /// Worth a look: the hour is heading over its limit.
     Warn,
     /// Something is wrong or the limit can't be held.
     Alert,
@@ -220,8 +220,8 @@ fn worst(a: Tone, b: Tone) -> Tone {
 
 fn guard_tile(guard: GuardStatus) -> Tile {
     let tone = match guard {
-        GuardStatus::Idle | GuardStatus::Disabled => Tone::Normal,
-        GuardStatus::Shedding => Tone::Warn,
+        // Shedding is the guard doing its job (PLAN.md §15).
+        GuardStatus::Idle | GuardStatus::Disabled | GuardStatus::Shedding => Tone::Normal,
         GuardStatus::LimitUnreachable | GuardStatus::MeterStale => Tone::Alert,
     };
     Tile::new("Guard", guard.as_str().replace('_', " "), None, tone)
@@ -499,7 +499,7 @@ pub(crate) mod tests {
         for (guard, tone) in [
             (GuardStatus::Idle, Tone::Normal),
             (GuardStatus::Disabled, Tone::Normal),
-            (GuardStatus::Shedding, Tone::Warn),
+            (GuardStatus::Shedding, Tone::Normal),
             (GuardStatus::LimitUnreachable, Tone::Alert),
             (GuardStatus::MeterStale, Tone::Alert),
         ] {

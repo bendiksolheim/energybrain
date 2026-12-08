@@ -1571,3 +1571,43 @@ LAN/VPN, so the unauthenticated plan upload (§12) stays acceptable.
 A test checks the manifest and the icon sizes, and that the page links the manifest.
 **P2 — Checked on the phone.** The user installs it on iOS and checks the icon, the status
 bar and resume after a few hours in the background.
+
+## 15. Shedding is a decision (decided with the user on 2026-12-08)
+
+Goal: after a week in Active mode the guard sheds almost every hour, as intended. The UI
+treated that as a warning (headline and callouts in the warning colour, shed events red and
+releases green), so a normal hour looked like a problem. Keep the term "shed", drop the
+negative framing, and show instead whether the hours land within the target and what drove
+the ones that didn't.
+
+### Decisions
+- **Tone follows the hour's outcome, not the guard's activity.** Shedding with the projection
+  within the limit is `Normal` ("Shedding bathroom and car · 1.2 kWh left this hour"); `Warn`
+  only when the hour is projected over the limit (with or without shedding); `Alert` as
+  before (over the limit, unreachable, meter stale). The Guard tile, the live pill's dot and
+  shed callouts follow: shedding alone never warns.
+- **Shed has its own calm colour** (a dusty violet, `--shed`/`--shed-ink`), separate from
+  `--warn`. Shed and release events are both neutral; only unreachable hours stay red.
+- **Wording:** floors "Shed to 22.5 °C · normally 26.5 °C" (instead of "base"); the charger
+  keeps "Limited to 10 A" / "Paused", just neutral (user: "it's just a regular decision").
+- **Shed time per floor** (user request: see how much a heater was denied its chance to work):
+  minutes shed per hour from the per-minute samples (`device_samples.shed`), so it covers the
+  sample retention (90 days). `/devices` gets a card with each floor's shed time over the last
+  7 days (hours and share of the sampled time); `/devices/<id>` a bar per day for 14 days.
+  No warning on long sheds (the user hasn't noticed cold floors).
+- **Hours within target** (user request: it shows where else energy should be controlled):
+  the target tier's bound (5 kWh) is the yardstick, not the guard's relaxed limit. The month
+  page counts hours over it and splits the energy of those hours into floors, EV chargers,
+  each monitor by name and **not measured** (the rest of the meter's hour). The dashboard's
+  month card shows "305 of 312 hours within 5 kWh".
+- To split EV energy, **chargers record hourly energy** like floors and monitors
+  (`device_hourly_energy`), from the reading's session energy: increases within a session,
+  a counter that drops is a new session counted from 0, a gap of over an hour gives nothing.
+
+### Milestones
+**C1 — Calm shedding. ✅** Headline/guard tile/callout tones, shed colour, floor wording, event
+colours. Snapshot and view tests updated.
+**C2 — Shed time.** Store query (shed and sampled minutes per device and hour), view for
+`/devices` and `/devices/<id>`.
+**C3 — Charger hourly energy.** Core counter on charger readings → `PersistDeviceHour`.
+**C4 — Hours within target.** Month page card with the split; dashboard month card line.

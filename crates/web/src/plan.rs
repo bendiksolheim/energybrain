@@ -57,7 +57,7 @@ pub fn HousePlan(
         .map(|(a, c)| {
             let side = if a.left < 55.0 { "right" } else { "left" };
             view! {
-                <a class=format!("callout {} {side}", tone(c.tone)) href=format!("/devices/{}", c.device)
+                <a class=format!("callout {} {side}", tone(c.tone)) class:shed=c.shed href=format!("/devices/{}", c.device)
                     class:off=move || current() != a.storey
                     style:left=format!("{:.2}%", a.left) style:top=format!("{:.2}%", a.top)>
                     <i class="ring" aria-hidden="true"></i>
