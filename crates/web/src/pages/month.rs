@@ -54,6 +54,7 @@ fn MonthView(page: Month) -> impl IntoView {
             {(!page.is_current).then(|| view! { <a class="ghost" href="/energy/month">"This month"</a> })}
         </div>
         <div class="tiles">{tiles}</div>
+        <Within page=page.clone()/>
         <section class="card">
             <h2>"Highest hour per day"</h2>
             <p class="sub">"The three highest days set the capacity tier. Tap a day to open it."</p>
@@ -63,6 +64,48 @@ fn MonthView(page: Month) -> impl IntoView {
             <h2>"Energy by hour of day"</h2>
             <p class="sub">"Each cell is one hour, coloured relative to the target. Tap a cell to open its day."</p>
             <Heatmap page/>
+        </section>
+    }
+}
+
+/// How many hours stayed within the target, and what used the energy of those that didn't
+/// (PLAN.md §15).
+#[component]
+fn Within(page: Month) -> impl IntoView {
+    let over = page.over.map(|o| {
+        let bar = o
+            .parts
+            .iter()
+            .map(|p| {
+                view! {
+                    <i class=format!("part {}", p.kind) title=format!("{}: {}", p.name, p.energy)
+                        style:width=format!("{:.2}%", p.fraction * 100.0)></i>
+                }
+            })
+            .collect_view();
+        let rows = o
+            .parts
+            .into_iter()
+            .map(|p| {
+                view! {
+                    <li>
+                        <i class=format!("sw part {}", p.kind) aria-hidden="true"></i>
+                        <span class="name">{p.name}</span>
+                        <span class="v">{p.energy}" · "{p.share}</span>
+                    </li>
+                }
+            })
+            .collect_view();
+        view! {
+            <p class="sub">{o.summary}". What used the energy in those hours:"</p>
+            <div class="parts-bar" aria-hidden="true">{bar}</div>
+            <ul class="parts">{rows}</ul>
+        }
+    });
+    view! {
+        <section class="card within">
+            <h2>{page.within}</h2>
+            {over}
         </section>
     }
 }

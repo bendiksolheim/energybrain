@@ -103,6 +103,7 @@ fn read_history(
     Ok(match detail {
         Detail::Hours => History {
             hours,
+            device_hours: store.device_hours(from, to)?,
             ..History::default()
         },
         Detail::Full => History {

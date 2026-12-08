@@ -542,3 +542,17 @@ a.card:hover { transform: translateY(-1px); box-shadow: 0 1px 2px rgba(70, 50, 2
 .shed-days li:has(i.none) .col { background: repeating-linear-gradient(135deg, var(--grid) 0 3px, transparent 3px 6px); }
 .shed-days small { color: var(--muted); font-size: 10px; white-space: nowrap; }
 @media (max-width: 520px) { .shed-days small { font-size: 0; } .shed-days li:nth-child(7n) small { font-size: 10px; } }
+
+/* Hours within the target, and what used the energy of those over it (§15). */
+.within-line { margin: 10px 0 0; color: var(--ink-2); font-size: 14px; }
+.within h2 { margin-bottom: 4px; }
+.parts-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--surface-2); gap: 2px; }
+.parts-bar i { display: block; height: 100%; }
+.part.floors { background: var(--s1); }
+.part.ev_charger { background: var(--s2); }
+.part.monitor { background: var(--s3); }
+.part.rest { background: var(--other); }
+.parts { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.parts li { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; font-size: 14px; }
+.parts .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.parts .v { color: var(--ink-2); font-variant-numeric: tabular-nums; }

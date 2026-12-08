@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/month.rs
-assertion_line: 236
+assertion_line: 323
 expression: "serde_json::to_string_pretty(&p).unwrap()"
 ---
 {
@@ -9,6 +9,19 @@ expression: "serde_json::to_string_pretty(&p).unwrap()"
   "prev": "2026-10",
   "next": "2026-12",
   "is_current": true,
+  "within": "3 of 4 hours within 5 kWh",
+  "over": {
+    "summary": "1 hour over 5 kWh · 0.6 kWh above it in all",
+    "parts": [
+      {
+        "name": "Not measured",
+        "kind": "rest",
+        "energy": "5.6 kWh",
+        "share": "100 %",
+        "fraction": 1.0
+      }
+    ]
+  },
   "tiles": [
     {
       "key": "Top-3 average",

@@ -464,3 +464,22 @@ keep it up to date if a decision changes.
   `crates/web/public/icon.svg` by `just icons` (headless Chromium) and committed. The SSE
   stream closes while the page is hidden and reopens on `visibilitychange`; pages refetch
   through `Live::resumed`.
+- Shedding is a decision (PLAN.md §15, user decision 2026-12-08): the guard sheds almost every
+  hour in Active mode, so shedding alone never warns. The headline's tone follows the hour's
+  outcome (`Warn` only when projected over the limit); the guard tile and shed callouts are
+  `Normal` (`Callout::shed` draws them in the shed colour, without the pulse); shed is a dusty
+  violet (`--shed-ink`), not `--warn`; floors read "Shed to … · normally …"; the charger keeps
+  "Limited to 10 A"/"Paused".
+- Shed time (C2): `SqliteStore::shed_minutes` counts per floor and UTC hour the sampled minutes
+  and those shed **in Active mode** (observe mode's would-be sheds denied nothing), so it reaches
+  back as far as the samples are kept. `energybrain-view::shed` buckets them by local day: last
+  7 days on `/devices`, 14 days on a floor's page (`Detail::Shed`, `load_shed_time`). A
+  `map_err` closure that can never run counts as an uncovered line: use a function path
+  (`String::from`, hence `From<RangeError> for String`).
+- Chargers record hourly energy (C3) from the session energy (`energy::SessionCounter`): a drop
+  is a new session from 0, energy across an hour boundary is split by time.
+- Hours within target (C4): the yardstick is the target tier's bound (5 kWh), not the guard's
+  relaxed limit. `MonthView::over` splits the energy of the hours over it into floors, each
+  charger, each monitor and "Not measured" (meter minus devices, never below 0), so
+  `Detail::Hours` now also reads `device_hours`. The dashboard's month card loads the month
+  page for its "305 of 312 hours within 5 kWh" line.

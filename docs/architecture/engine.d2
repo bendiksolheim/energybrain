@@ -27,7 +27,7 @@ engine: "Engine (single owner of all state)" {
   devices: "Devices (one list, enum Device)" {
     class: pure
     floors: "Floor\nbase setpoint, echo detection,\nlearned heating power" {class: pure}
-    chargers: "Charger\nreading, override detection,\nTTL writes / refresh / retry" {class: pure}
+    chargers: "Charger\nreading, override detection,\nTTL writes / refresh / retry,\nhourly energy" {class: pure}
     monitors: "Monitor\npower, hourly energy\n(never shed)" {class: pure}
   }
   mode: "Mode\nActive · Observe · Off" {class: pure}

@@ -4,9 +4,10 @@
 use energybrain_view::status::StatusBar;
 use leptos::prelude::*;
 
-use crate::api::load_plan;
+use crate::api::{load_month, load_plan};
 use crate::app::PlanVersion;
 use crate::live::Live;
+use crate::pages::refresh_every_minute;
 use crate::parts::{HourMeter, loaded, tone};
 use crate::plan::{HousePlan, StoreyChoice};
 
@@ -18,11 +19,16 @@ pub fn DashboardPage() -> impl IntoView {
     let plan = Resource::new(move || version.map(|v| v.get()), |_| load_plan());
     // The storey picked with the plan's arrows outlives the plan's redraws.
     let choice: StoreyChoice = RwSignal::new(None);
+    // "305 of 312 hours within 5 kWh" for the month card (PLAN.md §15).
+    let tick = RwSignal::new(0_u32);
+    let month = Resource::new(move || tick.get(), |_| load_month(None));
+    refresh_every_minute(tick, || true);
+    let within = Signal::derive(move || month.get().and_then(Result::ok).map(|m| m.within));
     view! {
         <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
             {move || {
                 let plan = plan.get().and_then(Result::ok).flatten();
-                loaded(live.status(), "status", |s| view! { <Dashboard status=s plan choice/> })
+                loaded(live.status(), "status", |s| view! { <Dashboard status=s plan choice within/> })
             }}
         </Transition>
     }
@@ -33,6 +39,7 @@ fn Dashboard(
     status: StatusBar,
     plan: Option<energybrain_view::house::PlanView>,
     choice: StoreyChoice,
+    within: Signal<Option<String>>,
 ) -> impl IntoView {
     let StatusBar {
         updated,
@@ -75,6 +82,7 @@ fn Dashboard(
                     <p class="muted">"Average of the three highest days"
                         {month.days.map(|d| format!(": {d}"))}</p>
                     <p class="tier"><b>{month.tier}</b><span>{month.price}</span></p>
+                    {move || within.get().map(|w| view! { <p class="within-line">{w}</p> })}
                 </a>
             </div>
         </div>

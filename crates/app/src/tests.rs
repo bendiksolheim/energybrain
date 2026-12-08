@@ -272,6 +272,7 @@ fn history_reads_what_each_view_needs() {
         query(from, to, Detail::Hours).unwrap(),
         History {
             hours: full.hours,
+            device_hours: full.device_hours,
             ..History::default()
         }
     );

@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/history.rs
-assertion_line: 719
+assertion_line: 1209
 expression: json(&compact)
 ---
 {
@@ -119,6 +119,52 @@ expression: json(&compact)
           null,
           null
         ]
+      }
+    ]
+  },
+  "over": {
+    "hours": 6,
+    "over": 2,
+    "energy": {
+      "value": 11.5,
+      "unit": "kWh"
+    },
+    "above": {
+      "value": 1.5,
+      "unit": "kWh"
+    },
+    "parts": [
+      {
+        "name": "Floors",
+        "kind": "floors",
+        "energy": {
+          "value": 0.0,
+          "unit": "kWh"
+        }
+      },
+      {
+        "name": "Car",
+        "kind": "ev_charger",
+        "energy": {
+          "value": 0.0,
+          "unit": "kWh"
+        }
+      },
+      {
+        "name": "Heat pump",
+        "kind": "monitor",
+        "energy": {
+          "value": 0.0,
+          "unit": "kWh"
+        }
+      },
+      {
+        "name": "Not measured",
+        "kind": "rest",
+        "energy": {
+          "value": 11.5,
+          "unit": "kWh"
+        }
       }
     ]
   }

@@ -5,7 +5,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::fmt::{LocalClock, long_month, month_key, num, qty, short_date};
-use crate::history::{MonthView, Site};
+use crate::history::{MonthView, OverTarget, Site};
 use crate::status::{Tile, Tone, tier_text};
 
 /// Heatmap levels: an hour's energy as a fraction of the target, binned at these steps.
@@ -48,6 +48,30 @@ pub struct HeatRow {
     pub cells: Vec<HeatCell>,
 }
 
+/// The month's hours over the target, and what used their energy (PLAN.md §15).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OverCard {
+    /// `"7 hours over 5 kWh · 2.3 kWh above it in all"`.
+    pub summary: String,
+    /// What used the energy of those hours; parts with none are left out.
+    pub parts: Vec<OverShare>,
+}
+
+/// One part of an [`OverCard`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OverShare {
+    /// `"Floors"`, a device's name, or `"Not measured"`.
+    pub name: String,
+    /// `floors`, `ev_charger`, `monitor` or `rest` (its colour).
+    pub kind: String,
+    /// `"3.1 kWh"`.
+    pub energy: String,
+    /// `"20 %"`.
+    pub share: String,
+    /// The share, 0–1.
+    pub fraction: f64,
+}
+
 /// The month page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MonthPage {
@@ -61,6 +85,10 @@ pub struct MonthPage {
     pub next: String,
     /// Whether this is the running month (it keeps filling in).
     pub is_current: bool,
+    /// `"305 of 312 hours within 5 kWh"`.
+    pub within: String,
+    /// The hours over the target, if any.
+    pub over: Option<OverCard>,
     /// Top-3 average, tier, the top days.
     pub tiles: Vec<Tile>,
     /// The target tier's bound, kWh per hour.
@@ -100,6 +128,44 @@ fn shift_month(first: Date, months: i32) -> String {
     first
         .checked_add(jiff::Span::new().months(months))
         .map_or_else(|_| month_key(first), month_key)
+}
+
+fn within(o: &OverTarget, target: f64) -> String {
+    let target = qty(Some(target), 0, Kwh::UNIT);
+    match o.hours {
+        0 => "No hours measured yet".to_owned(),
+        n if o.over == 0 => format!("All {n} hours within {target}"),
+        n => format!("{} of {n} hours within {target}", n - o.over),
+    }
+}
+
+fn over_card(o: &OverTarget, target: f64) -> Option<OverCard> {
+    let kwh = |k: Kwh| qty(Some(k.value()), 1, Kwh::UNIT);
+    let total = o.energy.value();
+    (o.over > 0).then(|| OverCard {
+        summary: format!(
+            "{} {} over {} · {} above it in all",
+            o.over,
+            if o.over == 1 { "hour" } else { "hours" },
+            qty(Some(target), 0, Kwh::UNIT),
+            kwh(o.above)
+        ),
+        parts: o
+            .parts
+            .iter()
+            .filter(|p| p.energy.value() > 0.0)
+            .map(|p| {
+                let fraction = p.energy.value() / total;
+                OverShare {
+                    name: p.name.clone(),
+                    kind: p.kind.to_owned(),
+                    energy: kwh(p.energy),
+                    share: format!("{} %", num(Some(fraction * 100.0), 0)),
+                    fraction,
+                }
+            })
+            .collect(),
+    })
 }
 
 /// The page for `view`.
@@ -183,6 +249,8 @@ pub fn month_page(site: &Site, view: &MonthView) -> MonthPage {
         prev: shift_month(first, -1),
         next: shift_month(first, 1),
         is_current: month_key(view.today) == view.month,
+        within: within(&view.over, target),
+        over: over_card(&view.over, target),
         tiles,
         target,
         top_average: view.top_average.value(),
@@ -195,18 +263,28 @@ pub fn month_page(site: &Site, view: &MonthView) -> MonthPage {
 #[cfg(test)]
 mod tests {
     use energybrain_core::energy::{HourEnergy, Quality};
+    use energybrain_core::ids::DeviceId;
     use energybrain_core::time::HourStart;
     use jiff::civil::date;
 
     use super::*;
-    use crate::history::fixtures::{site, ts};
+    use crate::history::fixtures::{id, site, ts};
     use crate::history::{History, month_range, month_view};
 
     fn page(day: Date, hours: Vec<HourEnergy>) -> MonthPage {
+        page_with(day, hours, vec![])
+    }
+
+    fn page_with(
+        day: Date,
+        hours: Vec<HourEnergy>,
+        device_hours: Vec<(DeviceId, HourStart, Kwh)>,
+    ) -> MonthPage {
         let site = site();
         let range = month_range(&site.calendar, day).unwrap();
         let history = History {
             hours,
+            device_hours,
             ..History::default()
         };
         month_page(
@@ -243,6 +321,75 @@ mod tests {
             ..p
         };
         insta::assert_snapshot!(serde_json::to_string_pretty(&p).unwrap());
+    }
+
+    #[test]
+    fn hours_over_the_target_are_counted_and_split_by_what_used_them() {
+        let h = |at: &str| HourStart::containing(ts(at));
+        let used = |device: &str, at: &str, kwh: f64| (id(device), h(at), Kwh::new(kwh));
+        let p = page_with(
+            date(2026, 11, 1),
+            vec![
+                hour("2026-11-02T16:00:00Z", 6.0),
+                hour("2026-11-02T17:00:00Z", 3.0),
+                hour("2026-11-03T06:00:00Z", 5.5),
+                // Another month: not counted.
+                hour("2026-10-31T16:00:00Z", 9.0),
+            ],
+            vec![
+                used("bathroom", "2026-11-02T16:00:00Z", 1.0),
+                used("basement", "2026-11-03T06:00:00Z", 0.5),
+                used("car", "2026-11-02T16:00:00Z", 2.3),
+                used("heat_pump", "2026-11-03T06:00:00Z", 1.5),
+                // Not an hour over the target.
+                used("bathroom", "2026-11-02T17:00:00Z", 2.0),
+            ],
+        );
+        assert_eq!(p.within, "1 of 3 hours within 5 kWh");
+        let card = p.over.unwrap();
+        assert_eq!(card.summary, "2 hours over 5 kWh · 1.5 kWh above it in all");
+        let parts: Vec<(&str, &str, &str, &str)> = card
+            .parts
+            .iter()
+            .map(|p| {
+                (
+                    p.name.as_str(),
+                    p.kind.as_str(),
+                    p.energy.as_str(),
+                    p.share.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("Floors", "floors", "1.5 kWh", "13 %"),
+                ("Car", "ev_charger", "2.3 kWh", "20 %"),
+                ("Heat pump", "monitor", "1.5 kWh", "13 %"),
+                ("Not measured", "rest", "6.2 kWh", "54 %"),
+            ]
+        );
+        assert!((card.parts[1].fraction - 0.2).abs() < 1e-9);
+        // One hour over, all of it measured (devices may even add up to more than the meter).
+        let p = page_with(
+            date(2026, 11, 1),
+            vec![hour("2026-11-02T16:00:00Z", 5.5)],
+            vec![used("car", "2026-11-02T16:00:00Z", 6.0)],
+        );
+        let card = p.over.unwrap();
+        assert_eq!(card.summary, "1 hour over 5 kWh · 0.5 kWh above it in all");
+        let names: Vec<&str> = card.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Car"]);
+        // Every hour within, and nothing yet.
+        let p = page(date(2026, 11, 1), vec![hour("2026-11-02T16:00:00Z", 4.0)]);
+        assert_eq!(
+            (p.within.as_str(), p.over),
+            ("All 1 hours within 5 kWh", None)
+        );
+        assert_eq!(
+            page(date(2026, 11, 1), vec![]).within,
+            "No hours measured yet"
+        );
     }
 
     #[test]

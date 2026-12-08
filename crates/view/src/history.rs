@@ -68,7 +68,7 @@ impl From<(DeviceId, HourStart, u32, u32)> for ShedHour {
 /// How much of the history a view needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Detail {
-    /// Hourly energy only (a month).
+    /// Hourly energy, the whole house's and per device (a month).
     Hours,
     /// Hours, zone hours, samples and events (a day).
     Full,
@@ -373,6 +373,36 @@ pub struct MonthView {
     pub tier: Tier,
     /// One entry per local day.
     pub days: DayColumns,
+    /// The month's hours against the target.
+    pub over: OverTarget,
+}
+
+/// The month's hours against the target tier's bound (PLAN.md §15), and what used the
+/// energy of those over it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OverTarget {
+    /// Hours with a known energy.
+    pub hours: usize,
+    /// Of those, the hours over the target.
+    pub over: usize,
+    /// Their energy together.
+    pub energy: Kwh,
+    /// How much of it was above the target.
+    pub above: Kwh,
+    /// Their energy split by what used it: the floors together, each charger and monitor,
+    /// and the rest of the meter's energy ("Not measured"), in that order.
+    pub parts: Vec<OverPart>,
+}
+
+/// One part of the energy of the hours over the target.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OverPart {
+    /// What used it: `"Floors"`, a device's name, or `"Not measured"`.
+    pub name: String,
+    /// Which kind of part: `floors`, `ev_charger`, `monitor` or `rest`.
+    pub kind: &'static str,
+    /// Its energy.
+    pub energy: Kwh,
 }
 
 /// The days of a month, columnar.
@@ -707,6 +737,7 @@ pub fn month_view(
         *slot = Some(slot.map_or(e.kwh.value(), |v| v.max(e.kwh.value())));
         *totals.entry(local.date()).or_default() += e.kwh.value();
     }
+    let over = over_target(site, LocalMonth::of(day), history);
     let first = day.first_of_month();
     let dates: Vec<Date> = std::iter::successors(Some(first), |d| d.tomorrow().ok())
         .take_while(|d| d.month() == first.month())
@@ -741,6 +772,68 @@ pub fn month_view(
         },
         top_days,
         top_average,
+        over,
+    }
+}
+
+/// The hours of `month` against the target, with the energy of those over it split by
+/// what used it.
+fn over_target(site: &Site, month: LocalMonth, history: &History) -> OverTarget {
+    let cal = &site.calendar;
+    let target = site.target.for_one_hour();
+    let hours: BTreeMap<HourStart, Kwh> = history
+        .hours
+        .iter()
+        .filter(|e| cal.month_of(e.hour) == month)
+        .map(|e| (e.hour, e.kwh))
+        .collect();
+    let over: Vec<(HourStart, Kwh)> = hours
+        .iter()
+        .filter(|&(_, &kwh)| kwh > target)
+        .map(|(&h, &kwh)| (h, kwh))
+        .collect();
+    let used = |ids: &[&DeviceId]| -> Kwh {
+        history
+            .device_hours
+            .iter()
+            .filter(|(d, h, _)| ids.contains(&d) && over.iter().any(|(o, _)| o == h))
+            .map(|&(_, _, kwh)| kwh)
+            .sum()
+    };
+    let of_kind = |kind: DeviceKind| site.devices.iter().filter(move |d| d.kind == kind);
+    let floors: Vec<&DeviceId> = of_kind(DeviceKind::Floor).map(|d| &d.id).collect();
+    let mut parts = vec![OverPart {
+        name: "Floors".to_owned(),
+        kind: "floors",
+        energy: used(&floors),
+    }];
+    for (kind, key) in [
+        (DeviceKind::EvCharger, "ev_charger"),
+        (DeviceKind::Monitor, "monitor"),
+    ] {
+        parts.extend(of_kind(kind).map(|d| OverPart {
+            name: d.name.clone(),
+            kind: key,
+            energy: used(&[&d.id]),
+        }));
+    }
+    let energy: Kwh = over.iter().map(|&(_, kwh)| kwh).sum();
+    let measured: Kwh = parts.iter().map(|p| p.energy).sum();
+    parts.push(OverPart {
+        name: "Not measured".to_owned(),
+        kind: "rest",
+        energy: if measured < energy {
+            energy - measured
+        } else {
+            Kwh::ZERO
+        },
+    });
+    OverTarget {
+        hours: hours.len(),
+        over: over.len(),
+        energy,
+        above: over.iter().map(|&(_, kwh)| kwh - target).sum(),
+        parts,
     }
 }
 
