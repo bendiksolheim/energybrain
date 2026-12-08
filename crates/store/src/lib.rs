@@ -583,6 +583,25 @@ impl SqliteStore {
         .collect()
     }
 
+    /// Per floor and hour with samples in `[from, to)`: the minutes it was shed in Active mode
+    /// and the minutes it was sampled (a sample is one minute), oldest hour first, then by id.
+    /// Observe mode's would-be sheds don't count: they denied the floor nothing.
+    pub fn shed_minutes(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<Vec<(DeviceId, HourStart, u32, u32)>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT d.device, d.at / 3600 * 3600,
+                    SUM(d.shed AND s.mode = 'active'), COUNT(*)
+             FROM device_samples d JOIN samples s ON s.at = d.at
+             WHERE d.kind = 'floor' AND d.at >= ?1 AND d.at < ?2
+             GROUP BY d.device, d.at / 3600 ORDER BY 2, 1",
+        )?;
+        let rows = stmt.query_map(params![from.as_second(), to.as_second()], read_shed_hour)?;
+        rows.map(shed_hour).collect()
+    }
+
     /// Deletes events older than `before`. Returns how many were removed.
     pub fn prune_events(&mut self, before: Timestamp) -> Result<usize, StoreError> {
         Ok(self
@@ -975,6 +994,17 @@ fn attach(samples: &mut [Sample], at: i64, device: DeviceSample) -> Result<(), S
 
 fn read_device_hour(r: &Row<'_>) -> rusqlite::Result<(String, i64, f64)> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+}
+
+fn read_shed_hour(r: &Row<'_>) -> rusqlite::Result<(String, i64, u32, u32)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+}
+
+fn shed_hour(
+    row: rusqlite::Result<(String, i64, u32, u32)>,
+) -> Result<(DeviceId, HourStart, u32, u32), StoreError> {
+    let (device, hour, shed, sampled) = row?;
+    Ok((device_id(&device)?, hour_start(hour)?, shed, sampled))
 }
 
 fn read_plan(r: &Row<'_>) -> rusqlite::Result<(i64, i64, String)> {
@@ -1816,6 +1846,40 @@ mod tests {
     }
 
     #[test]
+    fn shed_minutes_count_active_sheds_per_floor_and_hour() {
+        let mut s = SqliteStore::open_in_memory().unwrap();
+        let at = |t: &str, mode: Mode| {
+            let mut st = status(t);
+            st.mode = mode;
+            st.devices.push(fixtures::charger("car", charger_status()));
+            st
+        };
+        publish(
+            &mut s,
+            &[
+                // Observe mode: sampled, but nothing was denied.
+                at("2026-11-15T16:58:00Z", Mode::Observe),
+                at("2026-11-15T16:59:00Z", Mode::Active),
+                at("2026-11-15T17:00:00Z", Mode::Active),
+                at("2026-11-15T17:01:00Z", Mode::Active),
+                // Outside the range.
+                at("2026-11-15T18:00:00Z", Mode::Active),
+            ],
+        );
+        let h = |t: &str| HourStart::containing(ts(t));
+        assert_eq!(
+            s.shed_minutes(ts("2026-11-15T16:00:00Z"), ts("2026-11-15T18:00:00Z"))
+                .unwrap(),
+            [
+                (zone("basement"), h("2026-11-15T16:00:00Z"), 0, 2),
+                (zone("bathroom"), h("2026-11-15T16:00:00Z"), 1, 2),
+                (zone("basement"), h("2026-11-15T17:00:00Z"), 0, 2),
+                (zone("bathroom"), h("2026-11-15T17:00:00Z"), 2, 2),
+            ]
+        );
+    }
+
+    #[test]
     fn samples_older_than_the_retention_are_pruned_once_an_hour() {
         let mut s = SqliteStore::open_in_memory()
             .unwrap()
@@ -2200,5 +2264,26 @@ mod tests {
             ..st
         };
         assert_eq!(failing("DROP TABLE device_samples", no_zones), (true, true));
+    }
+
+    #[test]
+    fn failing_shed_minutes_surface_as_errors() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "INSERT INTO samples VALUES (1794848400, 'active', 'idle', NULL, 1, NULL, 5, 4.7);
+                 INSERT INTO device_samples VALUES (1794848400, 'Bad Zone', 0, 'floor', NULL,
+                     NULL, NULL, NULL, NULL, NULL, NULL, 1, 0);",
+            )
+            .unwrap();
+        let read = || s.shed_minutes(Timestamp::MIN, Timestamp::MAX);
+        assert!(
+            read()
+                .unwrap_err()
+                .to_string()
+                .starts_with("corrupt store: device id")
+        );
+        s.conn.execute_batch("DROP TABLE device_samples").unwrap();
+        assert!(read().is_err());
     }
 }

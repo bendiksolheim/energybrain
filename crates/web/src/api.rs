@@ -9,6 +9,7 @@ use energybrain_view::device::DevicePage;
 use energybrain_view::events::EventsPage;
 use energybrain_view::house::{PlanCheck, PlanEditor, PlanView};
 use energybrain_view::month::MonthPage;
+use energybrain_view::shed::ShedTime;
 use energybrain_view::status::StatusBar;
 use leptos::prelude::*;
 
@@ -81,6 +82,14 @@ pub async fn load_events(
 #[server(prefix = "/fn")]
 pub async fn load_device(id: String, date: Option<String>) -> Result<DevicePage, ServerFnError> {
     energybrain_http::device_page(&state()?, &id, date.as_deref())
+        .await
+        .map_err(ServerFnError::new)
+}
+
+/// Every floor's shed time for the last two weeks.
+#[server(prefix = "/fn")]
+pub async fn load_shed_time() -> Result<ShedTime, ServerFnError> {
+    energybrain_http::shed_time(&state()?)
         .await
         .map_err(ServerFnError::new)
 }

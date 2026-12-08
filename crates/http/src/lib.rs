@@ -32,9 +32,10 @@ use energybrain_view::device::DevicePage;
 pub use energybrain_view::events::{EventsPage, Filter};
 use energybrain_view::history;
 pub use energybrain_view::history::{
-    Detail, DeviceKind, History, HistoryQuery, MAX_DAY_EVENTS, Site, SiteDevice,
+    Detail, DeviceKind, History, HistoryQuery, MAX_DAY_EVENTS, ShedHour, Site, SiteDevice,
 };
 use energybrain_view::month::MonthPage;
+use energybrain_view::shed::ShedTime;
 pub use metrics::Metrics;
 
 /// Looks up stored events (JSON), newest first: `(since, limit)`.
@@ -294,6 +295,18 @@ pub async fn month_page(st: &AppState, month: Option<&str>) -> Result<MonthPage,
     Ok(energybrain_view::month::month_page(&site, &view))
 }
 
+/// Every floor's shed time for the last two weeks, up to today.
+pub async fn shed_time(st: &AppState) -> Result<ShedTime, String> {
+    let site = st.site.clone();
+    let today = site.calendar.local_date(st.clock.now());
+    // Only fails at the beginning of time; a function path keeps the never-run mapping from
+    // counting as an uncovered closure.
+    let range = energybrain_view::shed::shed_range(&site, today).map_err(String::from)?;
+    let query = st.history.clone();
+    let found = blocking(move || query(range.0, range.1, Detail::Shed)).await?;
+    Ok(energybrain_view::shed::shed_time(&site, today, &found.shed))
+}
+
 /// The events page for `date` (as [`day_page`]), filtered by category and device.
 pub async fn events_page(
     st: &AppState,
@@ -330,6 +343,8 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
     use energybrain_core::clock::SimClock;
+    use energybrain_core::ids::DeviceId;
+    use energybrain_core::time::HourStart;
     use tower::ServiceExt;
 
     use super::*;
@@ -710,6 +725,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shed_time_reads_two_weeks_of_shed_minutes() {
+        let (query, calls) = recording(History {
+            shed: vec![ShedHour::from((
+                DeviceId::new("bathroom").unwrap(),
+                HourStart::containing(ts("2026-11-15T16:00:00Z")),
+                30,
+                60,
+            ))],
+            ..History::default()
+        });
+        let r = rig_with(no_events(), query);
+        let shed = shed_time(&r.state).await.unwrap();
+        assert_eq!(shed.floor("bathroom").unwrap().week, "0.5 h");
+        assert_eq!(
+            calls.lock().unwrap()[..],
+            [(
+                ts("2026-11-01T23:00:00Z"),
+                ts("2026-11-15T23:00:00Z"),
+                Detail::Shed
+            )]
+        );
+    }
+
+    #[tokio::test]
     async fn events_and_device_pages_read_the_day() {
         let r = rig_with(
             no_events(),
@@ -759,6 +798,7 @@ mod tests {
         let r = rig_with(no_events(), failing);
         assert_eq!(day_page(&r.state, None).await.unwrap_err(), "disk full");
         assert_eq!(month_page(&r.state, None).await.unwrap_err(), "disk full");
+        assert_eq!(shed_time(&r.state).await.unwrap_err(), "disk full");
         let panicking: HistoryQuery = Arc::new(|_, _, _| panic!("boom"));
         let r = rig_with(no_events(), panicking);
         // `blocking` is instantiated per caller, so each needs its panic path run.
@@ -774,5 +814,6 @@ mod tests {
                 .unwrap_err()
                 .contains("panicked")
         );
+        assert!(shed_time(&r.state).await.unwrap_err().contains("panicked"));
     }
 }

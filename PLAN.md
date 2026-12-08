@@ -1607,7 +1607,7 @@ the ones that didn't.
 ### Milestones
 **C1 — Calm shedding. ✅** Headline/guard tile/callout tones, shed colour, floor wording, event
 colours. Snapshot and view tests updated.
-**C2 — Shed time.** Store query (shed and sampled minutes per device and hour), view for
+**C2 — Shed time. ✅** Store query (shed and sampled minutes per device and hour), view for
 `/devices` and `/devices/<id>`.
 **C3 — Charger hourly energy.** Core counter on charger readings → `PersistDeviceHour`.
 **C4 — Hours within target.** Month page card with the split; dashboard month card line.

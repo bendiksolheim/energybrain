@@ -11,5 +11,6 @@ pub mod fmt;
 pub mod history;
 pub mod house;
 pub mod month;
+pub mod shed;
 pub mod stack;
 pub mod status;

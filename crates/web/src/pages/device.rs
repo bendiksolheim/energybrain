@@ -5,12 +5,14 @@ use std::sync::Arc;
 
 use energybrain_view::day::{EvSamples, FloorSamples, KindSamples};
 use energybrain_view::device::DevicePage as Device;
+use energybrain_view::history::DeviceKind;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
-use crate::api::load_device;
+use crate::api::{load_device, load_shed_time};
 use crate::chart::{Frame, Kind, Minutes, Series, Shade, TimeChart};
 use crate::live::Live;
+use crate::pages::devices::ShedDays;
 use crate::pages::events::Hour;
 use crate::pages::refresh_every_minute;
 use crate::parts::state_class;
@@ -92,6 +94,18 @@ fn DeviceView(page: Device) -> impl IntoView {
         None => None,
     }
     .unwrap_or_else(|| view! { <p class="empty">"No samples this day."</p> }.into_any());
+    // Floors also show how long they were shed lately (PLAN.md §15).
+    let shed = (page.kind == DeviceKind::Floor).then(|| {
+        let id = page.id.clone();
+        let shed = Resource::new(move || live.resumed(), |_| load_shed_time());
+        view! {
+            <Transition fallback=|| ()>
+                {move || shed.get().and_then(Result::ok)
+                    .and_then(|s| s.floor(&id).cloned())
+                    .map(|f| view! { <ShedDays floor=f/> })}
+            </Transition>
+        }
+    });
     let events = if page.events.is_empty() {
         view! { <p class="empty">"No events this day."</p> }.into_any()
     } else {
@@ -115,6 +129,7 @@ fn DeviceView(page: Device) -> impl IntoView {
         </nav>
         {page.today.map(|t| view! { <div class="actions"><a class="ghost" href=t>"Today"</a></div> })}
         <section class="card">{chart}</section>
+        {shed}
         <div class="section-head">
             <h2>"Events"</h2>
             <a class="more" href=page.all_events>"On the events page →"</a>

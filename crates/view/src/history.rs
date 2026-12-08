@@ -35,6 +35,34 @@ pub struct History {
     pub device_hours: Vec<(DeviceId, HourStart, Kwh)>,
     /// Stored events (JSON) with their time, newest first.
     pub events: Vec<(Timestamp, serde_json::Value)>,
+    /// Minutes each floor was shed (Active mode) and sampled, per hour.
+    pub shed: Vec<ShedHour>,
+}
+
+/// One floor's hour in the sample log: how many minutes it was shed in Active mode and how
+/// many it was sampled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShedHour {
+    /// The floor.
+    pub device: DeviceId,
+    /// The hour.
+    pub hour: HourStart,
+    /// Minutes shed.
+    pub shed: u32,
+    /// Minutes sampled.
+    pub sampled: u32,
+}
+
+impl From<(DeviceId, HourStart, u32, u32)> for ShedHour {
+    /// From the store's row.
+    fn from((device, hour, shed, sampled): (DeviceId, HourStart, u32, u32)) -> Self {
+        Self {
+            device,
+            hour,
+            shed,
+            sampled,
+        }
+    }
 }
 
 /// How much of the history a view needs.
@@ -44,6 +72,8 @@ pub enum Detail {
     Hours,
     /// Hours, zone hours, samples and events (a day).
     Full,
+    /// Shed minutes only (the floors' shed time).
+    Shed,
 }
 
 /// Reads the history in `[from, to)` (runs on a blocking thread).
@@ -127,7 +157,13 @@ impl Site {
 /// A requested date or month that has no valid range.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
-pub struct RangeError(String);
+pub struct RangeError(pub(crate) String);
+
+impl From<RangeError> for String {
+    fn from(e: RangeError) -> Self {
+        e.0
+    }
+}
 
 /// Numbers in one unit, `null` where unknown.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -381,7 +417,7 @@ pub fn month_range(cal: &LocalCalendar, day: Date) -> Result<(Timestamp, Timesta
     range(cal, first, first.last_of_month().tomorrow())
 }
 
-fn range(
+pub(crate) fn range(
     cal: &LocalCalendar,
     from: Date,
     to: Result<Date, jiff::Error>,
@@ -856,6 +892,7 @@ pub mod fixtures {
                 hour("2026-11-15T16:00:00Z", 4.5, Quality::Interpolated),
                 hour("2026-11-15T17:00:00Z", 1.2, Quality::Estimated),
             ],
+            shed: vec![],
             device_hours: vec![
                 (
                     id("bathroom"),

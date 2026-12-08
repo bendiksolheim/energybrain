@@ -18,7 +18,7 @@ use energybrain_core::engine::Engine;
 use energybrain_core::io::{Input, Output, Status};
 use energybrain_http::{
     AppState, Detail, DeviceKind, EventQuery, History, HistoryQuery, MAX_DAY_EVENTS, Metrics,
-    PlanStore, Site, SiteDevice, Upload,
+    PlanStore, ShedHour, Site, SiteDevice, Upload,
 };
 use energybrain_mqtt::{Decoded, Link, Publisher, Translator, TransportEvent, connect};
 use energybrain_store::{SqliteStore, Store, StoreError, StoredPlan};
@@ -110,6 +110,15 @@ fn read_history(
             samples: store.samples(from, to)?,
             device_hours: store.device_hours(from, to)?,
             events: store.events_between(from, to, MAX_DAY_EVENTS)?,
+            shed: vec![],
+        },
+        Detail::Shed => History {
+            shed: store
+                .shed_minutes(from, to)?
+                .into_iter()
+                .map(ShedHour::from)
+                .collect(),
+            ..History::default()
         },
     })
 }

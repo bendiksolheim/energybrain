@@ -275,6 +275,7 @@ fn history_reads_what_each_view_needs() {
             ..History::default()
         }
     );
+    assert_eq!(query(from, to, Detail::Shed).unwrap(), History::default());
     let broken = sqlite_history(dir.path().to_owned());
     assert!(
         broken(from, to, Detail::Hours)
