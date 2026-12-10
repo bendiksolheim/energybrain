@@ -1,0 +1,16 @@
+---
+source: crates/mcp/src/hours.rs
+expression: "snapshot(Group::Hour)"
+---
+# Energy per hour, 2026-10-24 to 2026-10-26 (Europe/Oslo local time); 5 hours with meter data.
+# Target: at most 5.0 kWh in an hour; over_target: whether (per hour) or how many hours (grouped) used more.
+# tracked = the devices' own meters together; not_measured = meter - tracked, never below 0 (everything without a meter of its own).
+# No energy recorded in this range: basement, heat_pump.
+# Empty cell: no data.
+hour,meter_kwh,quality,bathroom_kwh,car_kwh,tracked_kwh,not_measured_kwh,over_target
+2026-10-24 17:00,5.60,measured,1.20,3.00,4.20,1.40,yes
+2026-10-24 18:00,3.10,interpolated,1.00,,1.00,2.10,no
+2026-10-25 02:00 +02:00,0.80,estimated,1.50,,1.50,0.00,no
+2026-10-25 02:00 +01:00,1.00,measured,,,,1.00,no
+2026-10-25 06:00,,,0.40,,0.40,,
+2026-10-26 17:00,4.00,measured,0.90,,0.90,3.10,no

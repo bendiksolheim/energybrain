@@ -26,4 +26,10 @@ Concepts:
 Times: stored in UTC; tool results give local times in the setup's `time_zone`. Days and
 hours are local. Units are in the key or column name (kwh, kw, c, min, a).
 
-Tools: `status` (right now), `setup` (configuration: tariff, devices, priorities).
+Tools:
+- `status`: right now.
+- `setup`: configuration: tariff, target, devices, priorities, shed settings.
+- `hours`: energy per hour (meter, each device, tracked, not measured, over target), or
+  grouped by day, hour of day or weekday. Start here for "where does the energy go" and
+  "what would it take to stay within the target"; hourly energy goes back to the first day
+  energybrain ran.

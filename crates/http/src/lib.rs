@@ -259,7 +259,7 @@ async fn api_events(State(st): State<AppState>, Query(q): Query<EventsQuery>) ->
 }
 
 /// Runs a store lookup on a blocking thread; a panic becomes an error message.
-async fn blocking<T: Send + 'static>(
+pub async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(f)

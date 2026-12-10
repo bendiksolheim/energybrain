@@ -1,0 +1,14 @@
+---
+source: crates/mcp/src/hours.rs
+expression: "snapshot(Group::Weekday)"
+---
+# Average energy per hour, by weekday, 2026-10-24 to 2026-10-26 (Europe/Oslo local time); 5 hours with meter data.
+# Target: at most 5.0 kWh in an hour; over_target: whether (per hour) or how many hours (grouped) used more.
+# tracked = the devices' own meters together; not_measured = meter - tracked, never below 0 (everything without a meter of its own).
+# Only hours with meter data are counted, and a device's missing hour counts as 0, so the device columns and not_measured add up to the meter.
+# No energy recorded in this range: basement, heat_pump.
+# Empty cell: no data.
+weekday,hours,meter_kwh_avg,meter_kwh_max,bathroom_kwh_avg,car_kwh_avg,tracked_kwh_avg,not_measured_kwh_avg,over_target
+Mon,1,4.00,4.00,0.90,0.00,0.90,3.10,0
+Sat,2,4.35,5.60,1.10,1.50,2.60,1.75,1
+Sun,2,0.90,1.00,0.75,0.00,0.75,0.50,0

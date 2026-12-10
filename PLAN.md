@@ -1666,7 +1666,7 @@ without putting an LLM in the product. The questions that drive the design:
 |---|---|
 | `status` | the live status: mode, hour used/projected/limit, tier, every device's state |
 | `setup` | tariff tiers, target, margins, guard tuning, every device with kind, priority, `shed_delta`, setpoint bounds, shed permission, learned heating power, room |
-| `hours(from, to, group?)` | per hour (or summed/averaged by `day`, `hour_of_day`, `weekday`): meter kWh and its quality, each device's kWh, tracked total, not measured, the hour's limit, over target |
+| `hours(from?, to?, group?)` | per hour (or summed by `day` with its peak hour, or averaged per hour by `hour_of_day`/`weekday`): meter kWh and its quality, each device's kWh, tracked total, not measured, over target |
 | `month(month?)` | top days and tier, hours within target, what used the energy in the hours over it, per-day peak and energy |
 | `shedding(from, to, group?)` | minutes each floor was shed (Active mode) of the minutes sampled, per hour or grouped, with totals |
 | `events(from, to, kind?, device?)` | the guard's decisions (shed, release, override, unreachable, …) as rows |
@@ -1676,7 +1676,12 @@ without putting an LLM in the product. The questions that drive the design:
 **L1 — Endpoint. ✅** `energybrain-mcp` crate, rmcp at `/mcp` mounted by the app, server
 instructions, `status` and `setup`, host check config. `docs/mcp.md` (Claude Code and Desktop).
 Architecture diagrams updated.
-**L2 — Hours.** `hours` with the groupings; tracked vs not measured.
+**L2 — Hours. ✅** `hours` with the groupings; tracked vs not measured. Dates are local and
+inclusive (default: the last 7 days). Grouped rows count only hours with meter data and a
+device's missing hour as 0, so the device columns and `not_measured` add up to the meter
+(except where `not_measured` is floored at 0). No per-hour limit column: the guard's limit is
+only in the minute samples, and the target is the yardstick (C4). A repeated local hour (DST
+fall-back) carries its UTC offset.
 **L3 — Shedding and events.** `shedding`, `events` (store query for events in a range,
 filtered by kind/device).
 **L4 — Month and house.** `month`, `house`.

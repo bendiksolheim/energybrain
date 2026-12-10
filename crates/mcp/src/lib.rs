@@ -2,13 +2,15 @@
 //! Streamable HTTP, stateless, JSON responses. The tools read through the HTTP crate's
 //! [`AppState`], like the web app's pages.
 
+pub mod hours;
 pub mod setup;
 
 use std::sync::Arc;
 
 use axum::Router;
-use energybrain_http::AppState;
+use energybrain_http::{AppState, Detail, blocking};
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -90,6 +92,27 @@ impl Server {
         // Plain data: serializing it can't fail.
         serde_json::to_string(self.setup.as_ref()).unwrap_or_default()
     }
+
+    #[tool(
+        description = "The meter's energy per local hour next to every device's own energy, \
+                       what the devices track together and what is not measured, and whether \
+                       the hour went over the target. Per hour (at most 31 days), or grouped \
+                       by day (totals and peak hour), hour_of_day or weekday (hourly averages; \
+                       at most 366 days). CSV."
+    )]
+    async fn hours(
+        &self,
+        Parameters(request): Parameters<hours::Request>,
+    ) -> Result<String, String> {
+        let site = self.state.site.clone();
+        let today = site.calendar.local_date(self.state.clock.now());
+        let (from, to) = hours::dates(&request, today)?;
+        let (start, end) = hours::instants(&site, from, to)?;
+        let query = self.state.history.clone();
+        let found = blocking(move || query(start, end, Detail::Hours)).await?;
+        let group = request.group.unwrap_or_default();
+        Ok(hours::table(&site, from, to, group, &found))
+    }
 }
 
 // The macro writes `async fn`s that don't await (rmcp's generated code, not ours).
@@ -108,7 +131,7 @@ impl ServerHandler for Server {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use energybrain_http::fixtures::{no_events, rig};
+    use energybrain_http::fixtures::{no_events, rig, rig_with};
     use rmcp::ServiceExt;
     use rmcp::model::CallToolRequestParams;
     use rmcp::service::RunningService;
@@ -164,7 +187,7 @@ pub(crate) mod tests {
             .map(|t| t.name.to_string())
             .collect();
         tools.sort();
-        assert_eq!(tools, ["setup", "status"]);
+        assert_eq!(tools, ["hours", "setup", "status"]);
     }
 
     #[tokio::test]
@@ -205,5 +228,76 @@ pub(crate) mod tests {
                 .is_err()
         );
         assert!(client(state, &["127.0.0.1".to_owned()]).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn hours_reads_the_history_of_the_requested_days() {
+        let asked = Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = asked.clone();
+        let history: energybrain_http::HistoryQuery = Arc::new(move |from, to, detail| {
+            seen.lock().unwrap().push((from, to, detail));
+            Ok(hours::tests::history())
+        });
+        let client = client(rig_with(no_events(), history).state, &[])
+            .await
+            .unwrap();
+        let (text, error) = call(
+            &client,
+            "hours",
+            json!({ "from": "2026-10-24", "to": "2026-10-26", "group": "hour_of_day" }),
+        )
+        .await;
+        assert!(!error, "{text}");
+        assert!(text.contains("\n17:00,2,4.80,5.60,"), "{text}");
+        assert_eq!(
+            asked.lock().unwrap().as_slice(),
+            [(
+                "2026-10-23T22:00:00Z".parse().unwrap(),
+                "2026-10-26T23:00:00Z".parse().unwrap(),
+                Detail::Hours
+            )]
+        );
+
+        // The default: the seven days up to today (2026-11-15).
+        let (text, _) = call(&client, "hours", json!({})).await;
+        assert!(
+            text.starts_with("# Energy per hour, 2026-11-09 to 2026-11-15"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn hours_reports_bad_requests_and_failing_lookups() {
+        let history: energybrain_http::HistoryQuery =
+            Arc::new(|_, _, _| Err("database is locked".to_owned()));
+        let client = client(rig_with(no_events(), history).state, &[])
+            .await
+            .unwrap();
+        assert_eq!(
+            call(&client, "hours", json!({ "from": "2026-11-16" })).await,
+            (
+                "from (2026-11-16) is after to (2026-11-15)".to_owned(),
+                true
+            )
+        );
+        assert_eq!(
+            call(&client, "hours", json!({})).await,
+            ("database is locked".to_owned(), true)
+        );
+        // An argument the schema doesn't allow is an error result too.
+        let (text, error) = call(&client, "hours", json!({ "group": "fortnight" })).await;
+        assert!(error);
+        assert!(text.contains("fortnight"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_panicking_lookup_is_an_error() {
+        let history: energybrain_http::HistoryQuery = Arc::new(|_, _, _| panic!("boom"));
+        let client = client(rig_with(no_events(), history).state, &[])
+            .await
+            .unwrap();
+        let (text, error) = call(&client, "hours", json!({})).await;
+        assert!(error);
+        assert!(text.contains("panicked"), "{text}");
     }
 }

@@ -1,0 +1,14 @@
+---
+source: crates/mcp/src/hours.rs
+expression: "snapshot(Group::Day)"
+---
+# Energy per day, 2026-10-24 to 2026-10-26 (Europe/Oslo local time); 5 hours with meter data.
+# Target: at most 5.0 kWh in an hour; over_target: whether (per hour) or how many hours (grouped) used more.
+# tracked = the devices' own meters together; not_measured = meter - tracked, never below 0 (everything without a meter of its own).
+# Only hours with meter data are counted, and a device's missing hour counts as 0, so the device columns and not_measured add up to the meter.
+# No energy recorded in this range: basement, heat_pump.
+# Empty cell: no data.
+date,weekday,hours,meter_kwh,peak_kwh,peak_hour,bathroom_kwh,car_kwh,tracked_kwh,not_measured_kwh,over_target
+2026-10-24,Sat,2,8.70,5.60,17:00,2.20,3.00,5.20,3.50,1
+2026-10-25,Sun,2,1.80,1.00,02:00,1.50,0.00,1.50,1.00,0
+2026-10-26,Mon,1,4.00,4.00,17:00,0.90,0.00,0.90,3.10,0

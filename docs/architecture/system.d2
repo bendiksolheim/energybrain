@@ -45,7 +45,7 @@ eb: energybrain process {
   http: "energybrain-http\naxum: /api, /api/stream,\n/metrics, /healthz;\nday, month, events and\ndevice pages; house plan\neditor (check · save)" {class: io}
   view: "energybrain-view\nhistory views, presentation\npure: native + wasm32" {class: pure}
   web: "energybrain-web\nLeptos: pages, server functions\n(server half)" {class: io}
-  mcp: "energybrain-mcp\nrmcp: /mcp, read-only tools\n(status · setup · …)" {class: io}
+  mcp: "energybrain-mcp\nrmcp: /mcp, read-only tools\n(status · setup · hours · …)" {class: io}
 
   mqtt.translate -> han: HAN frame
   mqtt.translate -> loop: Input

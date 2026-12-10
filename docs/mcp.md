@@ -13,9 +13,14 @@ It's meant for the LAN, like the web app: no authentication.
 |---|---|
 | `status` | right now: mode, this hour's energy and limit, tier, every device's state |
 | `setup` | the configuration: tariff tiers, target, guard tuning, devices with priorities and shed settings |
+| `hours` | energy per hour: the meter, each device, tracked, not measured, over the target; or grouped by day, hour of day or weekday |
 
-More come with the next milestones (hours, shedding, events, month, house). The server also sends
+More come with the next milestones (shedding, events, month, house). The server also sends
 the client a short explanation of the domain (tiers, the guard, shedding, modes).
+
+Things to ask: *"Which hours went over 5 kWh last week, and what used the energy?"*, *"What
+does a typical weekday look like by hour, and how much of it is the heat pump and other
+untracked loads?"*, *"How far am I from staying within the 2–5 kW tier every hour?"*
 
 ## Allowed host names
 
