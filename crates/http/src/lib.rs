@@ -1,6 +1,9 @@
 //! HTTP: `/healthz`, `/metrics`, `/api/state`, `/api/events` and the live status stream
 //! `/api/stream`. The web app (`energybrain-web`) adds its pages and server functions on top.
 
+#[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::unwrap_used, clippy::missing_panics_doc)]
+pub mod fixtures;
 mod metrics;
 
 use energybrain_house::House;
@@ -342,7 +345,6 @@ fn error(code: StatusCode, message: &str) -> Response {
 mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
-    use energybrain_core::clock::SimClock;
     use energybrain_core::ids::DeviceId;
     use energybrain_core::time::HourStart;
     use tower::ServiceExt;
@@ -350,46 +352,10 @@ mod tests {
     use super::*;
     use crate::metrics::tests::status;
 
-    const NOW: &str = "2026-11-15T17:20:00Z";
+    use crate::fixtures::{NOW, no_events, rig, rig_with};
 
     fn ts(s: &str) -> Timestamp {
         s.parse().unwrap()
-    }
-
-    struct Rig {
-        status: watch::Sender<Option<Arc<Status>>>,
-        mqtt: watch::Sender<bool>,
-        state: AppState,
-    }
-
-    fn rig(events: EventQuery) -> Rig {
-        rig_with(events, Arc::new(|_, _, _| Ok(History::default())))
-    }
-
-    fn rig_with(events: EventQuery, history: HistoryQuery) -> Rig {
-        let (status, status_rx) = watch::channel(None);
-        let (mqtt, mqtt_rx) = watch::channel(false);
-        let state = AppState {
-            status: status_rx,
-            mqtt_connected: mqtt_rx,
-            clock: Arc::new(SimClock::new(ts(NOW))),
-            metrics: Arc::new(Mutex::new(Metrics::default())),
-            events,
-            history,
-            site: Arc::new(history::fixtures::site()),
-            max_status_age: SignedDuration::from_secs(30),
-            house: Arc::new(watch::channel(None).0),
-            plans: memory_plans(),
-        };
-        Rig {
-            status,
-            mqtt,
-            state,
-        }
-    }
-
-    fn no_events() -> EventQuery {
-        Arc::new(|_, _| Ok(vec![]))
     }
 
     async fn get(state: &AppState, uri: &str) -> (StatusCode, String) {
@@ -400,25 +366,6 @@ mod tests {
         let code = res.status();
         let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
         (code, String::from_utf8(body.to_vec()).unwrap())
-    }
-
-    /// Plans kept in memory, like the store keeps them.
-    fn memory_plans() -> PlanStore {
-        let saved: Arc<Mutex<Vec<Upload>>> = Arc::default();
-        let latest = saved.clone();
-        PlanStore {
-            latest: Arc::new(move || Ok(latest.lock().unwrap().last().cloned())),
-            save: Arc::new(move |at, text| {
-                let mut saved = saved.lock().unwrap();
-                let upload = Upload {
-                    id: i64::try_from(saved.len()).unwrap() + 1,
-                    at,
-                    text,
-                };
-                saved.push(upload.clone());
-                Ok(upload)
-            }),
-        }
     }
 
     const EXAMPLE_HOUSE: &str = include_str!("../../../config/house.example.toml");

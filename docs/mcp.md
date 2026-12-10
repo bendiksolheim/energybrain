@@ -1,0 +1,69 @@
+# Exploring the data with Claude (MCP)
+
+energybrain serves a read-only [MCP](https://modelcontextprotocol.io) server at `/mcp` on its
+HTTP port, so an LLM client can look at the data and discuss it with you: your hourly use, how
+much of it is measured by a device of its own, shedding, and what reaching a lower capacity tier
+would take. Nothing it offers can change the house. Design: PLAN.md §16.
+
+It's meant for the LAN, like the web app: no authentication.
+
+## Tools
+
+| Tool | What it answers |
+|---|---|
+| `status` | right now: mode, this hour's energy and limit, tier, every device's state |
+| `setup` | the configuration: tariff tiers, target, guard tuning, devices with priorities and shed settings |
+
+More come with the next milestones (hours, shedding, events, month, house). The server also sends
+the client a short explanation of the domain (tiers, the guard, shedding, modes).
+
+## Allowed host names
+
+The endpoint checks the `Host` header against `[http] mcp_allowed_hosts`, which guards against
+DNS rebinding from a web page. List the names your client uses to reach energybrain:
+
+```toml
+[http]
+listen = "0.0.0.0:8080"
+mcp_allowed_hosts = ["192.168.1.20", "192.168.1.20:8080", "energybrain.lan"]
+```
+
+An empty list (the default) accepts any name.
+
+## Claude Code
+
+Claude Code runs on your machine, so it reaches the LAN directly:
+
+```sh
+claude mcp add --transport http energybrain http://192.168.1.20:8080/mcp
+```
+
+## Claude Desktop
+
+Desktop's *connectors* (Settings → Connectors → Add custom connector) are reached from
+Anthropic's servers, which can't see your LAN. Use a local server instead, bridged to HTTP by
+[`mcp-remote`](https://www.npmjs.com/package/mcp-remote) (needs Node.js). In Settings →
+Developer → Edit Config (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "energybrain": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://192.168.1.20:8080/mcp", "--allow-http"]
+    }
+  }
+}
+```
+
+Restart Claude Desktop; energybrain's tools appear under the tools menu. If the phone's HTTPS
+reverse proxy (PLAN.md §14) is reachable from the computer, its `https://…/mcp` URL works too
+(without `--allow-http`); add its name to `mcp_allowed_hosts`.
+
+## Trying it against the simulator
+
+`just dev` serves the simulated house on port 8082 with any host allowed:
+
+```sh
+claude mcp add --transport http energybrain-dev http://localhost:8082/mcp
+```

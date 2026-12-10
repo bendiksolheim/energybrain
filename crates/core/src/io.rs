@@ -622,6 +622,61 @@ pub mod fixtures {
             detail: DeviceDetail::Monitor(super::MonitorStatus { power }),
         }
     }
+
+    /// A status at 2026-11-15 17:20 UTC in Observe mode: 1.5 kWh used, 5.25 kWh projected
+    /// against a 4.7 kWh limit, with the bathroom floor shed.
+    pub fn status() -> super::Status {
+        use crate::energy::Freshness;
+        use crate::guard::GuardStatus;
+        use crate::mode::Mode;
+        use crate::peaks::{DayPeak, HourLimit, LimitBasis};
+        use crate::tariff::{Tier, TierIndex};
+        use crate::time::HourStart;
+        use crate::units::{Celsius, Kr, Kw, Kwh};
+
+        let ts = |s: &str| s.parse::<jiff::Timestamp>().unwrap();
+        let hour = HourStart::containing(ts("2026-11-15T17:00:00Z"));
+        super::Status {
+            at: ts("2026-11-15T17:20:00Z"),
+            mode: Mode::Observe,
+            guard: GuardStatus::Shedding,
+            hour,
+            used: Kwh::new(1.5),
+            projected: Some(Kwh::new(5.25)),
+            power: Some(Kw::new(6.0)),
+            freshness: Freshness::Fresh,
+            meter_last_seen: Some(ts("2026-11-15T17:19:58Z")),
+            limit: HourLimit {
+                allowed: Kwh::new(5.0),
+                effective: Kwh::new(4.7),
+                basis: LimitBasis::TierBound,
+            },
+            top_days: vec![DayPeak {
+                date: jiff::civil::date(2026, 11, 14),
+                hour,
+                kwh: Kwh::new(4.5),
+            }],
+            top_average: Kw::new(4.5),
+            tier: Tier {
+                index: TierIndex(1),
+                from: Kw::new(2.0),
+                to: Some(Kw::new(5.0)),
+                price: Kr::new(233.0),
+            },
+            devices: vec![floor(
+                "bathroom",
+                FloorStatus {
+                    base: Some(Celsius::new(26.5)),
+                    reported: Some(Celsius::new(22.5)),
+                    decision: Some(Celsius::new(22.5)),
+                    shed: true,
+                    power: Some(Kw::new(0.1)),
+                    heating_kw: Some(Kw::new(1.5)),
+                    ..floor_status()
+                },
+            )],
+        }
+    }
 }
 
 #[cfg(test)]

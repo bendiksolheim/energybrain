@@ -16,6 +16,7 @@ easee: "energybrain-easee\njiff · reqwest · serde · serde_json · thiserror �
 han: "energybrain-han\njiff · thiserror" {class: pure}
 house: "energybrain-house\nserde · thiserror · toml" {class: io}
 http: "energybrain-http\naxum · futures-util · jiff · serde · serde_json · thiserror · tokio" {class: io}
+mcp: "energybrain-mcp\naxum · jiff · rmcp · serde · serde_json" {class: io}
 mqtt: "energybrain-mqtt\njiff · rumqttc · serde_json · thiserror · tokio" {class: io}
 sim: "energybrain-sim\naxum · jiff · serde · serde_json · thiserror · tokio · toml · tracing · tracing-subscriber" {class: dev}
 store: "energybrain-store\njiff · rusqlite · serde_json · thiserror" {class: io}
@@ -27,6 +28,7 @@ app -> core
 app -> easee
 app -> house
 app -> http
+app -> mcp
 app -> mqtt
 app -> store
 app -> web
@@ -39,6 +41,10 @@ house -> core
 http -> core
 http -> house
 http -> view
+mcp -> config
+mcp -> core
+mcp -> http
+mcp -> view
 mqtt -> config
 mqtt -> core
 mqtt -> han

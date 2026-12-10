@@ -1611,3 +1611,72 @@ colours. Snapshot and view tests updated.
 `/devices` and `/devices/<id>`.
 **C3 — Charger hourly energy. ✅** Core counter on charger readings → `PersistDeviceHour`.
 **C4 — Hours within target. ✅** Month page card with the split; dashboard month card line.
+
+---
+
+## 16. MCP server: the data for an LLM (decided with the user on 2026-12-10)
+
+Goal: let Claude Desktop (or Claude Code) explore the data and discuss it with the user,
+without putting an LLM in the product. The questions that drive the design:
+- **Hourly use and how much of it is tracked**: meter energy per hour next to every device's
+  own energy, and the rest ("not measured").
+- **Shedding**: which floors are shed how much, whether another order or `shed_delta` would
+  spread it better, what the guard's events say.
+- **Reaching the 2–5 kWh tier**: which hours go over 5 kWh, what used the energy then, and
+  what the typical day looks like (by hour of day, by weekday).
+- Beyond that, roughly **what the web app shows**: live status, setup, month, day, events,
+  device pages, the house plan.
+
+### Decisions
+- **Read-only, LAN-only, no auth**, like the web app. No tool writes anything; control stays
+  out of scope.
+- **MCP over Streamable HTTP at `/mcp`**, served by energybrain itself on the HTTP port, with
+  the official Rust SDK **`rmcp`** (`default-features = false`; `server`, `macros`,
+  `transport-streamable-http-server`). Stateless, JSON responses (no sessions to keep).
+  Claude Code connects directly (`claude mcp add --transport http …`). Claude Desktop's
+  remote connectors are reached from Anthropic's cloud, which can't see the LAN, so Desktop
+  uses a local stdio bridge (`npx mcp-remote http://<host>:<port>/mcp`), documented in
+  `docs/mcp.md`.
+- **Host check**: rmcp only accepts loopback `Host` headers by default (DNS rebinding).
+  `[http] mcp_allowed_hosts` lists the names the LAN uses (the server's IP, its hostname, the
+  reverse proxy's name); empty means any host.
+- **New crate `energybrain-mcp`** (in the coverage gate). The tables are pure functions of
+  `History`/`Site`/`Status`, snapshot-tested with insta; the rmcp server reads through
+  `energybrain_http::AppState` (the same `HistoryQuery`, status `watch` and `Site`) and is
+  tested in-process with JSON-RPC requests over the axum router (`tower::ServiceExt::oneshot`),
+  no MCP client crate needed.
+- **No minute samples** (user decision). The finest grain is the hour. Shed time comes from
+  the samples per hour (`ShedHour`), so it reaches back as far as samples are kept (90 days);
+  hourly energy is kept forever.
+- **Tables are CSV text** (one header row, then rows), because they're compact and an LLM reads
+  them well. Column names carry the unit (`meter_kwh`, `bathroom_kwh`, `shed_min`), and
+  times are local (`2026-12-09 17:00`, with the UTC offset in a note when a range crosses a
+  DST change). This differs on purpose from the `{"value", "unit"}` JSON of the API, which
+  is for programs. Non-tabular results (status, setup) are compact JSON with unit-named keys.
+- **Server instructions** (sent at `initialize`) carry the domain: what the capacity tariff
+  is (top 3 days' peak hours averaged), the target tier and its 5 kWh bound, what shedding,
+  priorities, `shed_delta`, overrides, Observe/Active mode mean, what "not measured" is
+  (heat pump, everything without a meter of its own), that days are Europe/Oslo, and which
+  tool answers what.
+- Range limits keep answers a sensible size: `hours` at most 31 days per hour row (grouped,
+  up to 366 days); events at most 1000 per call.
+
+### Tools
+| Tool | Returns |
+|---|---|
+| `status` | the live status: mode, hour used/projected/limit, tier, every device's state |
+| `setup` | tariff tiers, target, margins, guard tuning, every device with kind, priority, `shed_delta`, setpoint bounds, shed permission, learned heating power, room |
+| `hours(from, to, group?)` | per hour (or summed/averaged by `day`, `hour_of_day`, `weekday`): meter kWh and its quality, each device's kWh, tracked total, not measured, the hour's limit, over target |
+| `month(month?)` | top days and tier, hours within target, what used the energy in the hours over it, per-day peak and energy |
+| `shedding(from, to, group?)` | minutes each floor was shed (Active mode) of the minutes sampled, per hour or grouped, with totals |
+| `events(from, to, kind?, device?)` | the guard's decisions (shed, release, override, unreachable, …) as rows |
+| `house` | the plan's storeys and rooms (with area) and which device is in which room |
+
+### Milestones
+**L1 — Endpoint. ✅** `energybrain-mcp` crate, rmcp at `/mcp` mounted by the app, server
+instructions, `status` and `setup`, host check config. `docs/mcp.md` (Claude Code and Desktop).
+Architecture diagrams updated.
+**L2 — Hours.** `hours` with the groupings; tracked vs not measured.
+**L3 — Shedding and events.** `shedding`, `events` (store query for events in a range,
+filtered by kind/device).
+**L4 — Month and house.** `month`, `house`.

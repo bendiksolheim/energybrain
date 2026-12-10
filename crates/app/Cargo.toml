@@ -13,6 +13,7 @@ energybrain-core = { version = "0.1.0", path = "../core" }
 energybrain-house = { version = "0.1.0", path = "../house" }
 energybrain-easee = { version = "0.1.0", path = "../easee" }
 energybrain-http = { version = "0.1.0", path = "../http" }
+energybrain-mcp = { version = "0.1.0", path = "../mcp" }
 energybrain-mqtt = { version = "0.1.0", path = "../mqtt" }
 energybrain-store = { version = "0.1.0", path = "../store" }
 energybrain-web = { version = "0.1.0", path = "../web", features = ["ssr"] }

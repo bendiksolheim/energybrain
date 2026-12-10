@@ -107,6 +107,10 @@ ceiling, and a "Temporary charging limit" set in the app keeps energybrain away 
 for two hours, until you clear it, or until the car is unplugged. One charger for now. See
 [docs/easee.md](docs/easee.md) and PLAN.md §9.
 
+**Talking to an LLM about the data.** `/mcp` is a read-only MCP server: connect Claude Desktop
+or Claude Code to it and ask about your hours, shedding and tier. See [docs/mcp.md](docs/mcp.md)
+and PLAN.md §16.
+
 **Monitors.** A `kind = "monitor"` device (driver `mqtt`: power in W and/or an energy counter
 in kWh, plain numbers) is only measured: it shows in the status, the history and the power
 breakdown, and is never shed.

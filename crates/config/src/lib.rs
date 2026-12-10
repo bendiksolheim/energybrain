@@ -181,6 +181,9 @@ pub struct Config {
     pub topics: TopicConfig,
     /// HTTP listen address.
     pub http_listen: SocketAddr,
+    /// `Host` names (or `host:port`) the MCP endpoint answers to; empty means any
+    /// (PLAN.md §16).
+    pub mcp_allowed_hosts: Vec<String>,
     /// SQLite database file.
     pub store_path: PathBuf,
     /// How long the 1-minute samples for the history graphs are kept.
@@ -486,12 +489,14 @@ fn default_prefix() -> String {
 #[serde(deny_unknown_fields, default)]
 struct RawHttp {
     listen: String,
+    mcp_allowed_hosts: Vec<String>,
 }
 
 impl Default for RawHttp {
     fn default() -> Self {
         Self {
             listen: "0.0.0.0:8080".to_owned(),
+            mcp_allowed_hosts: Vec::new(),
         }
     }
 }
@@ -652,6 +657,7 @@ impl Raw {
             },
             mqtt: mqtt.0,
             http_listen,
+            mcp_allowed_hosts: self.http.mcp_allowed_hosts,
             store_path: self.store.path,
             sample_retention,
             engine: EngineConfig {
@@ -1107,6 +1113,7 @@ mod tests {
         assert_eq!(c.topics.meter, "tibber");
         assert_eq!(c.topics.prefix, "energybrain");
         assert_eq!(c.http_listen, "0.0.0.0:8080".parse().unwrap());
+        assert_eq!(c.mcp_allowed_hosts, ["192.168.1.20", "energybrain.lan"]);
         assert_eq!(c.store_path, PathBuf::from("/data/energybrain.db"));
         assert_eq!(c.sample_retention, SignedDuration::from_hours(90 * 24));
         let e = &c.engine;
@@ -1237,6 +1244,7 @@ mod tests {
         assert_eq!(c.mqtt.client_id, "energybrain");
         assert_eq!(c.mqtt.keep_alive, SignedDuration::from_secs(30));
         assert_eq!(c.http_listen, "0.0.0.0:8080".parse().unwrap());
+        assert_eq!(c.mcp_allowed_hosts, Vec::<String>::new());
         assert_eq!(c.store_path, PathBuf::from("energybrain.db"));
         assert_eq!(c.sample_retention, SignedDuration::from_hours(90 * 24));
         assert_eq!(

@@ -129,6 +129,24 @@ async fn http_get(port: u16, path: &str) -> String {
     out
 }
 
+/// Posts an MCP `initialize` to `/mcp`.
+async fn mcp_initialize(port: u16) -> String {
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#;
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    out
+}
+
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!(
         "{}/../../tests/fixtures/han/{name}.hex",
@@ -331,6 +349,9 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     assert!(health.starts_with("HTTP/1.1 200"), "{health}");
     let events = http_get(http_port, "/api/events").await;
     assert!(events.contains(r#""type":"shed""#), "{events}");
+    // The MCP endpoint is mounted next to them (PLAN.md §16).
+    let mcp = mcp_initialize(http_port).await;
+    assert!(mcp.contains(r#""name":"energybrain""#), "{mcp}");
     // The web app's pages render from the status and the store. The clock stands still, so
     // the sample log holds the first status only (17:30Z, embedded in the page's resolved
     // data).

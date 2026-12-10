@@ -228,22 +228,25 @@ async fn serve(
     let (status_tx, status_rx) = watch::channel(None);
     let (mqtt_tx, mqtt_rx) = watch::channel(false);
     let metrics = Arc::new(Mutex::new(Metrics::default()));
-    let app = energybrain_web::router(
-        AppState {
-            status: status_rx,
-            mqtt_connected: mqtt_rx,
-            clock: clock.clone(),
-            metrics: metrics.clone(),
-            events,
-            history,
-            site: Arc::new(site(&config)),
-            max_status_age: SignedDuration::from_secs(30)
-                .max(SignedDuration::try_from(tick * 3).unwrap_or_default()),
-            house: Arc::new(watch::channel(house.map(Arc::new)).0),
-            plans,
-        },
-        &site_root,
+    let state = AppState {
+        status: status_rx,
+        mqtt_connected: mqtt_rx,
+        clock: clock.clone(),
+        metrics: metrics.clone(),
+        events,
+        history,
+        site: Arc::new(site(&config)),
+        max_status_age: SignedDuration::from_secs(30)
+            .max(SignedDuration::try_from(tick * 3).unwrap_or_default()),
+        house: Arc::new(watch::channel(house.map(Arc::new)).0),
+        plans,
+    };
+    let mcp = energybrain_mcp::router(
+        state.clone(),
+        energybrain_mcp::setup(&config),
+        &config.mcp_allowed_hosts,
     );
+    let app = energybrain_web::router(state, &site_root).merge(mcp);
     let (http_stop, http_stopped) = oneshot::channel::<()>();
     let http = tokio::spawn(async move {
         // `serve` only returns once shutdown is requested; accept errors are retried inside.

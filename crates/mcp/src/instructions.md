@@ -1,0 +1,29 @@
+energybrain keeps a Norwegian house's hourly electricity use within a capacity tier. It reads
+the electricity meter (HAN port) and controls floor-heating thermostats and an EV charger.
+These tools are read-only; nothing here changes the house.
+
+Concepts:
+- Capacity tariff: the grid company bills a monthly tier by the average of the month's 3
+  highest days, where each day counts with its highest hour's energy. kWh used in one hour
+  equals the hour's average kW, so "5 kW" and "5 kWh in an hour" are the same bound. The
+  `setup` tool lists the tiers and prices.
+- Target tier: the tier the guard aims for (`target_tier_kw`, e.g. the 2–5 kW tier). An hour
+  "within target" used at most that many kWh. Once a day has had a higher hour, the guard
+  allows that much for the rest of the day (it can no longer lower that day's peak).
+- Guard: every few seconds it projects the hour's energy. If the projection exceeds the
+  hour's limit (allowed energy minus a safety margin), it sheds devices in priority order
+  (lowest number first) and releases them in reverse once there is room, one per
+  `restore_stagger_min`.
+- Shedding a floor sets its thermostat `shed_delta_c` below the user's setpoint (never under
+  `min_setpoint_c`) so it stops heating; shedding the EV charger lowers its current (6 A
+  minimum) or pauses it. A user who raises a shed floor's setpoint overrides the guard for a
+  while.
+- Modes: Active writes setpoints; Observe only computes what it would do (its "would-be"
+  sheds denied nothing); Off does nothing.
+- Tracked vs not measured: floors, the EV charger and monitors have their own meters. The
+  rest of the meter's energy is "not measured" (the heat pump, lights, kitchen, …).
+
+Times: stored in UTC; tool results give local times in the setup's `time_zone`. Days and
+hours are local. Units are in the key or column name (kwh, kw, c, min, a).
+
+Tools: `status` (right now), `setup` (configuration: tariff, devices, priorities).

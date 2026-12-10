@@ -1,0 +1,199 @@
+---
+source: crates/mcp/src/setup.rs
+expression: setup(&example())
+---
+{
+  "time_zone": "Europe/Oslo",
+  "capacity_tariff": {
+    "basis": "The month's tier is set by the average of its 3 highest days, each day counting with its highest hour's energy (kWh in one hour = average kW).",
+    "tiers": [
+      {
+        "from_kw": 0.0,
+        "to_kw": 2.0,
+        "kr_per_month": 131.0
+      },
+      {
+        "from_kw": 2.0,
+        "to_kw": 5.0,
+        "kr_per_month": 233.0
+      },
+      {
+        "from_kw": 5.0,
+        "to_kw": 10.0,
+        "kr_per_month": 397.0
+      },
+      {
+        "from_kw": 10.0,
+        "to_kw": 15.0,
+        "kr_per_month": 585.0
+      },
+      {
+        "from_kw": 15.0,
+        "to_kw": 20.0,
+        "kr_per_month": 775.0
+      },
+      {
+        "from_kw": 20.0,
+        "to_kw": 25.0,
+        "kr_per_month": 964.0
+      },
+      {
+        "from_kw": 25.0,
+        "to_kw": 50.0,
+        "kr_per_month": 1655.0
+      },
+      {
+        "from_kw": 50.0,
+        "to_kw": 75.0,
+        "kr_per_month": 2599.0
+      },
+      {
+        "from_kw": 75.0,
+        "to_kw": 100.0,
+        "kr_per_month": 3544.0
+      },
+      {
+        "from_kw": 100.0,
+        "to_kw": 150.0,
+        "kr_per_month": 5117.0
+      },
+      {
+        "from_kw": 150.0,
+        "to_kw": 200.0,
+        "kr_per_month": 7003.0
+      },
+      {
+        "from_kw": 200.0,
+        "to_kw": 300.0,
+        "kr_per_month": 10147.0
+      },
+      {
+        "from_kw": 300.0,
+        "to_kw": 400.0,
+        "kr_per_month": 13925.0
+      },
+      {
+        "from_kw": 400.0,
+        "to_kw": 500.0,
+        "kr_per_month": 17697.0
+      },
+      {
+        "from_kw": 500.0,
+        "to_kw": null,
+        "kr_per_month": 21473.0
+      }
+    ]
+  },
+  "target_tier_kw": 5.0,
+  "safety_margin_kwh": 0.3,
+  "guard": {
+    "release_margin_kwh": 0.3,
+    "restore_stagger_min": 2.0
+  },
+  "devices": [
+    {
+      "id": "bathroom",
+      "name": "Bathroom",
+      "room": "bathroom",
+      "kind": "floor",
+      "priority": 1,
+      "shed_allowed": true,
+      "shed_delta_c": 4.0,
+      "min_setpoint_c": 5.0,
+      "max_setpoint_c": 35.0,
+      "nominal_kw": 1.0,
+      "min_shed_duration_min": 5.0,
+      "override_duration_min": 120.0
+    },
+    {
+      "id": "laundry",
+      "name": "Laundry",
+      "room": "laundry",
+      "kind": "floor",
+      "priority": 2,
+      "shed_allowed": true,
+      "shed_delta_c": 4.0,
+      "min_setpoint_c": 5.0,
+      "max_setpoint_c": 35.0,
+      "nominal_kw": 0.6,
+      "min_shed_duration_min": 5.0,
+      "override_duration_min": 120.0
+    },
+    {
+      "id": "hallway",
+      "name": "Hallway",
+      "room": "hallway",
+      "kind": "floor",
+      "priority": 3,
+      "shed_allowed": true,
+      "shed_delta_c": 4.0,
+      "min_setpoint_c": 5.0,
+      "max_setpoint_c": 35.0,
+      "nominal_kw": 1.0,
+      "min_shed_duration_min": 5.0,
+      "override_duration_min": 120.0
+    },
+    {
+      "id": "guest_1",
+      "name": "Guest 1",
+      "room": "guest_1",
+      "kind": "floor",
+      "priority": 4,
+      "shed_allowed": true,
+      "shed_delta_c": 4.0,
+      "min_setpoint_c": 5.0,
+      "max_setpoint_c": 35.0,
+      "nominal_kw": 1.0,
+      "min_shed_duration_min": 5.0,
+      "override_duration_min": 120.0
+    },
+    {
+      "id": "guest_2",
+      "name": "Guest 2",
+      "room": "guest_2",
+      "kind": "floor",
+      "priority": 5,
+      "shed_allowed": true,
+      "shed_delta_c": 4.0,
+      "min_setpoint_c": 5.0,
+      "max_setpoint_c": 35.0,
+      "nominal_kw": 1.0,
+      "min_shed_duration_min": 5.0,
+      "override_duration_min": 120.0
+    },
+    {
+      "id": "basement",
+      "name": "Basement",
+      "room": "basement",
+      "kind": "floor",
+      "priority": 6,
+      "shed_allowed": true,
+      "shed_delta_c": 4.0,
+      "min_setpoint_c": 5.0,
+      "max_setpoint_c": 35.0,
+      "nominal_kw": 1.0,
+      "min_shed_duration_min": 5.0,
+      "override_duration_min": 120.0
+    },
+    {
+      "id": "heat_pump",
+      "name": "heat_pump",
+      "room": null,
+      "kind": "monitor"
+    },
+    {
+      "id": "car",
+      "name": "car",
+      "room": "garage",
+      "kind": "ev_charger",
+      "priority": 0,
+      "shed_allowed": true,
+      "pause_allowed": false,
+      "volts": 230.0,
+      "min_current_a": 6.0,
+      "max_current_a": 32.0,
+      "max_pauses_per_hour": 2,
+      "override_duration_min": 120.0
+    }
+  ]
+}

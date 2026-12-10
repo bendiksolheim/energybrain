@@ -32,9 +32,13 @@ keep_alive_secs = 30
 
 [http]
 # Address and port of the HTTP server: the history page at /, plus /healthz, /metrics,
-# /api/state, /api/events, /api/day and /api/month.
+# /api/state, /api/events, /api/stream and the MCP endpoint /mcp (PLAN.md §16).
 # 0.0.0.0 listens on all interfaces, which is what a Docker port mapping needs.
 listen = "0.0.0.0:8080"
+# The names an MCP client reaches /mcp by: the server's address, its hostname, a reverse
+# proxy's name ("host" or "host:port"). It guards against DNS rebinding from a web page;
+# an empty list (the default) accepts any name.
+mcp_allowed_hosts = ["192.168.1.20", "energybrain.lan"]
 
 [store]
 # Path of the SQLite database holding hourly energy, learned device state, overrides, the mode,

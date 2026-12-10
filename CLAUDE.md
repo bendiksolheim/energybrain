@@ -483,3 +483,12 @@ keep it up to date if a decision changes.
   charger, each monitor and "Not measured" (meter minus devices, never below 0), so
   `Detail::Hours` now also reads `device_hours`. The dashboard's month card loads the month
   page for its "305 of 312 hours within 5 kWh" line.
+- MCP server (PLAN.md §16, user decision 2026-12-10): `energybrain-mcp` serves read-only tools
+  at `/mcp` with **`rmcp` 3.13** (`default-features = false`; `server`, `macros`,
+  `transport-streamable-http-server`), the official Rust MCP SDK: hand-rolling JSON-RPC would
+  mean tracking the protocol's versions ourselves. Stateless, JSON responses. Tests run rmcp's own
+  client (dev-dependency, `client` + `transport-streamable-http-client-reqwest`) against the
+  router on a free port, so they don't hard-code protocol details. `[http] mcp_allowed_hosts`
+  feeds rmcp's DNS-rebinding `Host` check (empty = any). Tables for the LLM are CSV with the
+  unit in the column name, not the API's `{value, unit}`; `status` returns `/api/state`'s JSON.
+  `core::io::fixtures::status()` is a shared test `Status`.

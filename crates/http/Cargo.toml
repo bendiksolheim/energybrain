@@ -18,6 +18,10 @@ serde_json = "1.0.154"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "rt"] }
 
+[features]
+# Exposes `fixtures` (an `AppState` for tests) to downstream crates.
+test-support = ["energybrain-core/test-support", "energybrain-view/test-support"]
+
 [lints]
 workspace = true
 
