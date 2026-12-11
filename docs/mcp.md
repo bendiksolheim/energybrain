@@ -16,8 +16,8 @@ It's meant for the LAN, like the web app: no authentication.
 | `hours` | energy per hour: the meter, each device, tracked, not measured, over the target; or grouped by day, hour of day or weekday |
 | `shedding` | minutes each floor was shed (Active mode) of the minutes sampled, per hour or grouped like `hours`, with each floor's share |
 | `events` | the guard's decisions, overrides, unreachable limits and mode changes, filtered by kind and device |
-
-More come with the next milestones (month, house). The server also sends
+| `month` | a month's top days, tier and price, hours within the target and what used the rest, each day's energy and peak |
+| `house` | the house plan's storeys and rooms (with area) and which device is in which room | The server also sends
 the client a short explanation of the domain (tiers, the guard, shedding, modes).
 
 Things to ask: *"Which hours went over 5 kWh last week, and what used the energy?"*, *"What

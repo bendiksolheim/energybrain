@@ -1,0 +1,102 @@
+---
+source: crates/mcp/src/house.rs
+expression: "plan(&site, &example())"
+---
+{
+  "storeys": [
+    {
+      "id": "basement",
+      "name": "Basement",
+      "rooms": [
+        {
+          "id": "basement",
+          "name": "Family room",
+          "area_m2": 30.0,
+          "devices": [
+            "basement"
+          ]
+        },
+        {
+          "id": "laundry",
+          "name": "Laundry",
+          "area_m2": 12.0,
+          "devices": []
+        },
+        {
+          "id": "storage",
+          "name": "Storage",
+          "area_m2": 8.0,
+          "devices": []
+        }
+      ]
+    },
+    {
+      "id": "ground",
+      "name": "Ground floor",
+      "rooms": [
+        {
+          "id": "living",
+          "name": "Living room",
+          "area_m2": 30.0,
+          "devices": []
+        },
+        {
+          "id": "kitchen",
+          "name": "Kitchen",
+          "area_m2": 20.0,
+          "devices": []
+        },
+        {
+          "id": "hallway",
+          "name": "Hallway",
+          "area_m2": 22.5,
+          "devices": []
+        },
+        {
+          "id": "bathroom",
+          "name": "Bathroom",
+          "area_m2": 7.5,
+          "devices": [
+            "bathroom"
+          ]
+        },
+        {
+          "id": "bedroom",
+          "name": "Bedroom",
+          "area_m2": 10.0,
+          "devices": []
+        },
+        {
+          "id": "driveway",
+          "name": "Driveway",
+          "area_m2": 15.0,
+          "outdoor": true,
+          "devices": [
+            "car"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guest",
+      "name": "Guest unit",
+      "rooms": [
+        {
+          "id": "guest_1",
+          "name": "Guest room 1",
+          "area_m2": 14.0,
+          "devices": []
+        },
+        {
+          "id": "guest_2",
+          "name": "Guest room 2",
+          "area_m2": 14.0,
+          "devices": []
+        }
+      ]
+    }
+  ],
+  "unplaced": [
+    "heat_pump"
+  ]
+}

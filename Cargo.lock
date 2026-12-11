@@ -1013,6 +1013,7 @@ dependencies = [
  "axum 0.8.9",
  "energybrain-config",
  "energybrain-core",
+ "energybrain-house",
  "energybrain-http",
  "energybrain-view",
  "insta",

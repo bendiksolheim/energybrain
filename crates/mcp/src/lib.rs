@@ -4,6 +4,8 @@
 
 pub mod events;
 pub mod hours;
+pub mod house;
+pub mod month;
 pub mod range;
 pub mod setup;
 pub mod shedding;
@@ -12,6 +14,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use energybrain_http::{AppState, Detail, History, MAX_EVENTS, blocking};
+use energybrain_view::history;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -170,6 +173,41 @@ impl Server {
             MAX_EVENTS,
         ))
     }
+
+    #[tool(
+        description = "One month's capacity tariff: its top 3 days and their average, the \
+                       tier and price, how many hours stayed within the target and what used \
+                       the energy of those that didn't, and every day's energy, peak hour and \
+                       whether it is a top day. Notes and CSV."
+    )]
+    async fn month(
+        &self,
+        Parameters(request): Parameters<month::Request>,
+    ) -> Result<String, String> {
+        let site = self.state.site.clone();
+        let today = site.calendar.local_date(self.state.clock.now());
+        let first = month::first_day(&request, today)?;
+        let range = history::month_range(&site.calendar, first).map_err(String::from)?;
+        let query = self.state.history.clone();
+        let found = blocking(move || query(range.0, range.1, Detail::Hours)).await?;
+        let view = history::month_view(&site, first, range, today, &found);
+        Ok(month::table(&site, &view))
+    }
+
+    #[tool(
+        description = "The house plan: storeys (bottom to top), rooms with their floor area, \
+                       and which device is in which room. JSON."
+    )]
+    fn house(&self) -> Result<String, String> {
+        let house = self
+            .state
+            .house
+            .borrow()
+            .clone()
+            .ok_or("no house plan has been uploaded (the web app's /house/edit)")?;
+        // Plain data: serializing it can't fail.
+        Ok(serde_json::to_string(&house::plan(&self.state.site, &house)).unwrap_or_default())
+    }
 }
 
 impl Server {
@@ -270,7 +308,12 @@ pub(crate) mod tests {
             .map(|t| t.name.to_string())
             .collect();
         tools.sort();
-        assert_eq!(tools, ["events", "hours", "setup", "shedding", "status"]);
+        assert_eq!(
+            tools,
+            [
+                "events", "hours", "house", "month", "setup", "shedding", "status"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -462,6 +505,61 @@ pub(crate) mod tests {
             text.starts_with("# Events, 2026-11-09 to 2026-11-15"),
             "{text}"
         );
+    }
+
+    #[tokio::test]
+    async fn month_reads_the_hours_of_the_month() {
+        let asked = Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = asked.clone();
+        let history: energybrain_http::HistoryQuery = Arc::new(move |from, to, detail| {
+            seen.lock().unwrap().push((from, to, detail));
+            Ok(month::tests::history())
+        });
+        let client = client(rig_with(no_events(), history).state, &[])
+            .await
+            .unwrap();
+        let (text, error) = call(&client, "month", json!({})).await;
+        assert!(!error, "{text}");
+        assert!(
+            text.starts_with("# Month 2026-11 (Europe/Oslo local time), through today 2026-11-15"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n2026-11-01,Sun,9.00,6.00,17:00,yes\n"),
+            "{text}"
+        );
+        assert_eq!(
+            asked.lock().unwrap().as_slice(),
+            [(
+                "2026-10-31T23:00:00Z".parse().unwrap(),
+                "2026-11-30T23:00:00Z".parse().unwrap(),
+                Detail::Hours
+            )]
+        );
+        let (text, error) = call(&client, "month", json!({ "month": "2026-13" })).await;
+        assert!(error);
+        assert!(text.starts_with("month \"2026-13\""), "{text}");
+    }
+
+    #[tokio::test]
+    async fn house_is_the_uploaded_plan() {
+        let state = rig(no_events()).state;
+        let client = client(state.clone(), &[]).await.unwrap();
+        assert_eq!(
+            call(&client, "house", json!({})).await,
+            (
+                "no house plan has been uploaded (the web app's /house/edit)".to_owned(),
+                true
+            )
+        );
+        state
+            .house
+            .send_replace(Some(Arc::new(house::tests::example())));
+        let (text, error) = call(&client, "house", json!({})).await;
+        assert!(!error, "{text}");
+        let plan: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(plan["storeys"][0]["rooms"][0]["name"], "Family room");
+        assert_eq!(plan["unplaced"], json!([]));
     }
 
     #[tokio::test]

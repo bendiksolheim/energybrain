@@ -1690,4 +1690,8 @@ columns (`Detail::Events(EventFilter)`; a category's stored kinds are
 `EventCategory::stored_kinds`), so a filter isn't cut short by the cap; rows are oldest first,
 described by the web app's `event_row`, at most 31 days and 1000 events (the newest, with a
 note when more match). Dates, groupings and hour labels are shared in `range.rs`.
-**L4 — Month and house.** `month`, `house`.
+**L4 — Month and house. ✅** `month(month?)`: `month_view` (as the Energy page) as notes (top
+days, average, tier, the target tier, hours over it and what used their energy) and a CSV
+row per day up to today. `house`: JSON of storeys (bottom to top), rooms with the drawn
+outline's area, the devices placed in each, and configured devices without a room; an error
+until a plan is uploaded.

@@ -41,3 +41,7 @@ Tools:
 - `events`: the guard's decisions one by one (shed, release, charger limit), overrides,
   unreachable limits and mode changes, with the projection, limit and load behind each.
   Filter by kind and device; at most 31 days and 1000 events per call.
+- `month`: one month's bill basis: top 3 days, their average and the tier, hours within the
+  target and what used the energy of those over it, and each day's energy and peak hour.
+  Start here for "which tier am I in and why".
+- `house`: storeys, rooms with their area, and which device is in which room.
