@@ -222,6 +222,18 @@ impl EventCategory {
         }
     }
 
+    /// The store's `kind` column values (`SqliteStore::events_matching`) of the category.
+    pub fn stored_kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Shed => &["shed", "charger_limit"],
+            Self::Release => &["release", "charger_release"],
+            Self::Override => &["override", "override_expired", "charger_override"],
+            Self::Limit => &["limit_unreachable"],
+            Self::Mode => &["mode_changed"],
+            Self::Other => &[],
+        }
+    }
+
     /// The category of a stored event's `kind`.
     fn of(kind: &Value) -> Self {
         match (kind["type"].as_str(), kind["event"]["type"].as_str()) {
@@ -686,6 +698,27 @@ mod tests {
         let ev = page.devices[2].detail.as_ev_charger().unwrap();
         assert_eq!(ev.offered[0], Some(10.0));
         assert_eq!(ev.overridden, [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn stored_kinds_are_of_their_category() {
+        const GUARD: [&str; 5] = [
+            "shed",
+            "release",
+            "charger_limit",
+            "charger_release",
+            "limit_unreachable",
+        ];
+        for category in EventCategory::ALL {
+            for &kind in category.stored_kinds() {
+                let json = if GUARD.contains(&kind) {
+                    serde_json::json!({ "type": "guard", "event": { "type": kind } })
+                } else {
+                    serde_json::json!({ "type": kind })
+                };
+                assert_eq!(EventCategory::of(&json), category, "{kind}");
+            }
+        }
     }
 
     fn row(mode: Mode, kind: EventKind) -> EventRow {

@@ -519,13 +519,30 @@ impl SqliteStore {
         to: Timestamp,
         limit: usize,
     ) -> Result<Vec<(Timestamp, serde_json::Value)>, StoreError> {
+        self.events_matching(from, to, None, None, limit)
+    }
+
+    /// Like [`Self::events_between`], but only events of one of `kinds` (the indexed `kind`
+    /// column: `shed`, `charger_limit`, `override`, …) and of `device`, where given.
+    pub fn events_matching(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+        kinds: Option<&[&str]>,
+        device: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<(Timestamp, serde_json::Value)>, StoreError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // `,shed,charger_limit,`: one parameter however many kinds.
+        let kinds = kinds.map(|k| format!(",{},", k.join(",")));
         let mut stmt = self.conn.prepare(
             "SELECT at, json FROM events WHERE at >= ?1 AND at < ?2
-             ORDER BY at DESC, id DESC LIMIT ?3",
+             AND (?3 IS NULL OR instr(?3, ',' || kind || ',') > 0)
+             AND (?4 IS NULL OR device = ?4)
+             ORDER BY at DESC, id DESC LIMIT ?5",
         )?;
         let rows = stmt.query_map(
-            params![from.as_second(), to.as_second(), limit],
+            params![from.as_second(), to.as_second(), kinds, device, limit],
             read_timed_json,
         )?;
         rows.map(timed_event).collect()
@@ -1964,6 +1981,42 @@ mod tests {
         let (at, newest) = &s.events_between(Timestamp::MIN, Timestamp::MAX, 1).unwrap()[0];
         assert_eq!(newest["at"], at.to_string(), "a cap keeps the newest");
         assert!(*at > ts("2026-11-15T17:43:00Z"));
+    }
+
+    #[test]
+    fn events_can_be_filtered_by_kind_and_device() {
+        let mut s = SqliteStore::open_in_memory().unwrap();
+        s.apply(&outputs()).unwrap();
+        let found = |kinds: Option<&[&str]>, device: Option<&str>| -> Vec<String> {
+            s.events_matching(Timestamp::MIN, Timestamp::MAX, kinds, device, 100)
+                .unwrap()
+                .iter()
+                .map(|(_, e)| {
+                    let k = &e["kind"];
+                    k["event"]["type"]
+                        .as_str()
+                        .or(k["type"].as_str())
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect()
+        };
+        assert_eq!(
+            found(Some(&["shed", "charger_limit"]), None),
+            ["charger_limit", "shed"]
+        );
+        assert_eq!(
+            found(None, Some("hallway")),
+            ["override_expired", "override"]
+        );
+        assert_eq!(
+            found(Some(&["override", "charger_override"]), Some("car")),
+            ["charger_override"]
+        );
+        // A kind is matched whole, not as part of another.
+        assert_eq!(found(Some(&["override"]), None), ["override"]);
+        assert_eq!(found(Some(&[]), None), Vec::<String>::new());
+        assert_eq!(found(None, None).len(), 9);
     }
 
     #[test]

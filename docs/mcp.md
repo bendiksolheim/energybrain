@@ -14,13 +14,17 @@ It's meant for the LAN, like the web app: no authentication.
 | `status` | right now: mode, this hour's energy and limit, tier, every device's state |
 | `setup` | the configuration: tariff tiers, target, guard tuning, devices with priorities and shed settings |
 | `hours` | energy per hour: the meter, each device, tracked, not measured, over the target; or grouped by day, hour of day or weekday |
+| `shedding` | minutes each floor was shed (Active mode) of the minutes sampled, per hour or grouped like `hours`, with each floor's share |
+| `events` | the guard's decisions, overrides, unreachable limits and mode changes, filtered by kind and device |
 
-More come with the next milestones (shedding, events, month, house). The server also sends
+More come with the next milestones (month, house). The server also sends
 the client a short explanation of the domain (tiers, the guard, shedding, modes).
 
 Things to ask: *"Which hours went over 5 kWh last week, and what used the energy?"*, *"What
 does a typical weekday look like by hour, and how much of it is the heat pump and other
-untracked loads?"*, *"How far am I from staying within the 2–5 kW tier every hour?"*
+untracked loads?"*, *"How far am I from staying within the 2–5 kW tier every hour?"*,
+*"Which floor is shed most in the evenings, and would a different priority order save more?"*,
+*"Why did the guard shed the bathroom so often yesterday?"*
 
 ## Allowed host names
 

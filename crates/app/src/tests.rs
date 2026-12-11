@@ -295,6 +295,22 @@ fn history_reads_what_each_view_needs() {
         }
     );
     assert_eq!(query(from, to, Detail::Shed).unwrap(), History::default());
+    let events = |kinds, device: Option<&str>| {
+        let filter = energybrain_http::EventFilter {
+            kinds,
+            device: device.map(|d| DeviceId::new(d).unwrap()),
+            limit: 10,
+        };
+        query(from, to, Detail::Events(filter)).unwrap()
+    };
+    assert_eq!(
+        events(Some(&["mode_changed"]), None),
+        History {
+            events: full.events.clone(),
+            ..History::default()
+        }
+    );
+    assert_eq!(events(None, Some("bathroom")), History::default());
     let broken = sqlite_history(dir.path().to_owned());
     assert!(
         broken(from, to, Detail::Hours)

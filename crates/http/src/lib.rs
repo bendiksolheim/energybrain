@@ -35,7 +35,8 @@ use energybrain_view::device::DevicePage;
 pub use energybrain_view::events::{EventsPage, Filter};
 use energybrain_view::history;
 pub use energybrain_view::history::{
-    Detail, DeviceKind, History, HistoryQuery, MAX_DAY_EVENTS, ShedHour, Site, SiteDevice,
+    Detail, DeviceKind, EventFilter, History, HistoryQuery, MAX_DAY_EVENTS, ShedHour, Site,
+    SiteDevice,
 };
 use energybrain_view::month::MonthPage;
 use energybrain_view::shed::ShedTime;

@@ -1,0 +1,15 @@
+---
+source: crates/mcp/src/events.rs
+expression: "table_of(&Request::default(), &events(), 1000)"
+---
+# Events, 2026-10-24 to 2026-10-26 (Europe/Oslo local time), oldest first: 7.
+# mode: active (the guard acts) or observe (it only says what it would have done, "Would shed").
+# kind: shed (a floor shed, or the charger limited or paused), release, override (the user's own setpoint or charger limit, and its end), limit (shedding could not keep the hour within its limit), mode.
+time,mode,kind,device,event,detail
+2026-10-24 17:20:00,observe,override,basement,Override,18.0 °C until 19:20
+2026-10-24 17:50:00,observe,limit,,Limit unreachable,"projected 6.10 kWh, limit 4.70 kWh, shedding saves 0.40 kWh"
+2026-10-25 02:40:00 +02:00,observe,shed,bathroom,Would shed,"projected 5.20 kWh, limit 4.70 kWh, load 1.50 kW"
+2026-10-25 02:20:00 +01:00,observe,release,bathroom,Would release,projection back below the limit
+2026-10-26 17:05:00,observe,mode,,Mode changed,observe → active
+2026-10-26 17:10:00,active,shed,car,Limited EV to 6 A,"projected 5.40 kWh, limit 4.70 kWh, saves 0.90 kW"
+2026-10-26 17:30:00,active,override,car,Temporary limit,"8 A from the app, guard leaves the charger alone until 19:30"

@@ -33,3 +33,11 @@ Tools:
   grouped by day, hour of day or weekday. Start here for "where does the energy go" and
   "what would it take to stay within the target"; hourly energy goes back to the first day
   energybrain ran.
+- `shedding`: minutes each floor was shed (Active mode) out of the minutes sampled, per hour
+  or added up by day, hour of day or weekday, with each floor's total share. Use it with
+  `hours` (the same hours' energy) to judge whether the shed order works: a floor shed most
+  of the evening that still uses little energy gains less than one shed less often. Samples
+  are kept 90 days by default, so shed time doesn't reach further back.
+- `events`: the guard's decisions one by one (shed, release, charger limit), overrides,
+  unreachable limits and mode changes, with the projection, limit and load behind each.
+  Filter by kind and device; at most 31 days and 1000 events per call.

@@ -1668,8 +1668,8 @@ without putting an LLM in the product. The questions that drive the design:
 | `setup` | tariff tiers, target, margins, guard tuning, every device with kind, priority, `shed_delta`, setpoint bounds, shed permission, learned heating power, room |
 | `hours(from?, to?, group?)` | per hour (or summed by `day` with its peak hour, or averaged per hour by `hour_of_day`/`weekday`): meter kWh and its quality, each device's kWh, tracked total, not measured, over target |
 | `month(month?)` | top days and tier, hours within target, what used the energy in the hours over it, per-day peak and energy |
-| `shedding(from, to, group?)` | minutes each floor was shed (Active mode) of the minutes sampled, per hour or grouped, with totals |
-| `events(from, to, kind?, device?)` | the guard's decisions (shed, release, override, unreachable, …) as rows |
+| `shedding(from?, to?, group?)` | minutes each floor was shed (Active mode) of the minutes sampled, per hour or grouped, with totals |
+| `events(from?, to?, kind?, device?)` | the guard's decisions (shed, release, override, unreachable, …) as rows |
 | `house` | the plan's storeys and rooms (with area) and which device is in which room |
 
 ### Milestones
@@ -1682,6 +1682,12 @@ device's missing hour as 0, so the device columns and `not_measured` add up to t
 (except where `not_measured` is floored at 0). No per-hour limit column: the guard's limit is
 only in the minute samples, and the target is the yardstick (C4). A repeated local hour (DST
 fall-back) carries its UTC offset.
-**L3 — Shedding and events.** `shedding`, `events` (store query for events in a range,
-filtered by kind/device).
+**L3 — Shedding and events. ✅** `shedding`: per hour one `sampled_min` (the most of any
+floor) and a `<floor>_shed_min` column per configured floor; grouped rows add minutes up (a
+floor's missing hour as 0), and a note gives each floor's total and share of its own sampled
+minutes. `events`: `SqliteStore::events_matching` filters by the indexed `kind`/`device`
+columns (`Detail::Events(EventFilter)`; a category's stored kinds are
+`EventCategory::stored_kinds`), so a filter isn't cut short by the cap; rows are oldest first,
+described by the web app's `event_row`, at most 31 days and 1000 events (the newest, with a
+note when more match). Dates, groupings and hour labels are shared in `range.rs`.
 **L4 — Month and house.** `month`, `house`.

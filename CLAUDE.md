@@ -492,3 +492,7 @@ keep it up to date if a decision changes.
   feeds rmcp's DNS-rebinding `Host` check (empty = any). Tables for the LLM are CSV with the
   unit in the column name, not the API's `{value, unit}`; `status` returns `/api/state`'s JSON.
   `core::io::fixtures::status()` is a shared test `Status`.
+- MCP L3: `events` filters in SQL (`SqliteStore::events_matching`, kinds passed as one
+  `,a,b,` string matched with `instr`), through `Detail::Events(EventFilter)` (so `Detail` is
+  no longer `Copy`), so a 1000-event cap can't hide a filtered device's events. Category →
+  stored kinds lives in `EventCategory::stored_kinds`, tested against `EventCategory::of`.

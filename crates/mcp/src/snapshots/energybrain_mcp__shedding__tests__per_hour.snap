@@ -1,0 +1,15 @@
+---
+source: crates/mcp/src/shedding.rs
+expression: "snapshot(Group::Hour)"
+---
+# Minutes each floor was shed, per hour, 2026-10-24 to 2026-10-26 (Europe/Oslo local time); 5 hours with samples.
+# Shed: the guard held the floor below its normal setpoint, in Active mode only. sampled_min: the minutes energybrain sampled (once a minute while running, Observe mode included); shed minutes are out of those.
+# Samples are kept for 90 days by default: older days have none.
+# In total: bathroom 2.1 h shed of 4.5 h sampled (46 %); basement 0.7 h shed of 4.0 h sampled (17 %).
+# Empty cell: the floor was not sampled that hour.
+hour,sampled_min,bathroom_shed_min,basement_shed_min
+2026-10-24 17:00,60,40,10
+2026-10-24 18:00,60,20,0
+2026-10-25 02:00 +02:00,30,0,
+2026-10-25 02:00 +01:00,60,5,0
+2026-10-26 17:00,60,60,30

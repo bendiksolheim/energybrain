@@ -2,13 +2,18 @@
 //! Streamable HTTP, stateless, JSON responses. The tools read through the HTTP crate's
 //! [`AppState`], like the web app's pages.
 
+pub mod events;
 pub mod hours;
+pub mod range;
 pub mod setup;
+pub mod shedding;
 
 use std::sync::Arc;
 
 use axum::Router;
-use energybrain_http::{AppState, Detail, blocking};
+use energybrain_http::{AppState, Detail, History, MAX_EVENTS, blocking};
+use jiff::Timestamp;
+use jiff::civil::Date;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
@@ -104,14 +109,92 @@ impl Server {
         &self,
         Parameters(request): Parameters<hours::Request>,
     ) -> Result<String, String> {
+        let group = request.group.unwrap_or_default();
+        let (from, to) =
+            self.grouped_dates(request.from.as_deref(), request.to.as_deref(), group)?;
+        let (_, found) = self.read(from, to, Detail::Hours).await?;
+        Ok(hours::table(&self.state.site, from, to, group, &found))
+    }
+
+    #[tool(
+        description = "Minutes each floor was shed (held below its normal setpoint by the \
+                       guard, Active mode only) out of the minutes sampled, with totals and \
+                       shares per floor. Per hour (at most 31 days), or added up by day, \
+                       hour_of_day or weekday (at most 366 days). Samples are kept 90 days by \
+                       default. CSV."
+    )]
+    async fn shedding(
+        &self,
+        Parameters(request): Parameters<shedding::Request>,
+    ) -> Result<String, String> {
+        let group = request.group.unwrap_or_default();
+        let (from, to) =
+            self.grouped_dates(request.from.as_deref(), request.to.as_deref(), group)?;
+        let (_, found) = self.read(from, to, Detail::Shed).await?;
+        Ok(shedding::table(
+            &self.state.site,
+            from,
+            to,
+            group,
+            &found.shed,
+        ))
+    }
+
+    #[tool(
+        description = "The guard's decisions (shed, release, charger limit), the user's \
+                       overrides, unreachable limits and mode changes, oldest first, with what \
+                       each was about (load, projection, limit, reason). Filter by kind and \
+                       device. At most 31 days and 1000 events per call. CSV."
+    )]
+    async fn events(
+        &self,
+        Parameters(request): Parameters<events::Request>,
+    ) -> Result<String, String> {
         let site = self.state.site.clone();
         let today = site.calendar.local_date(self.state.clock.now());
-        let (from, to) = hours::dates(&request, today)?;
-        let (start, end) = hours::instants(&site, from, to)?;
+        let (from, to) = range::dates(
+            request.from.as_deref(),
+            request.to.as_deref(),
+            today,
+            events::MAX_DAYS,
+            "",
+        )?;
+        let filter = events::filter(&site, &request, MAX_EVENTS)?;
+        let (range, found) = self.read(from, to, Detail::Events(filter)).await?;
+        Ok(events::table(
+            &site,
+            (from, to),
+            range,
+            &request,
+            &found.events,
+            MAX_EVENTS,
+        ))
+    }
+}
+
+impl Server {
+    /// The local dates a grouped table covers, today being the default end.
+    fn grouped_dates(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+        group: range::Group,
+    ) -> Result<(Date, Date), String> {
+        let today = self.state.site.calendar.local_date(self.state.clock.now());
+        range::grouped_dates(from, to, today, group)
+    }
+
+    /// The history of the local dates `[from, to]`, and the instants they cover.
+    async fn read(
+        &self,
+        from: Date,
+        to: Date,
+        detail: Detail,
+    ) -> Result<((Timestamp, Timestamp), History), String> {
+        let (start, end) = range::instants(&self.state.site, from, to)?;
         let query = self.state.history.clone();
-        let found = blocking(move || query(start, end, Detail::Hours)).await?;
-        let group = request.group.unwrap_or_default();
-        Ok(hours::table(&site, from, to, group, &found))
+        let found = blocking(move || query(start, end, detail)).await?;
+        Ok(((start, end), found))
     }
 }
 
@@ -187,7 +270,7 @@ pub(crate) mod tests {
             .map(|t| t.name.to_string())
             .collect();
         tools.sort();
-        assert_eq!(tools, ["hours", "setup", "status"]);
+        assert_eq!(tools, ["events", "hours", "setup", "shedding", "status"]);
     }
 
     #[tokio::test]
@@ -288,6 +371,97 @@ pub(crate) mod tests {
         let (text, error) = call(&client, "hours", json!({ "group": "fortnight" })).await;
         assert!(error);
         assert!(text.contains("fortnight"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn shedding_reads_the_shed_minutes() {
+        let asked = Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = asked.clone();
+        let history: energybrain_http::HistoryQuery = Arc::new(move |from, to, detail| {
+            seen.lock().unwrap().push((from, to, detail));
+            Ok(History {
+                shed: shedding::tests::rows(),
+                ..History::default()
+            })
+        });
+        let client = client(rig_with(no_events(), history).state, &[])
+            .await
+            .unwrap();
+        let (text, error) = call(
+            &client,
+            "shedding",
+            json!({ "from": "2026-10-24", "to": "2026-10-26", "group": "day" }),
+        )
+        .await;
+        assert!(!error, "{text}");
+        assert!(text.contains("\n2026-10-26,Mon,1,60,60,30\n"), "{text}");
+        assert_eq!(
+            asked.lock().unwrap().as_slice(),
+            [(
+                "2026-10-23T22:00:00Z".parse().unwrap(),
+                "2026-10-26T23:00:00Z".parse().unwrap(),
+                Detail::Shed
+            )]
+        );
+        let (text, error) = call(&client, "shedding", json!({ "from": "2026-10-01" })).await;
+        assert!(error);
+        assert!(text.starts_with("46 days is too many"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn events_are_read_with_their_filter() {
+        let asked = Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = asked.clone();
+        let history: energybrain_http::HistoryQuery = Arc::new(move |from, to, detail| {
+            seen.lock().unwrap().push((from, to, detail));
+            Ok(History {
+                events: events::tests::events(),
+                ..History::default()
+            })
+        });
+        let client = client(rig_with(no_events(), history).state, &[])
+            .await
+            .unwrap();
+        let (text, error) = call(
+            &client,
+            "events",
+            json!({ "from": "2026-10-24", "to": "2026-10-26", "kind": "shed", "device": "bathroom" }),
+        )
+        .await;
+        assert!(!error, "{text}");
+        assert!(
+            text.contains("\n2026-10-25 02:40:00 +02:00,observe,shed,bathroom,Would shed,"),
+            "{text}"
+        );
+        assert_eq!(
+            asked.lock().unwrap().as_slice(),
+            [(
+                "2026-10-23T22:00:00Z".parse().unwrap(),
+                "2026-10-26T23:00:00Z".parse().unwrap(),
+                Detail::Events(energybrain_http::EventFilter {
+                    kinds: Some(&["shed", "charger_limit"]),
+                    device: Some(energybrain_core::ids::DeviceId::new("bathroom").unwrap()),
+                    limit: MAX_EVENTS + 1,
+                })
+            )]
+        );
+        assert_eq!(
+            call(&client, "events", json!({ "device": "sauna" })).await,
+            (
+                "no device \"sauna\"; the devices are bathroom, basement, car, heat_pump"
+                    .to_owned(),
+                true
+            )
+        );
+        let (text, error) = call(&client, "events", json!({ "from": "2026-10-01" })).await;
+        assert!(error);
+        assert_eq!(text, "46 days is too many: at most 31");
+        // The default: the seven days up to today (2026-11-15).
+        let (text, _) = call(&client, "events", json!({})).await;
+        assert!(
+            text.starts_with("# Events, 2026-11-09 to 2026-11-15"),
+            "{text}"
+        );
     }
 
     #[tokio::test]

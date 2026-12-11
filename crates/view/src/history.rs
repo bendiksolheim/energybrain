@@ -66,7 +66,7 @@ impl From<(DeviceId, HourStart, u32, u32)> for ShedHour {
 }
 
 /// How much of the history a view needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Detail {
     /// Hourly energy, the whole house's and per device (a month).
     Hours,
@@ -74,6 +74,20 @@ pub enum Detail {
     Full,
     /// Shed minutes only (the floors' shed time).
     Shed,
+    /// Events only, the matching ones.
+    Events(EventFilter),
+}
+
+/// Which events [`Detail::Events`] reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventFilter {
+    /// Only these stored kinds ([`crate::day::EventCategory::stored_kinds`]); `None` is every
+    /// kind.
+    pub kinds: Option<&'static [&'static str]>,
+    /// Only this device's.
+    pub device: Option<DeviceId>,
+    /// At most this many, the newest.
+    pub limit: usize,
 }
 
 /// Reads the history in `[from, to)` (runs on a blocking thread).

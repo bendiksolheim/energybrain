@@ -15,6 +15,7 @@ use energybrain_config::Config;
 use energybrain_core::charger::ChargerWrite;
 use energybrain_core::clock::Clock;
 use energybrain_core::engine::Engine;
+use energybrain_core::ids::DeviceId;
 use energybrain_core::io::{Input, Output, Status};
 use energybrain_http::{
     AppState, Detail, DeviceKind, EventQuery, History, HistoryQuery, MAX_DAY_EVENTS, Metrics,
@@ -112,6 +113,16 @@ fn read_history(
             device_hours: store.device_hours(from, to)?,
             events: store.events_between(from, to, MAX_DAY_EVENTS)?,
             shed: vec![],
+        },
+        Detail::Events(filter) => History {
+            events: store.events_matching(
+                from,
+                to,
+                filter.kinds,
+                filter.device.as_ref().map(DeviceId::as_str),
+                filter.limit,
+            )?,
+            ..History::default()
         },
         Detail::Shed => History {
             shed: store
