@@ -8,7 +8,7 @@ use energybrain_view::history;
 use jiff::SignedDuration;
 use tokio::sync::watch;
 
-use crate::{AppState, EventQuery, History, HistoryQuery, Metrics, PlanStore, Upload};
+use crate::{AppState, EventQuery, History, HistoryQuery, PlanStore, Upload};
 
 /// The rig's clock: 2026-11-15 18:20 in Oslo.
 pub const NOW: &str = "2026-11-15T17:20:00Z";
@@ -36,7 +36,6 @@ pub fn rig_with(events: EventQuery, history: HistoryQuery) -> Rig {
         status: status_rx,
         mqtt_connected: mqtt_rx,
         clock: Arc::new(SimClock::new(NOW.parse().unwrap())),
-        metrics: Arc::new(Mutex::new(Metrics::default())),
         events,
         history,
         site: Arc::new(history::fixtures::site()),

@@ -31,8 +31,8 @@ keep_alive_secs = 30
 # password = ""
 
 [http]
-# Address and port of the HTTP server: the web app at /, the API (/healthz, /metrics,
-# /api/state, /api/events, /api/stream) and the MCP endpoint /mcp.
+# Address and port of the HTTP server: the web app at /, the API (/healthz, /api/state,
+# /api/events, /api/stream) and the MCP endpoint /mcp.
 # 0.0.0.0 listens on all interfaces, which is what a Docker port mapping needs.
 listen = "0.0.0.0:8080"
 # The names an MCP client reaches /mcp by: the server's address, its hostname, a reverse

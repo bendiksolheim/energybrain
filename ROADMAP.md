@@ -37,7 +37,6 @@ Floor setpoints come from policies combined by the arbiter
 - Offline page or web push: both start with a service worker, which would be the first
   hand-written JS.
 - Leptos 0.9, as a deliberate upgrade step like a toolchain bump.
-- Grafana: `/metrics` is kept for it, but no metrics stack runs.
 
 ## Unverified assumptions
 

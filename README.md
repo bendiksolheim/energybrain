@@ -80,7 +80,7 @@ describes every key.
 | [energybrain-mqtt](crates/mqtt/README.md) | MQTT adapter: topics, Z-Wave thermostats, HomeKit |
 | [energybrain-easee](crates/easee/README.md) | The Easee charger over its cloud API |
 | [energybrain-store](crates/store/README.md) | SQLite persistence and history queries |
-| [energybrain-http](crates/http/README.md) | `/healthz`, `/api/*`, `/metrics`, and the web app's loaders |
+| [energybrain-http](crates/http/README.md) | `/healthz`, `/api/*`, and the web app's loaders |
 | [energybrain-view](crates/view/README.md) | Pure presentation shared by server and browser |
 | [energybrain-web](crates/web/README.md) | The Leptos web app |
 | [energybrain-house](crates/house/README.md) | The house plan format and geometry |

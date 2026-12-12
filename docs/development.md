@@ -131,7 +131,6 @@ uses it. Small things are written by hand instead:
 
 - the HDLC CRC-16;
 - the simulator's random number generator;
-- the Prometheus text;
 - the fake Easee (no mocking crate).
 
 The web app's font is vendored as a file, not added as a dependency.

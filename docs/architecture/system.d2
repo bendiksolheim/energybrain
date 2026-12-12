@@ -42,7 +42,7 @@ eb: energybrain process {
   config: "energybrain-config\nTOML [[device]] kind + driver → Config" {class: io}
   plan: "energybrain-house\nhouse.toml: storeys, rooms\n(polygons in m), warnings\npure" {class: pure}
   store: "energybrain-store\nSQLite, own thread" {class: io}
-  http: "energybrain-http\naxum: /api, /api/stream,\n/metrics, /healthz;\nday, month, events and\ndevice pages; house plan\neditor (check · save)" {class: io}
+  http: "energybrain-http\naxum: /api, /api/stream,\n/healthz;\nday, month, events and\ndevice pages; house plan\neditor (check · save)" {class: io}
   view: "energybrain-view\nhistory views, presentation\npure: native + wasm32" {class: pure}
   web: "energybrain-web\nLeptos: pages, server functions\n(server half)" {class: io}
   mcp: "energybrain-mcp\nrmcp: /mcp, read-only tools\n(status · setup · hours ·\nshedding · events · month · house)" {class: io}
@@ -82,7 +82,7 @@ eb.store -> db
 eb.http -> db: "history queries,\nhouse plan uploads" {style.stroke-dash: 3}
 browser -> eb.web: "HTML · /fn · /pkg"
 skill -> browser: "house.toml\n(uploaded on /house/edit)" {style.stroke-dash: 3}
-browser -> eb.http: "/api · /metrics"
+browser -> eb.http: "/api"
 llm -> eb.mcp: "MCP over HTTP\n(LAN)"
 eb.easee <-> easee_cloud: "HTTPS: login,\nobservations, commands"
 easee_cloud <-> house.easee_charger

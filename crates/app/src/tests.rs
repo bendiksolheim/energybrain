@@ -3,6 +3,7 @@
 
 use std::net::TcpListener as StdListener;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use energybrain_core::clock::SimClock;
@@ -388,15 +389,6 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     assert!(events.contains("Would shed"), "{events}");
     let device = http_get(http_port, "/devices/bathroom").await;
     assert!(device.contains("Setpoint"), "{device}");
-    let metrics = http_get(http_port, "/metrics").await;
-    assert!(
-        metrics.contains("energybrain_zone_writes_total{device=\"bathroom\"} 1"),
-        "{metrics}"
-    );
-    assert!(
-        metrics.contains("energybrain_zone_would_write_total{device=\"bathroom\"} 1"),
-        "{metrics}"
-    );
 
     // Stopping restores Bathroom and keeps everything for the next start.
     stop.send(()).unwrap();
@@ -650,7 +642,7 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     )
     .unwrap();
     let store = Box::new(SqliteStore::open(&db).unwrap());
-    let (mut rt, http_port) = runtime(cfg, store, sqlite_events(db.clone())).await;
+    let (mut rt, _) = runtime(cfg, store, sqlite_events(db.clone())).await;
     rt.charger = Some(link);
     let (stop, stopped) = oneshot::channel::<()>();
     let service = tokio::spawn(run(rt, async {
@@ -684,15 +676,6 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     assert_eq!(
         commands.lock().unwrap()[0],
         serde_json::json!({"amps": 6, "minutes": 10})
-    );
-    let metrics = http_get(http_port, "/metrics").await;
-    assert!(
-        metrics.contains("energybrain_ev_writes_total 1"),
-        "{metrics}"
-    );
-    assert!(
-        metrics.contains("energybrain_ev_would_write_total 1"),
-        "{metrics}"
     );
 
     // Switching limiting off in HomeKit releases it; stopping then writes nothing more.

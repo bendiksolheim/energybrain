@@ -35,7 +35,7 @@ Every `Output` batch fans out:
 
 - writes go to MQTT or the Easee link;
 - `Persist*` outputs go to the store, which runs on its own thread fed by a channel;
-- `PublishStatus` goes to the HTTP `watch`, the SSE stream, the metrics and retained MQTT;
+- `PublishStatus` goes to the HTTP `watch`, the SSE stream and retained MQTT;
 - events and writes go to the log.
 
 The MQTT link is created here from the translator's subscriptions. The HTTP server serves

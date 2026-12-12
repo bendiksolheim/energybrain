@@ -13,7 +13,6 @@ one port (`http.listen`), on the LAN, without authentication.
 | `GET /api/state` | The latest `Status` as JSON (`503` before the engine's first status) |
 | `GET /api/events?since=<RFC 3339>&limit=<n>` | Stored events, newest first; `limit` defaults to 100, at most 1000 |
 | `GET /api/stream` | Server-sent events: one `status` event per engine status, carrying the web app's `StatusBar` JSON |
-| `GET /metrics` | Prometheus text format |
 
 ## JSON
 
@@ -42,28 +41,6 @@ Unhealthy when any of these holds (each adds a reason):
   has stalled;
 - the meter is stale or has sent nothing yet;
 - MQTT is disconnected.
-
-## `/metrics`
-
-The text is written by hand from the latest `Status` plus write counters (`Metrics`). The
-`metrics` crate would need a process-global recorder, which is awkward to test.
-
-| Metric | Labels |
-|---|---|
-| `energybrain_mqtt_connected` | |
-| `energybrain_hour_used_kwh`, `_hour_projected_kwh`, `_hour_limit_kwh` (effective) | |
-| `energybrain_meter_power_kw`, `_meter_last_seen_seconds` | |
-| `energybrain_month_top_kwh` | `rank` = 1–3 |
-| `energybrain_month_avg_top3_kwh`, `energybrain_tier` | |
-| `energybrain_mode` | `mode` = `off` \| `observe` \| `active` |
-| `energybrain_zone_setpoint_celsius` | `device`, `kind` = `base` \| `decision` \| `reported` |
-| `energybrain_zone_shed`, `_zone_writes_total`, `_zone_would_write_total` | `device` (floors) |
-| `energybrain_device_load_kw` | `device`, `source` = `measured` \| `estimated` |
-| `energybrain_ev_available`, `_ev_power_kw`, `_ev_offered_amps`, `_ev_limit_amps` | (the first charger) |
-| `energybrain_ev_writes_total`, `_ev_would_write_total` | |
-
-Values are only present when known. For example, `_ev_limit_amps` appears only while the
-charger is limited (0 = paused).
 
 ## Loaders for the web app
 

@@ -8,7 +8,7 @@
 use energybrain_house::House;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use energybrain_config::Config;
@@ -18,8 +18,8 @@ use energybrain_core::engine::Engine;
 use energybrain_core::ids::DeviceId;
 use energybrain_core::io::{Input, Output, Status};
 use energybrain_http::{
-    AppState, Detail, DeviceKind, EventQuery, History, HistoryQuery, MAX_DAY_EVENTS, Metrics,
-    PlanStore, ShedHour, Site, SiteDevice, Upload,
+    AppState, Detail, DeviceKind, EventQuery, History, HistoryQuery, MAX_DAY_EVENTS, PlanStore,
+    ShedHour, Site, SiteDevice, Upload,
 };
 use energybrain_mqtt::{Decoded, Link, Publisher, Translator, TransportEvent, connect};
 use energybrain_store::{SqliteStore, Store, StoreError, StoredPlan};
@@ -238,12 +238,10 @@ async fn serve(
 
     let (status_tx, status_rx) = watch::channel(None);
     let (mqtt_tx, mqtt_rx) = watch::channel(false);
-    let metrics = Arc::new(Mutex::new(Metrics::default()));
     let state = AppState {
         status: status_rx,
         mqtt_connected: mqtt_rx,
         clock: clock.clone(),
-        metrics: metrics.clone(),
         events,
         history,
         site: Arc::new(site(&config)),
@@ -286,7 +284,6 @@ async fn serve(
         charger: charger_tx,
         store_tx,
         status_tx,
-        metrics,
     };
 
     let mut ticker = tokio::time::interval(tick);
@@ -425,16 +422,11 @@ struct Sink {
     charger: Option<mpsc::Sender<ChargerWrite>>,
     store_tx: std::sync::mpsc::Sender<Vec<Output>>,
     status_tx: watch::Sender<Option<Arc<Status>>>,
-    metrics: Arc<Mutex<Metrics>>,
 }
 
 impl Sink {
     async fn emit(&mut self, outputs: Vec<Output>) {
         for o in &outputs {
-            self.metrics
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .record(o);
             log(o);
             if let Output::PublishStatus(s) = o {
                 self.status_tx

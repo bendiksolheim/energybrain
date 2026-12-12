@@ -153,7 +153,7 @@ pub enum Output {
         /// The write, or `None` once released.
         write: Option<ChargerWriteRecord>,
     },
-    /// Publish the current status (MQTT, HTTP, metrics).
+    /// Publish the current status (MQTT, HTTP).
     PublishStatus(Box<Status>),
     /// Store an hour's energy (upsert).
     PersistHour(HourEnergy),

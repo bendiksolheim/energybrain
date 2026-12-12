@@ -1,22 +1,20 @@
-//! HTTP: `/healthz`, `/metrics`, `/api/state`, `/api/events` and the live status stream
+//! HTTP: `/healthz`, `/api/state`, `/api/events` and the live status stream
 //! `/api/stream`. The web app (`energybrain-web`) adds its pages and server functions on top.
 
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::unwrap_used, clippy::missing_panics_doc)]
 pub mod fixtures;
-mod metrics;
 
 use energybrain_house::House;
 pub use energybrain_view::house::Upload;
 use energybrain_view::house::{PlanCheck, PlanEditor, PlanView, check_plan, plan_view};
 use std::convert::Infallible;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -40,7 +38,6 @@ pub use energybrain_view::history::{
 };
 use energybrain_view::month::MonthPage;
 use energybrain_view::shed::ShedTime;
-pub use metrics::Metrics;
 
 /// Looks up stored events (JSON), newest first: `(since, limit)`.
 pub type EventQuery =
@@ -67,8 +64,6 @@ pub struct AppState {
     pub mqtt_connected: watch::Receiver<bool>,
     /// Time source.
     pub clock: Arc<dyn Clock>,
-    /// Counters and the Prometheus renderer.
-    pub metrics: Arc<Mutex<Metrics>>,
     /// Stored-event lookup (runs on a blocking thread).
     pub events: EventQuery,
     /// History lookup for the day and month views (runs on a blocking thread).
@@ -123,7 +118,6 @@ pub fn house_plan(state: &AppState) -> Option<PlanView> {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
-        .route("/metrics", get(metrics))
         .route("/api/state", get(api_state))
         .route("/api/stream", get(api_stream))
         .route("/api/events", get(api_events))
@@ -174,17 +168,6 @@ async fn healthz(State(st): State<AppState>) -> Response {
         )
             .into_response()
     }
-}
-
-async fn metrics(State(st): State<AppState>) -> Response {
-    let status = st.status.borrow().clone();
-    let connected = *st.mqtt_connected.borrow();
-    let text = st
-        .metrics
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .render(status.as_deref(), connected);
-    ([(CONTENT_TYPE, "text/plain; version=0.0.4")], text).into_response()
 }
 
 async fn api_state(State(st): State<AppState>) -> Response {
@@ -346,12 +329,14 @@ fn error(code: StatusCode, message: &str) -> Response {
 mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
+    use axum::http::header::CONTENT_TYPE;
     use energybrain_core::ids::DeviceId;
     use energybrain_core::time::HourStart;
     use tower::ServiceExt;
 
     use super::*;
-    use crate::metrics::tests::status;
+    use energybrain_core::io::fixtures::status;
+    use std::sync::Mutex;
 
     use crate::fixtures::{NOW, no_events, rig, rig_with};
 
@@ -528,21 +513,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metrics_are_prometheus_text() {
-        let r = rig(no_events());
-        r.status.send(Some(Arc::new(status()))).unwrap();
-        let res = router(r.state.clone())
-            .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(res.headers()[CONTENT_TYPE], "text/plain; version=0.0.4");
-        let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
-        let text = String::from_utf8(body.to_vec()).unwrap();
-        assert!(text.contains("energybrain_mqtt_connected 0\n"), "{text}");
-        assert!(text.contains("energybrain_hour_limit_kwh 4.7\n"), "{text}");
-    }
-
-    #[tokio::test]
     async fn events_are_paged_and_validated() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
@@ -586,18 +556,6 @@ mod tests {
         let (code, body) = get(&r.state, "/api/events").await;
         assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(body.contains("panicked"), "{body}");
-    }
-
-    #[tokio::test]
-    async fn metrics_survive_a_poisoned_lock() {
-        let r = rig(no_events());
-        let m = r.state.metrics.clone();
-        let _ = std::thread::spawn(move || {
-            let _g = m.lock().unwrap();
-            panic!("poison");
-        })
-        .join();
-        assert_eq!(get(&r.state, "/metrics").await.0, StatusCode::OK);
     }
 
     type Calls = Arc<Mutex<Vec<(Timestamp, Timestamp, Detail)>>>;
