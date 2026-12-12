@@ -1,13 +1,21 @@
-//! Combines one floor's proposals into a decision.
+//! Combines one thermostat's proposals into a decision.
 //!
-//! `Base` (required; without it the floor is left alone) → plus the sum of `Adjust` → at most
-//! the lowest `Cap` → replaced by `Override` → clamped to `[min_setpoint, max_setpoint]`.
+//! `Base` (required; without it the thermostat is left alone) → plus the sum of `Adjust` → at
+//! most the lowest `Cap` → replaced by `Override` → clamped to `[min_setpoint, max_setpoint]`.
 
-use crate::floor::FloorConfig;
 use crate::policy::{Proposal, ProposalKind, Reason};
 use crate::units::{Celsius, CelsiusDelta};
 
-/// The setpoint a floor should have, and why.
+/// The setpoints a thermostat may be given: its `[min_setpoint, max_setpoint]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SetpointRange {
+    /// Lowest setpoint ever written.
+    pub min: Celsius,
+    /// Highest setpoint ever written.
+    pub max: Celsius,
+}
+
+/// The setpoint a thermostat should have, and why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decision {
     /// Target setpoint.
@@ -16,9 +24,9 @@ pub struct Decision {
     pub reasons: Vec<Reason>,
 }
 
-/// Decides one floor's setpoint from the proposals addressed to it.
+/// Decides one thermostat's setpoint from the proposals addressed to it.
 pub fn arbitrate<'a>(
-    zone: &FloorConfig,
+    range: SetpointRange,
     proposals: impl IntoIterator<Item = &'a Proposal>,
 ) -> Option<Decision> {
     let mut base = None;
@@ -39,7 +47,7 @@ pub fn arbitrate<'a>(
     let capped = cap.map_or(wanted, |c| wanted.min(c));
     let value = over.unwrap_or(capped);
     Some(Decision {
-        value: value.clamp(zone.min_setpoint, zone.max_setpoint),
+        value: value.clamp(range.min, range.max),
         reasons,
     })
 }
@@ -49,7 +57,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::floor::tests::config;
     use crate::policy::PolicyName;
 
     fn p(kind: ProposalKind) -> Proposal {
@@ -67,16 +74,23 @@ mod tests {
         Celsius::new(v)
     }
 
+    fn range() -> SetpointRange {
+        SetpointRange {
+            min: c(5.0),
+            max: c(35.0),
+        }
+    }
+
     #[test]
     fn no_base_no_decision() {
-        let cfg = config("bathroom", 1);
-        assert_eq!(arbitrate(&cfg, &[p(ProposalKind::Cap(c(18.0)))]), None);
+        let cfg = range();
+        assert_eq!(arbitrate(cfg, &[p(ProposalKind::Cap(c(18.0)))]), None);
     }
 
     #[test]
     fn base_adjust_cap_override_clamp() {
-        let cfg = config("bathroom", 1);
-        let d = arbitrate(&cfg, &[p(ProposalKind::Base(c(22.0)))]).unwrap();
+        let cfg = range();
+        let d = arbitrate(cfg, &[p(ProposalKind::Base(c(22.0)))]).unwrap();
         assert_eq!(d.value, c(22.0));
         assert_eq!(d.reasons.len(), 1);
 
@@ -85,14 +99,14 @@ mod tests {
             p(ProposalKind::Adjust(CelsiusDelta::new(1.0))),
             p(ProposalKind::Adjust(CelsiusDelta::new(-0.5))),
         ];
-        assert_eq!(arbitrate(&cfg, &adjusted).unwrap().value, c(22.5));
+        assert_eq!(arbitrate(cfg, &adjusted).unwrap().value, c(22.5));
 
         let capped = [
             p(ProposalKind::Cap(c(20.0))),
             p(ProposalKind::Base(c(22.0))),
             p(ProposalKind::Cap(c(18.0))),
         ];
-        let d = arbitrate(&cfg, &capped).unwrap();
+        let d = arbitrate(cfg, &capped).unwrap();
         assert_eq!(d.value, c(18.0), "lowest cap wins");
         assert_eq!(d.reasons.len(), 3);
 
@@ -100,25 +114,25 @@ mod tests {
             p(ProposalKind::Base(c(22.0))),
             p(ProposalKind::Cap(c(25.0))),
         ];
-        assert_eq!(arbitrate(&cfg, &cap_above_base).unwrap().value, c(22.0));
+        assert_eq!(arbitrate(cfg, &cap_above_base).unwrap().value, c(22.0));
 
         let overridden = [
             p(ProposalKind::Base(c(22.0))),
             p(ProposalKind::Cap(c(18.0))),
             p(ProposalKind::Override(c(24.0))),
         ];
-        assert_eq!(arbitrate(&cfg, &overridden).unwrap().value, c(24.0));
+        assert_eq!(arbitrate(cfg, &overridden).unwrap().value, c(24.0));
 
         let too_hot = [
             p(ProposalKind::Base(c(22.0))),
             p(ProposalKind::Override(c(50.0))),
         ];
-        assert_eq!(arbitrate(&cfg, &too_hot).unwrap().value, c(35.0));
+        assert_eq!(arbitrate(cfg, &too_hot).unwrap().value, c(35.0));
         let too_cold = [
             p(ProposalKind::Base(c(22.0))),
             p(ProposalKind::Cap(c(-3.0))),
         ];
-        assert_eq!(arbitrate(&cfg, &too_cold).unwrap().value, c(5.0));
+        assert_eq!(arbitrate(cfg, &too_cold).unwrap().value, c(5.0));
     }
 
     fn kind() -> impl Strategy<Value = ProposalKind> {
@@ -133,10 +147,10 @@ mod tests {
     proptest! {
         #[test]
         fn decision_is_always_within_bounds(kinds in prop::collection::vec(kind(), 0..8)) {
-            let cfg = config("bathroom", 1);
+            let cfg = range();
             let proposals: Vec<_> = kinds.into_iter().map(p).collect();
-            if let Some(d) = arbitrate(&cfg, &proposals) {
-                prop_assert!(d.value >= cfg.min_setpoint && d.value <= cfg.max_setpoint);
+            if let Some(d) = arbitrate(cfg, &proposals) {
+                prop_assert!(d.value >= cfg.min && d.value <= cfg.max);
                 prop_assert_eq!(d.reasons.len(), proposals.len());
             }
         }

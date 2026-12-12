@@ -1,8 +1,8 @@
-//! Policies propose setpoints; the arbiter combines the proposals per floor.
+//! Policies propose setpoints; the arbiter combines the proposals per thermostat.
 //!
-//! The policies:
+//! A [`Thermostat`] is any device whose setpoint the policies decide. The policies:
 //! - [`UserSetpointBase`]: the base is whatever the user set.
-//! - [`PeakGuardCaps`]: caps for the floors the guard currently sheds (the shedding decision
+//! - [`PeakGuardCaps`]: caps for the thermostats the guard currently sheds (the shedding decision
 //!   itself lives in [`crate::guard`], which owns the guard's state).
 //! - [`ManualOverride`]: the user's value wins while an override is active.
 
@@ -11,8 +11,9 @@ use std::fmt;
 
 use jiff::Timestamp;
 
+use crate::arbiter::SetpointRange;
 use crate::device::Device;
-use crate::floor::Floor;
+use crate::floor::{Floor, Override};
 use crate::guard::GuardState;
 use crate::ids::DeviceId;
 use crate::units::{Celsius, CelsiusDelta};
@@ -68,10 +69,10 @@ pub enum ProposalKind {
     Override(Celsius),
 }
 
-/// One policy's wish for one floor.
+/// One policy's wish for one thermostat.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proposal {
-    /// Target floor.
+    /// Target thermostat.
     pub zone: DeviceId,
     /// What is proposed.
     pub kind: ProposalKind,
@@ -84,16 +85,71 @@ pub struct Proposal {
 pub struct Context<'a> {
     /// The current instant.
     pub now: Timestamp,
-    /// All devices (policies only look at the floors).
+    /// All devices (policies only look at the thermostats).
     pub devices: &'a BTreeMap<DeviceId, Device>,
     /// The guard's current shed set.
     pub guard: &'a GuardState,
 }
 
 impl<'a> Context<'a> {
-    /// The floors.
-    pub fn floors(&self) -> impl Iterator<Item = &'a Floor> {
-        self.devices.values().filter_map(Device::as_floor)
+    /// The thermostats, in id order.
+    pub fn thermostats(&self) -> impl Iterator<Item = Thermostat<'a>> {
+        self.devices.values().filter_map(Thermostat::of)
+    }
+}
+
+/// A device whose setpoint the policies decide.
+#[derive(Debug, Clone, Copy)]
+pub enum Thermostat<'a> {
+    /// A floor.
+    Floor(&'a Floor),
+}
+
+impl<'a> Thermostat<'a> {
+    /// The device's thermostat, if it has one.
+    pub fn of(device: &'a Device) -> Option<Self> {
+        match device {
+            Device::Floor(f) => Some(Self::Floor(f)),
+            Device::Charger(_) | Device::Monitor(_) => None,
+        }
+    }
+
+    /// The device id.
+    pub fn id(self) -> &'a DeviceId {
+        match self {
+            Self::Floor(f) => f.id(),
+        }
+    }
+
+    /// The setpoint the user wants, if known.
+    pub fn base(self) -> Option<Celsius> {
+        match self {
+            Self::Floor(f) => f.base,
+        }
+    }
+
+    /// The setpoint while shed, if the base is known.
+    pub fn shed_cap(self) -> Option<Celsius> {
+        match self {
+            Self::Floor(f) => f.shed_cap(),
+        }
+    }
+
+    /// The user's override in force at `now`, if any.
+    pub fn active_override(self, now: Timestamp) -> Option<Override> {
+        match self {
+            Self::Floor(f) => f.active_override(now),
+        }
+    }
+
+    /// The setpoints that may be written.
+    pub fn range(self) -> SetpointRange {
+        match self {
+            Self::Floor(f) => SetpointRange {
+                min: f.config.min_setpoint,
+                max: f.config.max_setpoint,
+            },
+        }
     }
 }
 
@@ -115,9 +171,9 @@ impl Policy for UserSetpointBase {
     }
 
     fn propose(&self, ctx: &Context<'_>) -> Vec<Proposal> {
-        ctx.floors()
+        ctx.thermostats()
             .filter_map(|z| {
-                let base = z.base?;
+                let base = z.base()?;
                 Some(Proposal {
                     zone: z.id().clone(),
                     kind: ProposalKind::Base(base),
@@ -131,7 +187,7 @@ impl Policy for UserSetpointBase {
     }
 }
 
-/// Caps for the floors the guard currently sheds.
+/// Caps for the thermostats the guard currently sheds.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PeakGuardCaps;
 
@@ -144,9 +200,8 @@ impl Policy for PeakGuardCaps {
         ctx.guard
             .shed
             .iter()
-            .filter(|s| s.hold.floor().is_some())
             .filter_map(|s| {
-                let cap = ctx.devices.get(&s.device)?.as_floor()?.shed_cap()?;
+                let cap = Thermostat::of(ctx.devices.get(&s.device)?)?.shed_cap()?;
                 Some(Proposal {
                     zone: s.device.clone(),
                     kind: ProposalKind::Cap(cap),
@@ -170,7 +225,7 @@ impl Policy for ManualOverride {
     }
 
     fn propose(&self, ctx: &Context<'_>) -> Vec<Proposal> {
-        ctx.floors()
+        ctx.thermostats()
             .filter_map(|z| {
                 let o = z.active_override(ctx.now)?;
                 Some(Proposal {
@@ -189,7 +244,6 @@ impl Policy for ManualOverride {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::floor::Override;
     use crate::floor::tests::{config, ts};
     use crate::guard::Shed;
     use crate::units::Kw;
@@ -272,7 +326,7 @@ mod tests {
         assert_eq!(
             p.len(),
             1,
-            "basement has no base, 'gone' is unknown, 'car' is no floor"
+            "basement has no base, 'gone' is unknown, 'car' is no thermostat"
         );
         assert_eq!(p[0].kind, ProposalKind::Cap(Celsius::new(22.5)));
         assert!(p[0].reason.detail.starts_with("shed to 22.5 °C: projected"));

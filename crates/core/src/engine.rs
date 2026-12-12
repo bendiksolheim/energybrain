@@ -464,10 +464,10 @@ impl Engine {
             guard: &self.guard,
         };
         let proposals: Vec<Proposal> = self.policies.iter().flat_map(|p| p.propose(&ctx)).collect();
-        ctx.floors()
-            .filter_map(|z| {
-                let mine = proposals.iter().filter(|p| &p.zone == z.id());
-                arbitrate(&z.config, mine).map(|d| (z.id().clone(), d))
+        ctx.thermostats()
+            .filter_map(|t| {
+                let mine = proposals.iter().filter(|p| &p.zone == t.id());
+                arbitrate(t.range(), mine).map(|d| (t.id().clone(), d))
             })
             .collect()
     }
