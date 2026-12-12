@@ -1022,7 +1022,7 @@ fn validate_tariff(tiers: &[RawTier]) -> Result<CapacityTariff, ConfigError> {
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = include_str!("../../../config/example.toml");
+    const EXAMPLE: &str = include_str!("../../../docs/config.example.toml");
 
     fn no_env(_: &str) -> Option<String> {
         None
@@ -1190,7 +1190,7 @@ mod tests {
             })
         );
         let house =
-            energybrain_house::parse(include_str!("../../../config/house.example.toml")).unwrap();
+            energybrain_house::parse(include_str!("../../../docs/house.example.toml")).unwrap();
         assert_eq!(
             house.warnings(&charger.placements),
             Vec::<energybrain_house::Warning>::new()

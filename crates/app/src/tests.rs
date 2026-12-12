@@ -625,7 +625,7 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     let ev = energybrain_config::parse(
         &format!(
             "{}\n[[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\n[device.easee]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\napi_url = \"{easee_url}\"\n",
-            std::fs::read_to_string(env!("CARGO_MANIFEST_DIR").to_owned() + "/../../config/example.toml").unwrap()
+            std::fs::read_to_string(env!("CARGO_MANIFEST_DIR").to_owned() + "/../../docs/config.example.toml").unwrap()
         ),
         &|_| None,
     )
@@ -712,7 +712,7 @@ fn the_stored_house_plan_is_used_only_if_it_parses() {
     assert_eq!(stored_house(store.latest_plan()), None);
     store.save_plan(ts(NOW), "[[storey]]").unwrap();
     assert_eq!(stored_house(store.latest_plan()), None);
-    let example = include_str!("../../../config/house.example.toml");
+    let example = include_str!("../../../docs/house.example.toml");
     store.save_plan(ts(NOW), example).unwrap();
     let house = stored_house(store.latest_plan()).unwrap();
     assert_eq!(house, energybrain_house::parse(example).unwrap());

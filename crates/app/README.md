@@ -14,7 +14,7 @@ HTTP (the API, the web app and MCP).
 
 | Variable | Effect |
 |---|---|
-| `ENERGYBRAIN_CONFIG` | Config file, if no path is given as the first argument (default `config/example.toml`) |
+| `ENERGYBRAIN_CONFIG` | Config file, if no path is given as the first argument. One of the two is required |
 | `ENERGYBRAIN_SITE_ROOT` | The web app's built site (default `target/site`; `/site` in the image) |
 | `ENERGYBRAIN_LOG_FORMAT=json` | JSON logs (the image's default) |
 | `RUST_LOG` | Log filter (default `info`) |

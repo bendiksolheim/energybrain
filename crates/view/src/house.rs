@@ -508,7 +508,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::history::fixtures;
 
-    const EXAMPLE: &str = include_str!("../../../config/house.example.toml");
+    const EXAMPLE: &str = include_str!("../../../docs/house.example.toml");
 
     pub(crate) fn example_plan() -> PlanView {
         plan()

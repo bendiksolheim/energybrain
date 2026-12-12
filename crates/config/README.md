@@ -4,19 +4,19 @@ Turns the TOML file into a validated, typed `Config`: the engine's `EngineConfig
 topics (`TopicConfig`), the Easee link, HTTP, store settings and device placements in the
 house plan.
 
-**[`config/example.toml`](../../config/example.toml) is the reference for every key**, with
-its default and meaning. It describes this house, without credentials. This README covers
-only the rules the file follows.
+**[`docs/config.example.toml`](../../docs/config.example.toml) is the reference for every
+key**, with its default and meaning. It describes this house, without credentials. This
+README covers only the rules the file follows.
 
 ## Loading
 
-- **The file path** comes from the first command-line argument or `ENERGYBRAIN_CONFIG`.
+- **The file path** comes from the first command-line argument or `ENERGYBRAIN_CONFIG`;
+  there is no default. The example is a reference to copy from, never a config to run.
 - **`parse(text, env)`** is pure: environment variables are passed in as a lookup function,
   which keeps tests hermetic. `load(path, env)` adds reading the file.
 - **Credentials:** `ENERGYBRAIN_MQTT_USERNAME`/`_PASSWORD` and
   `ENERGYBRAIN_EASEE_USERNAME`/`_PASSWORD` override the file. Real credentials only ever go
-  in a gitignored file: every `config/*.toml` except `example.toml` and
-  `house.example.toml` is ignored.
+  in a gitignored file, such as `config.toml` in the repository root for `just run`.
 
 ## Devices
 

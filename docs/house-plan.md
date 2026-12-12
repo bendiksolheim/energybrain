@@ -45,7 +45,7 @@ the file and upload it again.
 
 ## Format
 
-`skills/house-plan/reference/format.md`; example: `config/house.example.toml`. The skill's
+`skills/house-plan/reference/format.md`; example: `docs/house.example.toml`. The skill's
 checker (`skills/house-plan/scripts/check_plan.py`) applies the same rules as energybrain's
 `energybrain-house` crate. Change both together, and the reference with them (a test parses
 its example).

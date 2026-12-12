@@ -12,8 +12,8 @@
     dependencies, releases
   - [house-plan.md](docs/house-plan.md)
   - [architecture/](docs/architecture/README.md)
-- [`config/example.toml`](config/example.toml): every config key, and this house's devices,
-  topics and tariff.
+- [`docs/config.example.toml`](docs/config.example.toml): every config key, and this house's
+  devices, topics and tariff.
 - [ROADMAP.md](ROADMAP.md): what isn't built, and assumptions not yet verified.
 
 Read the READMEs of the crates a task touches before changing them.
@@ -55,7 +55,7 @@ Read the READMEs of the crates a task touches before changing them.
 ## Documentation rules
 
 - **A change updates the docs that describe it in the same commit:** the crate README, module
-  docs, `config/example.toml`, a guide, the architecture diagrams.
+  docs, `docs/config.example.toml`, a guide, the architecture diagrams.
 - **Architecture diagrams.** When crates, `Input`/`Output` kinds, the engine pipeline or
   external systems change, update `system.d2`/`engine.d2`, run `just arch`, and commit the
   `.d2` and `.svg` files together.
@@ -63,8 +63,8 @@ Read the READMEs of the crates a task touches before changing them.
   milestone ids, no links to plans. Git history keeps the past.
 - **The "why" sits next to the "what"**, in the README of the crate it concerns. A reason
   that spans crates goes in `docs/development.md`.
-- **One home per fact.** Defaults live in `config/example.toml`. Elsewhere, name the key and
-  link to the fact rather than copying it.
+- **One home per fact.** Defaults live in `docs/config.example.toml`. Elsewhere, name the key
+  and link to the fact rather than copying it.
 - **Be exact.** Check every claim against the code, and leave out anything that isn't needed.
 
 ## Workflow
@@ -74,6 +74,6 @@ Read the READMEs of the crates a task touches before changing them.
 - **Commit** each green step with a descriptive message.
 - **Unknown facts about the house** (topics, payloads, hardware behaviour): ask the user,
   then record the answer where it belongs. Device facts go in the README of the crate that
-  talks to the device; this house's values go in `config/example.toml`.
+  talks to the device; this house's values go in `docs/config.example.toml`.
 - **The dev machine also runs the production stack** (7 GB RAM). Cap build jobs, and never
   touch the production containers.

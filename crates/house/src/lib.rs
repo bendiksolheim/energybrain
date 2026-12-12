@@ -471,7 +471,7 @@ impl RawRoom {
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = include_str!("../../../config/house.example.toml");
+    const EXAMPLE: &str = include_str!("../../../docs/house.example.toml");
 
     fn err(text: &str) -> String {
         parse(text).unwrap_err().to_string()

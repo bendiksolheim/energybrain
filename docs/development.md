@@ -12,7 +12,7 @@ show how they fit.
 | `just test` | `cargo test --workspace --all-features` |
 | `just cov` / `just cov-html` | The coverage gate / an HTML report in `target/llvm-cov/html` |
 | `just site` | `cargo leptos build`: the server binary and the web app's bundle in `target/site` |
-| `just run [config]` | `just site`, then energybrain with `config/example.toml` (this connects to the real broker) |
+| `just run [config]` | `just site`, then energybrain with `config.toml` in the repository root (gitignored; copy it from [`config.example.toml`](config.example.toml)). This connects to the real broker |
 | `just arch` | Render the architecture diagrams and show them ([architecture](architecture/README.md)) |
 | `just icons` | Render the web app's icon PNGs from `crates/web/public/icon.svg` |
 | `just skill` | Zip the house-plan skill to `target/skill/house-plan.zip` ([house-plan.md](house-plan.md)) |

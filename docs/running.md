@@ -29,7 +29,7 @@ curl -fsSLo compose.yml \
 
 # 2. The configuration: start from the example and edit it for your house
 curl -fsSLo energybrain.toml \
-  https://raw.githubusercontent.com/bendiksolheim/energybrain/main/config/example.toml
+  https://raw.githubusercontent.com/bendiksolheim/energybrain/main/docs/config.example.toml
 
 # 3. The credentials (kept out of the config file)
 cat > .env <<'ENV'
@@ -50,7 +50,7 @@ The config must keep the container paths the compose file expects:
 - `[http] listen = "0.0.0.0:8080"`. With `127.0.0.1` the published port can't reach it.
 - `[store] path = "/data/energybrain.db"`, so the database ends up on the volume.
 
-Every key is described in [`config/example.toml`](../config/example.toml). Unknown keys and
+Every key is described in [`config.example.toml`](config.example.toml). Unknown keys and
 bad values stop startup with the key named in the log, so `docker compose logs` is the first
 place to look if the container keeps restarting.
 

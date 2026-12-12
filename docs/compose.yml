@@ -1,7 +1,7 @@
 # energybrain from the published Docker Hub image. See docs/running.md.
 #
 # Next to this file you need:
-#   energybrain.toml  your configuration (start from config/example.toml)
+#   energybrain.toml  your configuration (start from docs/config.example.toml)
 #   .env              ENERGYBRAIN_MQTT_USERNAME=… and ENERGYBRAIN_MQTT_PASSWORD=…
 #
 # A first start is in observe mode: it computes and reports, but writes nothing until the

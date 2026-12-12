@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args()
         .nth(1)
         .or_else(|| std::env::var("ENERGYBRAIN_CONFIG").ok())
-        .unwrap_or_else(|| "config/example.toml".to_owned());
+        .ok_or("no config file: pass its path as the first argument or set ENERGYBRAIN_CONFIG")?;
     let config = energybrain_config::load(path.as_ref(), &|k| std::env::var(k).ok())?;
     let mut store =
         SqliteStore::open(&config.store_path)?.with_sample_retention(config.sample_retention);

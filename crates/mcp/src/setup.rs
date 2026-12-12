@@ -209,7 +209,7 @@ fn minutes(d: SignedDuration) -> f64 {
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = include_str!("../../../config/example.toml");
+    const EXAMPLE: &str = include_str!("../../../docs/config.example.toml");
 
     fn example() -> Config {
         let monitor = format!(

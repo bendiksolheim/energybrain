@@ -91,7 +91,7 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn example() -> House {
-        energybrain_house::parse(include_str!("../../../config/house.example.toml")).unwrap()
+        energybrain_house::parse(include_str!("../../../docs/house.example.toml")).unwrap()
     }
 
     #[test]

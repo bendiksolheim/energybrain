@@ -354,7 +354,7 @@ mod tests {
         (code, String::from_utf8(body.to_vec()).unwrap())
     }
 
-    const EXAMPLE_HOUSE: &str = include_str!("../../../config/house.example.toml");
+    const EXAMPLE_HOUSE: &str = include_str!("../../../docs/house.example.toml");
 
     #[tokio::test]
     async fn plans_are_checked_saved_and_drawn() {
@@ -407,7 +407,7 @@ mod tests {
         let state = rig(no_events()).state;
         assert_eq!(house_plan(&state), None);
         let house =
-            energybrain_house::parse(include_str!("../../../config/house.example.toml")).unwrap();
+            energybrain_house::parse(include_str!("../../../docs/house.example.toml")).unwrap();
         state.house.send_replace(Some(Arc::new(house)));
         let plan = house_plan(&state).unwrap();
         assert_eq!(plan.storeys.len(), 3);

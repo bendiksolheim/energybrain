@@ -217,7 +217,7 @@ pub struct ChargerConfig {
 
 impl Default for ChargerConfig {
     /// A charger called `car`, first in the shed order: one phase on a 230 V IT net, an
-    /// Easee's 6–32 A range, and the timings documented in `config/example.toml`.
+    /// Easee's 6–32 A range, and the timings documented in `docs/config.example.toml`.
     fn default() -> Self {
         // `car` is a valid id (lower-case letters only).
         #[allow(clippy::expect_used)]

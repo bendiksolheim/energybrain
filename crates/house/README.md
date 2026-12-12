@@ -5,7 +5,7 @@ pure (no I/O); it depends on core, `serde` and `toml`.
 
 - **The format** is specified in
   [`skills/house-plan/reference/format.md`](../../skills/house-plan/reference/format.md), with
-  [`config/house.example.toml`](../../config/house.example.toml) as an example. A test here
+  [`docs/house.example.toml`](../../docs/house.example.toml) as an example. A test here
   parses the reference's example.
 - **How a plan is made and uploaded** is in [docs/house-plan.md](../../docs/house-plan.md).
 - **The plan lives in the database** (`house_plans`). The repository holds only the made-up

@@ -262,7 +262,7 @@ pub(crate) mod tests {
     use super::*;
 
     fn example_setup() -> Setup {
-        let text = include_str!("../../../config/example.toml");
+        let text = include_str!("../../../docs/config.example.toml");
         setup(&energybrain_config::parse(text, &|_| None).unwrap())
     }
 

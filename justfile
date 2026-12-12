@@ -33,18 +33,18 @@ cov:
 cov-html:
     cargo llvm-cov --workspace --all-features --ignore-filename-regex '(^|/)main\.rs$|(^|/)crates/web/' --html
 
-run config="config/example.toml": site
+run config="config.toml": site
     cargo run -p energybrain -- {{config}}
 
 docker:
     docker build -f deploy/Dockerfile -t energybrain .
 
 # The house-plan skill for the Claude app as target/skill/house-plan.zip: upload it
-# under Settings → Capabilities → Skills. The example house is copied in from config/.
+# under Settings → Capabilities → Skills. The example house is copied in from docs/.
 skill:
     rm -rf target/skill && mkdir -p target/skill/house-plan/examples
     cp -r skills/house-plan/. target/skill/house-plan/
-    cp config/house.example.toml target/skill/house-plan/examples/
+    cp docs/house.example.toml target/skill/house-plan/examples/
     find target/skill -name __pycache__ -prune -exec rm -rf {} +
     cd target/skill && python3 -c "import shutil; shutil.make_archive('house-plan', 'zip', '.', 'house-plan')"
     @echo "target/skill/house-plan.zip"

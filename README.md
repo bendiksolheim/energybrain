@@ -54,8 +54,8 @@ The full rules are in [energybrain-core](crates/core/README.md).
 docker compose up -d
 ```
 
-Then open `http://<server>:8080/`. Configuration: [`config/example.toml`](config/example.toml)
-describes every key.
+Then open `http://<server>:8080/`. Configuration:
+[`docs/config.example.toml`](docs/config.example.toml) describes every key.
 
 ## Documentation
 
