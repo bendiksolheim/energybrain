@@ -144,7 +144,7 @@ control topics.
   next floor in priority order is lowered instead.
 - **The car later in the order.** Give the `car` device `priority = 4` in `config/dev.toml`:
   bathroom and hallway are lowered before its current is touched, and when the hour has room
-  again the car comes back (step by step) before them (PLAN.md §11).
+  again the car comes back (step by step) before them.
 - **Tuning the guard.** Change `[guard]`'s margins or `restore_stagger_minutes`, or a floor's
   own `min_shed_minutes` or `settle_secs`, in `config/dev.toml` and run the same evening again. With the same `seed`, the house makes
   the same random choices (noise, appliance starts), so the evenings are comparable.

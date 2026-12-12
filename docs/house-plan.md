@@ -1,7 +1,7 @@
 # House plan
 
 The front page can show the house as a stack of storeys seen at an angle, with rooms tinted
-by their floor heating and the EV charger and other devices as icons (PLAN.md §12). One storey
+by their floor heating and the EV charger and other devices as icons. One storey
 is drawn solid and the others faded but still coloured; the arrows beside the plan switch
 storeys. The plan is a small file,
 `house.toml`. You don't write it by hand: the **house-plan skill** in the Claude app writes

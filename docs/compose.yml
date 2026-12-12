@@ -1,10 +1,10 @@
-# energybrain from the published Docker Hub image. See docs/docker.md.
+# energybrain from the published Docker Hub image. See docs/running.md.
 #
 # Next to this file you need:
 #   energybrain.toml  your configuration (start from config/example.toml)
 #   .env              ENERGYBRAIN_MQTT_USERNAME=… and ENERGYBRAIN_MQTT_PASSWORD=…
 #
-# It starts in observe mode: it computes and reports, but writes no setpoints until the
+# A first start is in observe mode: it computes and reports, but writes nothing until the
 # HomeKit switch (energybrain/active) or energybrain/mode/set turns it active.
 services:
   energybrain:
@@ -14,7 +14,7 @@ services:
     environment:
       ENERGYBRAIN_MQTT_USERNAME: ${ENERGYBRAIN_MQTT_USERNAME:?set in .env}
       ENERGYBRAIN_MQTT_PASSWORD: ${ENERGYBRAIN_MQTT_PASSWORD:?set in .env}
-      # Easee account, only needed with an ev_charger device (PLAN.md §9, §11).
+      # Easee account, only needed with an ev_charger device.
       ENERGYBRAIN_EASEE_USERNAME: ${ENERGYBRAIN_EASEE_USERNAME:-}
       ENERGYBRAIN_EASEE_PASSWORD: ${ENERGYBRAIN_EASEE_PASSWORD:-}
       RUST_LOG: info
@@ -25,9 +25,9 @@ services:
       # SQLite database: hourly energy, learned device state, mode and the event log.
       - energybrain-data:/data
     ports:
-      # /healthz, /api/state, /api/events, /metrics. Must match [http] listen in the config.
+      # The web app, the API and /mcp. Must match [http] listen in the config.
       - "8080:8080"
-    # SIGTERM restores any lowered floors before exiting; give it time.
+    # SIGTERM restores every lowered device before exiting; give it time.
     stop_grace_period: 15s
 
 volumes:

@@ -64,7 +64,7 @@ stale_after_secs = 120
 [tariff]
 # The grid company's capacity tiers: `to_kw` is each band's exclusive upper bound and `price`
 # its monthly cost in kr, and the last band has no `to_kw`. Bands are half-open, so an average
-# of exactly 5.0 kW falls in 5–10. These are Tensio TS 2026, see docs/tier-table.md.
+# of exactly 5.0 kW falls in 5–10. These are Tensio TS's 2026 tiers.
 tiers = [
   { to_kw = 2, price = 131 },
   { to_kw = 5, price = 233 },
@@ -244,7 +244,7 @@ energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 # min_current = 6
 # max_current = 32
 # Whether the guard may pause charging (0 A). Off until the car has been seen to resume
-# reliably after a pause (docs/easee.md); until then min_current is the floor.
+# reliably after a pause (crates/easee/README.md); until then min_current is the floor.
 # pause_allowed = false
 # Whether the guard may limit the charger at all (HomeKit can switch it at runtime).
 # shed_allowed = true
@@ -269,7 +269,7 @@ energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 # charging_threshold_kw = 0.5
 # Driver [device.easee]: Easee's cloud API.
 # [device.easee]
-# The charger's serial number, as listed by GET /api/chargers (see docs/easee.md).
+# The charger's serial number (the `id` Easee's GET /api/chargers lists).
 # serial = "EH000000"
 # Easee account. Prefer the environment variables ENERGYBRAIN_EASEE_USERNAME and
 # ENERGYBRAIN_EASEE_PASSWORD, which win over these keys, so the file holds no secrets.
