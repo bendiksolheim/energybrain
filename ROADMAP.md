@@ -1,0 +1,47 @@
+# Roadmap
+
+What isn't built, and where it would fit. Nothing here is designed yet: a feature is planned
+when it is picked up, and its documentation then goes where the code lands.
+
+## Devices
+
+New loads are new device **kinds** (each with one interface in core) or new **drivers** for
+an existing kind (one adapter each); see [energybrain-config](crates/config/README.md).
+
+| Idea | Fits as |
+|---|---|
+| Heat pump | A `heat_pump` kind with an IR-blaster driver (model unknown). It is write-only: no readings, no echo, no override detection, so power is estimated per state or learned from the meter's step after a command. The full state is resent periodically, like the Easee TTL refresh. Shedding it may cost more than it saves if the floors make up for it, so it likely sits late in the order or steps down a few degrees. The ladder must allow an estimated load and steps that can't be confirmed. |
+| Water heater | A `water_heater` kind: on/off, deferrable, with a daily energy need |
+| A floor on a plain relay | A new kind, rather than a driver that changes what `floor` means |
+| Easee through MQTT | A second `ev_charger` driver; core is unchanged |
+| More than one charger | Core has no limit; the app runs one Easee link |
+| Interleaved steps | E.g. car to 6 A → bathroom → pause the car, as steps with their own priorities. Today a device goes all the way down before the next one. |
+| EV departure target | "Full by 07:00", which limits how much the charger may be shed |
+
+## Policies
+
+Floor setpoints come from policies combined by the arbiter
+([energybrain-core](crates/core/README.md)), so these are new policies:
+
+| Idea | Fits as |
+|---|---|
+| Schedules and comfort profiles | A policy emitting `Base`, instead of the user's own setpoint |
+| Presence / away | A new input and a policy emitting a negative `Adjust` |
+| Night tariff shifting | The energy charge (Tensio TS 2026: 37.79 øre/kWh 06–22, 23.79 at night; holidays) in core's tariff, and a policy that pre-heats at night |
+| Weather compensation | A met.no adapter plus an outdoor sensor, and a policy emitting `Adjust` |
+| Norgespris 5 000 kWh monthly cap | Monthly energy is already in the store; a spot-price adapter and a policy above the cap |
+| Optimiser | A planner (`good_lp` + `microlp`) producing an hourly plan that a policy follows, still under the guard's caps |
+
+## Web app
+
+- Offline page or web push: both start with a service worker, which would be the first
+  hand-written JS.
+- Leptos 0.9, as a deliberate upgrade step like a toolchain bump.
+- Grafana: `/metrics` is kept for it, but no metrics stack runs.
+
+## Unverified assumptions
+
+- The capacity basis is hourly; this isn't confirmed with Tensio.
+- Whether the I-Pace resumes after a pause, which is why `pause_allowed` stays off.
+- How the Easee's dynamic current reads once the user clears a temporary limit
+  ([energybrain-easee](crates/easee/README.md)).
