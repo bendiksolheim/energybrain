@@ -1,4 +1,4 @@
-//! Devices: one list, each of a **kind** (PLAN.md §11).
+//! Devices: one list, each of a **kind**.
 //!
 //! A kind is what a device is and which lever it offers the guard: a [`Floor`] (setpoint),
 //! a [`Charger`] (TTL'd current limit), or none at all: a [`Monitor`] is only read. How a

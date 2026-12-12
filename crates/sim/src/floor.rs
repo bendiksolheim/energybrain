@@ -1,4 +1,4 @@
-//! One floor-heating zone: the slab's temperature and its Heatit Z-TRM3 thermostat.
+//! One heated floor: the slab's temperature and its Heatit Z-TRM3 thermostat.
 //!
 //! The slab is a single thermal mass: `capacity · dT/dt = heater − loss · (T − environment)`.
 //! The thermostat switches the heater on below `setpoint − 0.5 °C` and off above

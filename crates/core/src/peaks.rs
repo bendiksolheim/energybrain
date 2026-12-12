@@ -5,7 +5,7 @@
 //! free relaxation: once today already has an hour at some level, other hours today may
 //! reach that level too without changing the bill.
 //!
-//! Policy (deliberately simple, see the decision log): the limit is the target tier's upper
+//! Policy (deliberately simple, a user decision): the limit is the target tier's upper
 //! bound, raised to today's highest completed hour if that is higher, minus a safety margin.
 //! There is no month-end relaxation and no "tier already lost" mode.
 

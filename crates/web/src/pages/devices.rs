@@ -1,4 +1,4 @@
-//! The device list (`/devices`, PLAN.md §13): every device, live, grouped by kind, and how long
+//! The device list (`/devices`): every device, live, grouped by kind, and how long
 //! each floor was shed lately (§15).
 
 use energybrain_view::shed::{FloorShed, ShedTime};

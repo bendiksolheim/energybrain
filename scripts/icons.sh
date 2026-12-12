@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Renders the app icon's PNGs (PLAN.md §14) from crates/web/public/icon.svg with headless
+# Renders the app icon's PNGs from crates/web/public/icon.svg with headless
 # Chromium in a container (no image tools needed on the host). Commit the PNGs with the SVG.
 set -euo pipefail
 cd "$(dirname "$0")/.."

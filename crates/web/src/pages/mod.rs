@@ -20,7 +20,7 @@ pub use month::MonthPage;
 
 /// Bumps `tick` every minute while `live()` holds (today, this month), so a page whose
 /// resource depends on `tick` refetches and keeps filling in; also, while `live()` holds, when
-/// the page comes back to the foreground (an installed app resuming, PLAN.md §14).
+/// the page comes back to the foreground (an installed app resuming).
 pub fn refresh_every_minute(tick: RwSignal<u32>, live: impl Fn() -> bool + Copy + 'static) {
     let bump = move || {
         if live() {

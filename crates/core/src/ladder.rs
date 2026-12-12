@@ -1,4 +1,4 @@
-//! The ladder: the one view the guard has of a sheddable device (PLAN.md §11).
+//! The ladder: the one view the guard has of a sheddable device.
 //!
 //! Every sheddable kind offers the same few answers: why it must be let go (if it must),
 //! its credit while held, what it saved that the meter never saw, what going down its ladder

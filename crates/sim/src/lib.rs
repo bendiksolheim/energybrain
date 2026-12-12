@@ -1,7 +1,7 @@
 //! A simulated house for running energybrain on a laptop: a Kaifa HAN meter behind a Tibber
 //! Pulse, a Heatit Z-TRM3 per floor, background load, a heat pump, appliances and an EV
 //! charger. Everything goes over MQTT in the real devices' formats, so energybrain runs
-//! unchanged against it. See PLAN.md §7.
+//! unchanged against it.
 
 pub mod config;
 pub mod driver;

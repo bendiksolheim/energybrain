@@ -77,7 +77,7 @@ pub struct AppState {
     pub site: Arc<Site>,
     /// A status older than this means the engine loop has stalled.
     pub max_status_age: SignedDuration,
-    /// The house plan, if one has been uploaded and parses (PLAN.md §12). Saving a plan
+    /// The house plan, if one has been uploaded and parses. Saving a plan
     /// replaces it.
     pub house: Arc<watch::Sender<Option<Arc<House>>>>,
     /// Where uploads are stored.

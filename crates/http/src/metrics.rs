@@ -1,7 +1,7 @@
 //! Prometheus text exposition, rendered from the latest status plus write counters.
 //!
-//! Metric names are fixed by PLAN.md so a dashboard can be built against them later; per-device
-//! metrics carry a `device` label (PLAN.md §11).
+//! Metric names are stable, so a dashboard can be built against them; per-device metrics carry
+//! a `device` label. The list is in the crate's README.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -142,7 +142,7 @@ impl Metrics {
 }
 
 impl Metrics {
-    /// The EV charger's metrics (PLAN.md §9). The limit is only present while limited
+    /// The EV charger's metrics. The limit is only present while limited
     /// (0 = paused).
     fn charger(&self, out: &mut Text, c: &ChargerStatus) {
         out.gauge(

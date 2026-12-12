@@ -93,6 +93,8 @@ outputs.
 **Chargers**
 - **Readings** come from cloud polls tens of seconds old. The HAN meter stays the truth
   for the projection; a reading only tells the guard what the car draws and is offered.
+- **Hourly energy** comes from the session energy (`energy::SessionCounter`): a drop starts
+  a new session counted from 0, and energy across an hour boundary is split by time.
 - **Every write has a time to live** and is refreshed while it applies, so a stopped
   energybrain hands the charger back to its own settings. To release, we write `max_current`
   with a one-minute TTL: we can't delete a limit, and the lowest limit wins.

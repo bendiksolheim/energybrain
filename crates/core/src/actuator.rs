@@ -22,7 +22,7 @@ pub enum Actuation {
     WouldWrite(Celsius),
 }
 
-/// Decides whether to write `target` to `zone` at `now`, with the floor's own deadband and
+/// Decides whether to write `target` to the floor `zone` at `now`, with the floor's own deadband and
 /// minimum interval. `restore` marks a write back towards the base, which is never
 /// rate-limited.
 pub fn actuate(

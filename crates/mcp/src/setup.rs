@@ -1,4 +1,4 @@
-//! The `setup` tool: what the configuration says, for an LLM to reason about (PLAN.md §16).
+//! The `setup` tool: what the configuration says, for an LLM to reason about.
 //! Numbers carry their unit in the key; durations are minutes.
 
 use energybrain_config::Config;

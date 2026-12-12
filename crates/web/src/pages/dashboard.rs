@@ -1,4 +1,4 @@
-//! The dashboard (`/`, PLAN.md §13): the headline, the house plan with its callouts, and two
+//! The dashboard (`/`): the headline, the house plan with its callouts, and two
 //! cards: this hour and the month. Everything is live from the shared status.
 
 use energybrain_view::status::StatusBar;
@@ -19,7 +19,7 @@ pub fn DashboardPage() -> impl IntoView {
     let plan = Resource::new(move || version.map(|v| v.get()), |_| load_plan());
     // The storey picked with the plan's arrows outlives the plan's redraws.
     let choice: StoreyChoice = RwSignal::new(None);
-    // "305 of 312 hours within 5 kWh" for the month card (PLAN.md §15).
+    // "305 of 312 hours within 5 kWh" for the month card.
     let tick = RwSignal::new(0_u32);
     let month = Resource::new(move || tick.get(), |_| load_month(None));
     refresh_every_minute(tick, || true);

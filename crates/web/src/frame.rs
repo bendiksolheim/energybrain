@@ -1,4 +1,4 @@
-//! The frame around every page (PLAN.md §13): the brand, the page nav (pills at the top on
+//! The frame around every page: the brand, the page nav (pills at the top on
 //! wide screens, a tab bar along the bottom on phones) and, away from the dashboard, a tiny
 //! live pill (mode · power · a status dot).
 

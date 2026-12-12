@@ -1,4 +1,4 @@
-//! Shed time per floor (PLAN.md §15): how long the guard held each floor below its base in
+//! Shed time per floor: how long the guard held each floor below its base in
 //! Active mode, per local day, so the user can see how much a heater was denied its chance to
 //! work. Read from the per-minute samples, so it reaches back as far as they are kept.
 

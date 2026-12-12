@@ -220,7 +220,7 @@ fn worst(a: Tone, b: Tone) -> Tone {
 
 fn guard_tile(guard: GuardStatus) -> Tile {
     let tone = match guard {
-        // Shedding is the guard doing its job (PLAN.md §15).
+        // Shedding is the guard doing its job.
         GuardStatus::Idle | GuardStatus::Disabled | GuardStatus::Shedding => Tone::Normal,
         GuardStatus::LimitUnreachable | GuardStatus::MeterStale => Tone::Alert,
     };

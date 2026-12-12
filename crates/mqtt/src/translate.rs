@@ -225,7 +225,7 @@ impl Translator {
                 .into_iter()
                 .collect(),
             Output::PublishStatus(status) => self.status(status),
-            // Charger writes go to Easee, not MQTT (PLAN.md §9).
+            // Charger writes go to Easee, not MQTT.
             Output::WouldWriteSetpoint { .. }
             | Output::WriteCharger { .. }
             | Output::WouldWriteCharger { .. }

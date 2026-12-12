@@ -1,4 +1,4 @@
-//! The house plan editor (`/house/edit`, PLAN.md §12): choose the `house.toml` the house-plan
+//! The house plan editor (`/house/edit`): choose the `house.toml` the house-plan
 //! skill made, see what is wrong with it and how it will look, then save it. Checking and
 //! saving happen on the server (`energybrain_http::check_plan_text` / `save_plan`).
 

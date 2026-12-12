@@ -1,6 +1,6 @@
 //! TOML configuration → validated, typed configuration.
 //!
-//! Devices are one `[[device]]` list (PLAN.md §11): each has a `kind` (what it is: its keys
+//! Devices are one `[[device]]` list: each has a `kind` (what it is: its keys
 //! sit on the device) and a driver (how it is reached: its keys sit in a sub-table named
 //! after the driver, e.g. `[device.zwave_thermostat]`). Unknown keys, a driver that doesn't
 //! fit the kind and a misplaced key are parse errors naming the key.
@@ -101,7 +101,7 @@ impl fmt::Debug for MqttConfig {
     }
 }
 
-/// How to reach the EV charger through Easee's cloud API (PLAN.md §9).
+/// How to reach the EV charger through Easee's cloud API.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EaseeConfig {
     /// The charger's device id.
@@ -181,8 +181,7 @@ pub struct Config {
     pub topics: TopicConfig,
     /// HTTP listen address.
     pub http_listen: SocketAddr,
-    /// `Host` names (or `host:port`) the MCP endpoint answers to; empty means any
-    /// (PLAN.md §16).
+    /// `Host` names (or `host:port`) the MCP endpoint answers to; empty means any.
     pub mcp_allowed_hosts: Vec<String>,
     /// SQLite database file.
     pub store_path: PathBuf,

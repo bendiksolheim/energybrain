@@ -1,6 +1,6 @@
 [package]
 name = "energybrain-http"
-description = "HTTP: /healthz, /metrics, /api/*, and the history page."
+description = "HTTP: /healthz, /metrics, /api/*, and the loaders behind the web app."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

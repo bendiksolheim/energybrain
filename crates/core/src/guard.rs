@@ -492,7 +492,7 @@ mod tests {
         }
     }
 
-    /// Zones heating at `kw` each, with a base of 22 °C.
+    /// Floors heating at `kw` each, with a base of 22 °C.
     fn zones(spec: &[(&str, u8, f64)]) -> BTreeMap<DeviceId, Device> {
         spec.iter()
             .map(|&(id, prio, kw)| {
@@ -860,7 +860,7 @@ mod tests {
     }
 
     proptest! {
-        /// Zones that may not be shed are never in the shed set, whatever the load does.
+        /// Floors that may not be shed are never in the shed set, whatever the load does.
         #[test]
         fn never_sheds_a_protected_zone(
             zones in prop::collection::vec((any::<bool>(), any::<bool>(), 0.0f64..3.0, 0u8..10), 1..6),

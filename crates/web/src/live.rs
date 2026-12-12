@@ -14,7 +14,7 @@ pub struct Live {
     rendered: Resource<Result<Option<StatusBar>, ServerFnError>>,
     /// The latest status pushed by the stream; wins over `rendered` once there is one.
     pushed: RwSignal<Option<StatusBar>>,
-    /// Counts the times the page came back to the foreground (PLAN.md §14): an installed app
+    /// Counts the times the page came back to the foreground: an installed app
     /// is suspended in the background, so pages refetch when this changes.
     resumed: RwSignal<u32>,
 }
@@ -54,7 +54,7 @@ impl Live {
 }
 
 /// Feeds every status from `/api/stream` into `pushed`. `EventSource` reconnects by itself
-/// after errors, but a suspended app (iOS, PLAN.md §14) can come back to a stream that looks
+/// after errors, but a suspended app (iOS) can come back to a stream that looks
 /// open and is dead: so the stream is closed while the page is hidden, reopened when it shows
 /// again (the server sends the current status first), and `resumed` is bumped.
 #[cfg(all(feature = "hydrate", target_arch = "wasm32"))]

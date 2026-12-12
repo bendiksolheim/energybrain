@@ -1,4 +1,4 @@
-//! One device's page (`/devices/<id>`, PLAN.md §13): its samples for a day and that day's
+//! One device's page (`/devices/<id>`): its samples for a day and that day's
 //! events about it. The live state comes from the status stream, not from here.
 
 use serde::{Deserialize, Serialize};

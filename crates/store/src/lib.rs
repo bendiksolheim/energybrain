@@ -8,7 +8,7 @@
 //! minute is recorded (see [`Sample`]), and samples older than the retention are pruned
 //! once an hour.
 //!
-//! Everything per device is keyed by its id (PLAN.md §11). The charger's data from before
+//! Everything per device is keyed by its id. The charger's data from before
 //! that had no id; [`SqliteStore::adopt_charger`] moves it to the configured charger.
 
 use std::path::Path;
@@ -119,7 +119,7 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (at, zone)
     ) WITHOUT ROWID;
 ",
-    // The EV charger's part of a sample (PLAN.md §9, E6). `ev_overridden` is NULL when no
+    // The EV charger's part of a sample. `ev_overridden` is NULL when no
     // charger was configured; the other columns are NULL when unknown.
     "
     ALTER TABLE samples ADD COLUMN ev_power_kw REAL;
@@ -128,7 +128,7 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE samples ADD COLUMN ev_limit_a REAL;
     ALTER TABLE samples ADD COLUMN ev_overridden INTEGER;
 ",
-    // One device list (PLAN.md §11, D4). Floors keep their rows under the same ids; stored
+    // One device list. Floors keep their rows under the same ids; stored
     // events' `zone` becomes `device`. The charger's data had no id: its sample columns move
     // to `legacy_charger_samples` and its settings stay, until `adopt_charger` gives them the
     // configured charger's id.
@@ -179,7 +179,7 @@ const MIGRATIONS: &[&str] = &[
         WHERE json_extract(json, '$.kind.zone') IS NOT NULL;
     ALTER TABLE events RENAME COLUMN zone TO device;
 ",
-    // 5: house plans (PLAN.md §12), every uploaded version as it was uploaded.
+    // 5: house plans, every uploaded version as it was uploaded.
     "
     CREATE TABLE house_plans (
         id INTEGER PRIMARY KEY,

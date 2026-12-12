@@ -1,4 +1,4 @@
-//! The `hours` tool (PLAN.md §16): the meter's energy per hour next to every device's own,
+//! The `hours` tool: the meter's energy per hour next to every device's own,
 //! what they track together and what's not measured, per hour or grouped by day, hour of day
 //! or weekday. A CSV table under a few `#` lines saying how to read it.
 

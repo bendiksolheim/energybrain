@@ -1,4 +1,4 @@
-//! Easee cloud API adapter for the EV charger (PLAN.md §9).
+//! Easee cloud API adapter for the EV charger.
 //!
 //! Split like the MQTT adapter: [`api`] is pure (request bodies, response parsing, token
 //! lifetimes, backoff) and unit-tested exhaustively; [`client`] and [`link`] are the thin

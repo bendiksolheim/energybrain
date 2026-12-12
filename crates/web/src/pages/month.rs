@@ -68,8 +68,8 @@ fn MonthView(page: Month) -> impl IntoView {
     }
 }
 
-/// How many hours stayed within the target, and what used the energy of those that didn't
-/// (PLAN.md §15).
+/// How many hours stayed within the target, and what used the energy of those that
+/// didn't.
 #[component]
 fn Within(page: Month) -> impl IntoView {
     let over = page.over.map(|o| {

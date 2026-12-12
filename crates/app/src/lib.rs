@@ -84,7 +84,7 @@ fn upload(p: StoredPlan) -> Upload {
     }
 }
 
-/// The history behind `/api/day` and `/api/month`, from the `SQLite` file at `path` (one
+/// The history behind the web app's pages and MCP, from the `SQLite` file at `path` (one
 /// connection per query, like [`sqlite_events`]).
 pub fn sqlite_history(path: PathBuf) -> HistoryQuery {
     Arc::new(move |from, to, detail| {
@@ -184,8 +184,8 @@ pub struct Runtime {
     pub plans: PlanStore,
 }
 
-/// The house plan from [`SqliteStore::latest_plan`], if there is one and it parses (PLAN.md
-/// §12). A plan that doesn't parse (e.g. written for a newer format) or can't be read is
+/// The house plan from [`SqliteStore::latest_plan`], if there is one and it parses.
+/// A plan that doesn't parse (e.g. written for a newer format) or can't be read is
 /// logged and left out: the front page then shows no plan.
 pub fn stored_house(latest: Result<Option<StoredPlan>, StoreError>) -> Option<House> {
     let plan = latest

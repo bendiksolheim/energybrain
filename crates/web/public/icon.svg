@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- The app icon (PLAN.md §14): the brand mark on the warm background. Full bleed, square:
+  <!-- The app icon: the brand mark on the warm background. Full bleed, square:
        iOS rounds the corners itself, and the mark stays inside the maskable safe zone. The
        PNGs next to it are rendered from this file by scripts/icons.sh. -->
   <defs>

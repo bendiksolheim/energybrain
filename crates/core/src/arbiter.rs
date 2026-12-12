@@ -1,13 +1,13 @@
-//! Combines one zone's proposals into a decision.
+//! Combines one floor's proposals into a decision.
 //!
-//! `Base` (required; without it the zone is left alone) → plus the sum of `Adjust` → at most
+//! `Base` (required; without it the floor is left alone) → plus the sum of `Adjust` → at most
 //! the lowest `Cap` → replaced by `Override` → clamped to `[min_setpoint, max_setpoint]`.
 
 use crate::floor::FloorConfig;
 use crate::policy::{Proposal, ProposalKind, Reason};
 use crate::units::{Celsius, CelsiusDelta};
 
-/// The setpoint a zone should have, and why.
+/// The setpoint a floor should have, and why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decision {
     /// Target setpoint.
@@ -16,7 +16,7 @@ pub struct Decision {
     pub reasons: Vec<Reason>,
 }
 
-/// Decides one zone's setpoint from the proposals addressed to it.
+/// Decides one floor's setpoint from the proposals addressed to it.
 pub fn arbitrate<'a>(
     zone: &FloorConfig,
     proposals: impl IntoIterator<Item = &'a Proposal>,

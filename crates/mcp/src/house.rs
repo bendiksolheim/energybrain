@@ -1,4 +1,4 @@
-//! The `house` tool (PLAN.md §16): the house plan's storeys and rooms with their area, and
+//! The `house` tool: the house plan's storeys and rooms with their area, and
 //! which device is in which room (from the configuration's `room`).
 
 use energybrain_house::House;

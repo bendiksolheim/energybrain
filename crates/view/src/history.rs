@@ -3,8 +3,8 @@
 //! The store hands over plain data ([`History`]). Everything the graphs need is worked out
 //! here, under the coverage gate, so the page only draws: local day and month boundaries
 //! (23- and 25-hour DST days), each hour's limit, gaps in the sample log, day peaks, the top
-//! days and the tier. Series are columnar (`{"unit": "kW", "values": [...]}`), which is what
-//! the plotting library wants and keeps a day of samples small.
+//! days and the tier. Series are columnar (a unit and one value per sample), which keeps a day of samples
+//! small.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -70,7 +70,7 @@ impl From<(DeviceId, HourStart, u32, u32)> for ShedHour {
 pub enum Detail {
     /// Hourly energy, the whole house's and per device (a month).
     Hours,
-    /// Hours, zone hours, samples and events (a day).
+    /// Hours, device hours, samples and events (a day).
     Full,
     /// Shed minutes only (the floors' shed time).
     Shed,
@@ -391,7 +391,7 @@ pub struct MonthView {
     pub over: OverTarget,
 }
 
-/// The month's hours against the target tier's bound (PLAN.md §15), and what used the
+/// The month's hours against the target tier's bound, and what used the
 /// energy of those over it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OverTarget {

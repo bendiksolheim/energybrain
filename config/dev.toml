@@ -10,9 +10,9 @@ host = "127.0.0.1"   # mosquitto in a container, started by `just dev`
 port = 1884          # host port; not 1883, so it can run next to a real mosquitto
 
 [http]
-# All interfaces, so the history page can be opened from another machine on the LAN (it is
-# read-only). Port 8082, not 8080/8081, so it runs next to a real energybrain.
-listen = "0.0.0.0:8082"   # /, /api/state, /api/events, /metrics, /healthz
+# All interfaces, so the web app can be opened from another machine on the LAN (it is
+# read-only, except uploading the house plan). Port 8082, not 8080/8081, so it runs next to a real energybrain.
+listen = "0.0.0.0:8082"   # the web app, the API and /mcp
 
 [store]
 path = "target/dev/energybrain.db"   # deleted by `just dev` before every run
@@ -117,7 +117,7 @@ energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 
 # The EV charger, first in the shed order, served by the simulator's fake Easee (its URL
 # replaces api_url at start). Credentials are dummies; the fake accepts anything. Move its
-# priority behind the floors to watch them go first. See PLAN.md §9 and §11.
+# priority behind the floors to watch them go first.
 [[device]]
 id = "car"
 name = "Car"

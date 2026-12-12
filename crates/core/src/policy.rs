@@ -1,8 +1,8 @@
-//! Policies propose setpoints; the arbiter combines the proposals per zone.
+//! Policies propose setpoints; the arbiter combines the proposals per floor.
 //!
-//! Phase 1 policies:
+//! The policies:
 //! - [`UserSetpointBase`]: the base is whatever the user set.
-//! - [`PeakGuardCaps`]: caps for the zones the guard currently sheds (the shedding decision
+//! - [`PeakGuardCaps`]: caps for the floors the guard currently sheds (the shedding decision
 //!   itself lives in [`crate::guard`], which owns the guard's state).
 //! - [`ManualOverride`]: the user's value wins while an override is active.
 
@@ -58,7 +58,7 @@ impl fmt::Display for Reason {
 /// What a proposal asks for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ProposalKind {
-    /// What the zone wants absent other constraints. Required for any decision.
+    /// What the floor wants absent other constraints. Required for any decision.
     Base(Celsius),
     /// A relative change (future: weather, tariff shifting).
     Adjust(CelsiusDelta),
@@ -68,10 +68,10 @@ pub enum ProposalKind {
     Override(Celsius),
 }
 
-/// One policy's wish for one zone.
+/// One policy's wish for one floor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proposal {
-    /// Target zone.
+    /// Target floor.
     pub zone: DeviceId,
     /// What is proposed.
     pub kind: ProposalKind,
@@ -131,7 +131,7 @@ impl Policy for UserSetpointBase {
     }
 }
 
-/// Caps for the zones the guard currently sheds.
+/// Caps for the floors the guard currently sheds.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PeakGuardCaps;
 

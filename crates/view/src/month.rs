@@ -48,7 +48,7 @@ pub struct HeatRow {
     pub cells: Vec<HeatCell>,
 }
 
-/// The month's hours over the target, and what used their energy (PLAN.md §15).
+/// The month's hours over the target, and what used their energy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OverCard {
     /// `"7 hours over 5 kWh · 2.3 kWh above it in all"`.

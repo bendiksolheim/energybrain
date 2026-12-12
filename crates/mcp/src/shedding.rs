@@ -1,4 +1,4 @@
-//! The `shedding` tool (PLAN.md §16): how many minutes the guard held each floor below its
+//! The `shedding` tool: how many minutes the guard held each floor below its
 //! normal setpoint in Active mode, out of the minutes sampled, per hour or grouped. Read from
 //! the per-minute samples (`ShedHour`), so it reaches back as far as they are kept.
 

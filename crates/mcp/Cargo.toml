@@ -1,6 +1,6 @@
 [package]
 name = "energybrain-mcp"
-description = "MCP server at /mcp: the data, read-only, for an LLM (PLAN.md §16)."
+description = "MCP server at /mcp: the data, read-only, for an LLM."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

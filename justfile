@@ -15,7 +15,7 @@ check:
     just cov
     just wasm-check
 
-# The browser half must keep compiling (and linting) for wasm32 (PLAN.md §10)
+# The browser half must keep compiling (and linting) for wasm32
 wasm-check:
     cargo check --target wasm32-unknown-unknown -p energybrain-view
     cargo clippy --target wasm32-unknown-unknown -p energybrain-web --features hydrate -- -D warnings
@@ -30,7 +30,7 @@ fmt:
 test:
     cargo test --workspace --all-features
 
-# crates/web is the one crate outside the gate (PLAN.md §10)
+# crates/web is the one crate outside the gate
 cov:
     cargo llvm-cov --workspace --all-features --fail-under-lines 100 --ignore-filename-regex '(^|/)main\.rs$|(^|/)crates/web/'
 
@@ -44,7 +44,7 @@ run config="config/example.toml": site
 docker:
     docker build -f deploy/Dockerfile -t energybrain .
 
-# The house-plan skill for the Claude app (PLAN.md §12) as target/skill/house-plan.zip: upload it
+# The house-plan skill for the Claude app as target/skill/house-plan.zip: upload it
 # under Settings → Capabilities → Skills. The example house is copied in from config/.
 skill:
     rm -rf target/skill && mkdir -p target/skill/house-plan/examples

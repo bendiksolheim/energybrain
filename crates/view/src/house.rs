@@ -1,4 +1,4 @@
-//! The house plan on the front page (PLAN.md §12): the storeys as a stack of slabs seen in
+//! The house plan on the front page: the storeys as a stack of slabs seen in
 //! perspective from one corner ([`crate::stack`]), rooms as SVG paths, floors tinting their
 //! room, other devices as icons at the room's label point or at their own position. The page
 //! shows one storey solid and the others faded, and switches between them.

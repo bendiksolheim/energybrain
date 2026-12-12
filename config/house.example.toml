@@ -1,4 +1,4 @@
-# A made-up house plan (PLAN.md §12), matching the devices in example.toml. The real plan is
+# A made-up house plan, matching the devices in example.toml. The real plan is
 # uploaded on the web page (/house/edit) and lives in the database, never in this repo.
 #
 # Written by the house-plan skill from the drawings; you shouldn't need to edit it by hand.

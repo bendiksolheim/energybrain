@@ -1,4 +1,4 @@
-//! The events page (`/events`, PLAN.md §13): one day's events by hour, with filter chips by
+//! The events page (`/events`): one day's events by hour, with filter chips by
 //! category and device. The chips and the pager are plain links (`?date=…&kind=…&device=…`).
 
 use energybrain_view::day::EventGroup;

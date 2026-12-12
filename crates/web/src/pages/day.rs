@@ -1,4 +1,4 @@
-//! The energy page's day (`/energy`, PLAN.md §13): energy per hour (tap an hour to zoom), then
+//! The energy page's day (`/energy`): energy per hour (tap an hour to zoom), then
 //! the house's power and the hour budget, which share the visible range and the cursor.
 //! Per-device charts are on the device pages, events on the events page.
 

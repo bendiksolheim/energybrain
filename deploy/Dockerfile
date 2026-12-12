@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Multi-stage build: compile on the Rust image, run on distroless as a non-root user.
 FROM rust:1.100-bookworm AS build
-# cargo-leptos builds the server and the web app's browser bundle (PLAN.md §10). Pinned and
+# cargo-leptos builds the server and the web app's browser bundle. Pinned and
 # checksum-verified; it downloads the matching wasm-bindgen and wasm-opt itself.
 ARG CARGO_LEPTOS=0.3.11
 ARG CARGO_LEPTOS_SHA256=1c9cf0e1e3ffae6c8b58d29281d949dab560cea613b80d361f323f93071df7c8

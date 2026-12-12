@@ -1,4 +1,4 @@
-//! MCP server at `/mcp` (PLAN.md §16): the data, read-only, for an LLM such as Claude Desktop.
+//! MCP server at `/mcp`: the data, read-only, for an LLM such as Claude Desktop.
 //! Streamable HTTP, stateless, JSON responses. The tools read through the HTTP crate's
 //! [`AppState`], like the web app's pages.
 

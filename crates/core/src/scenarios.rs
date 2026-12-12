@@ -1,4 +1,4 @@
-//! Replay scenarios (PLAN.md §4) against a closed-loop house simulation.
+//! Replay scenarios against a closed-loop house simulation.
 //!
 //! The simulation stands in for the real world: a house with background load plus floor
 //! heaters, a meter publishing power every 2 s and the hourly register at each boundary,
@@ -862,7 +862,7 @@ fn s14_ev_charging_makes_the_limit_unreachable_and_says_so() {
     insta::assert_snapshot!(sim.snapshot());
 }
 
-// ---- EV charger (PLAN.md §9, E2) ----
+// ---- EV charger ----
 
 fn is_charger_limit(o: &Output) -> bool {
     matches!(o, Output::PersistEvent(e) if matches!(e.kind, EventKind::Guard { event: GuardEvent::ChargerLimit { .. } }))
@@ -1114,7 +1114,7 @@ fn s22_restart_keeps_and_leaving_active_releases_the_charger_limit() {
     insta::assert_snapshot!(sim.snapshot());
 }
 
-// ---- one priority order across kinds (PLAN.md §11, D2) ----
+// ---- one priority order across kinds ----
 
 /// Index of the first output matching `f`.
 fn first(sim: &Sim, f: impl Fn(&Output) -> bool) -> Option<usize> {

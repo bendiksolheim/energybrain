@@ -1,4 +1,4 @@
-//! The web app (PLAN.md §10): Leptos components, routes and server functions, rendered on
+//! The web app: Leptos components, routes and server functions, rendered on
 //! the server (`ssr`) and hydrated in the browser (`hydrate`, wasm32).
 //!
 //! This is the one crate outside the coverage gate, so it holds no logic worth testing:

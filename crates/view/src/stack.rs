@@ -1,4 +1,4 @@
-//! The geometry of the stacked house view (PLAN.md §12): storeys as slabs one above the other,
+//! The geometry of the stacked house view: storeys as slabs one above the other,
 //! seen in perspective from one corner of the drawing.
 //!
 //! Plan coordinates are metres with y growing downwards, like the drawing; `z` is the height

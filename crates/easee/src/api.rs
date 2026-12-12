@@ -1,7 +1,7 @@
 //! The pure part of the Easee adapter: request bodies, response parsing, token lifetimes and
 //! the backoff schedule. No I/O; time comes in as an argument.
 //!
-//! Endpoints (developer.easee.com, PLAN.md §9):
+//! Endpoints (developer.easee.com):
 //! - `POST /api/accounts/login {userName, password}` and
 //!   `POST /api/accounts/refresh_token {refreshToken}` → `{accessToken, expiresIn, refreshToken}`.
 //!   A refresh token is single use: always keep the newest.
@@ -161,7 +161,7 @@ pub fn reading(body: &[u8], at: Timestamp) -> Result<ChargerReading, ParseError>
         .map(ChargerMode::from_code)
         .ok_or_else(|| ParseError(format!("no op mode ({})", id::OP_MODE)))?;
     let power = num(id::POWER).ok_or_else(|| ParseError(format!("no power ({})", id::POWER)))?;
-    // The raw dynamic current shows how a cleared limit reads (PLAN.md §9, unchecked in E0).
+    // The raw dynamic current shows how a cleared limit reads.
     let (dynamic, max, reason) = (
         get(id::DYNAMIC_CURRENT),
         get(id::MAX_CURRENT),

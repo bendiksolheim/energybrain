@@ -1,4 +1,4 @@
-//! The `month` tool (PLAN.md §16): what the capacity tariff bills for a month (its top days,
+//! The `month` tool: what the capacity tariff bills for a month (its top days,
 //! their average and the tier), the hours against the target and what used the energy of
 //! those over it, and every day's energy and peak hour. Notes, then a CSV table of days.
 

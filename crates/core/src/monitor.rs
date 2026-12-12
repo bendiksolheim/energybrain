@@ -1,5 +1,5 @@
 //! Monitors (the `monitor` kind): power and/or energy readings of a load that is never
-//! written, so the breakdown and the history show where the power goes (PLAN.md §11).
+//! written, so the breakdown and the history show where the power goes.
 
 use jiff::Timestamp;
 

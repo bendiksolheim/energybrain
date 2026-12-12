@@ -18,7 +18,7 @@ dependency or API that doesn't build for the browser fails the gate.
 | `dashboard` | The headline sentence, the month card ("305 of 312 hours within 5 kWh") and the callouts for devices in an exceptional state. These ride on the `StatusBar`. |
 | `day`, `month`, `device`, `events` | The page types for `/energy`, `/energy/month`, `/devices/<id>` and `/events`, with every label and description already written (`day::event_row` describes an event). `events` filters by `EventCategory` and device; `EventCategory::stored_kinds` maps a category to the stored event kinds. |
 | `shed` | Shed time per floor and local day (last 7 days on `/devices`, 14 on a floor's page), counted from samples in Active mode only |
-| `house`, `stack` | The house plan: `PlanView` geometry, the projection of the stacked storeys (`Camera`, `Fit`), the state colours for rooms and pins, and the plan editor's checks |
+| `house`, `stack` | The house plan: `PlanView` geometry, the projection of the stacked storeys (`Camera`, `Fit`), the state colours for rooms and pins, and the plan editor's checks (plans over 256 KB are refused) |
 | `chart` | Chart geometry: scales, ticks, paths, bands and bars |
 | `fmt` | Numbers with units, and local times and dates |
 

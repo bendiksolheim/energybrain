@@ -1,5 +1,5 @@
 //! A fake Easee cloud backed by the simulated charger, so energybrain's real Easee adapter
-//! runs unchanged in `just dev` (PLAN.md §9, E5).
+//! runs unchanged in `just dev`.
 //!
 //! The HTTP side ([`router`]) only translates: each poll or command becomes a [`Request`]
 //! for the driver, which owns the house, answers it and replies. Logins and refreshes always

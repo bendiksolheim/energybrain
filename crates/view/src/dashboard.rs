@@ -1,4 +1,4 @@
-//! The dashboard (PLAN.md §13): a headline sentence about the house right now, the month's
+//! The dashboard: a headline sentence about the house right now, the month's
 //! capacity card, and a callout for every device in an exceptional state (shed, overridden,
 //! offline), pinned to the device on the house plan. Built with every status and streamed with
 //! the [`StatusBar`](crate::status::StatusBar).

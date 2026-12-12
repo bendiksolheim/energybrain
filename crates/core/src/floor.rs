@@ -19,13 +19,13 @@ pub struct FloorConfig {
     pub name: String,
     /// Shed order: **lower numbers shed first** and are restored last.
     pub priority: u8,
-    /// How far below its base the zone is set while shed.
+    /// How far below its base the floor is set while shed.
     pub shed_delta: CelsiusDelta,
     /// Lowest setpoint ever written.
     pub min_setpoint: Celsius,
     /// Highest setpoint ever written.
     pub max_setpoint: Celsius,
-    /// Whether the guard may shed this zone (default; HomeKit can override at runtime).
+    /// Whether the guard may shed this floor (default; HomeKit can override at runtime).
     pub shed_allowed: bool,
     /// Load estimate before anything has been measured or learned.
     pub nominal_kw: Kw,
@@ -38,7 +38,7 @@ pub struct FloorConfig {
 pub struct FloorSettings {
     /// A report within this distance of our last write is an echo of it.
     pub echo_tolerance: CelsiusDelta,
-    /// How long a manual override keeps a zone out of shedding.
+    /// How long a manual override keeps a floor out of shedding.
     pub override_duration: SignedDuration,
     /// Power above this counts as "heating".
     pub heating_threshold: Kw,
@@ -69,7 +69,7 @@ impl Default for FloorSettings {
     }
 }
 
-/// A user override: the zone is kept at `value` and not shed until `until`.
+/// A user override: the floor is kept at `value` and not shed until `until`.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Override {
     /// The user's setpoint.
@@ -139,7 +139,7 @@ impl Floor {
         &self.config.id
     }
 
-    /// Whether shedding is currently permitted for this zone.
+    /// Whether shedding is currently permitted for this floor.
     pub fn shed_allowed(&self) -> bool {
         self.shed_allowed_override
             .unwrap_or(self.config.shed_allowed)
@@ -150,7 +150,7 @@ impl Floor {
         self.manual.filter(|o| o.until > now)
     }
 
-    /// Whether the guard may shed this zone at `now`: permitted, base known, no override.
+    /// Whether the guard may shed this floor at `now`: permitted, base known, no override.
     pub fn sheddable(&self, now: Timestamp) -> bool {
         self.shed_allowed() && self.base.is_some() && self.active_override(now).is_none()
     }
@@ -161,7 +161,7 @@ impl Floor {
             .map(|b| (b - self.config.shed_delta).max(self.config.min_setpoint))
     }
 
-    /// Best current estimate of the zone's load: last power report, else learned heating
+    /// Best current estimate of the floor's load: last power report, else learned heating
     /// power, else the configured nominal power.
     pub fn load(&self) -> Kw {
         self.power
@@ -170,13 +170,13 @@ impl Floor {
             .unwrap_or(self.config.nominal_kw)
     }
 
-    /// Whether the last power report shows the zone heating.
+    /// Whether the last power report shows the floor heating.
     pub fn is_drawing(&self) -> bool {
         self.power
             .is_some_and(|(p, _)| p > self.config.settings.heating_threshold)
     }
 
-    /// Interprets a setpoint report. `cap` is the shed cap if the zone is currently shed.
+    /// Interprets a setpoint report. `cap` is the shed cap if the floor is currently shed.
     pub fn on_setpoint(
         &mut self,
         at: Timestamp,
@@ -229,7 +229,7 @@ impl Floor {
     }
 }
 
-/// The floor's ladder (PLAN.md §11): one rung, its shed cap. See [`crate::ladder`].
+/// The floor's ladder: one rung, its shed cap. See [`crate::ladder`].
 impl Floor {
     /// A shed floor must be let go once it may no longer be shed (switched off in HomeKit,
     /// overridden by the user).

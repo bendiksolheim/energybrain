@@ -1,4 +1,4 @@
-//! The events page (PLAN.md §13): one day's events, filtered by category and device through
+//! The events page: one day's events, filtered by category and device through
 //! the query string (`/events?date=…&kind=…&device=…`), so the chips are plain links.
 
 use serde::{Deserialize, Serialize};

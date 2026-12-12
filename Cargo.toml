@@ -26,7 +26,7 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
-# The browser half of the web app (PLAN.md §10): small over fast.
+# The browser half of the web app: small over fast.
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
@@ -49,7 +49,7 @@ lib-profile-release = "wasm-release"
 site-root = "target/site"
 site-pkg-dir = "pkg"
 style-file = "crates/web/style/main.css"
-# Copied as is into the site root: the vendored font (PLAN.md §13).
+# Copied as is into the site root: the vendored font.
 assets-dir = "crates/web/public"
 env = "PROD"
 # Dev builds would otherwise use `--cfg erase_components`, which changes the view types: the

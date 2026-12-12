@@ -6,7 +6,7 @@ lcov.info
 # Dev configs point at the local dev broker and hold no credentials.
 !/config/dev.toml
 !/config/sim.toml
-# A made-up house plan (PLAN.md §12); the real one lives in the database.
+# A made-up house plan; the real one lives in the database.
 !/config/house.example.toml
 *.db
 *.db-*

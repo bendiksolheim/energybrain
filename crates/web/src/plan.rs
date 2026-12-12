@@ -1,8 +1,8 @@
-//! The house plan (PLAN.md §12): the storeys as a stack seen from one corner, one storey solid
+//! The house plan: the storeys as a stack seen from one corner, one storey solid
 //! and the others faded (still tinted), arrows to switch storeys. Everything is computed by
 //! `energybrain_view::house`; this only draws it.
 //!
-//! Devices in an exceptional state get a callout pinned to them (PLAN.md §13), shown with their
+//! Devices in an exceptional state get a callout pinned to them, shown with their
 //! storey; the arrows carry a dot when another storey has one.
 //!
 //! The components return `AnyView`: the plan sits inside the dashboard's view, and without erasing

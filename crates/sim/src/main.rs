@@ -124,7 +124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Opens the fresh dev database (`just dev` deletes it each run) and seeds the starting mode
-/// and the made-up house plan (PLAN.md §12), as if it had been uploaded.
+/// and the made-up house plan, as if it had been uploaded.
 fn seed(
     config: &energybrain_config::Config,
     sim: &energybrain_sim::SimConfig,

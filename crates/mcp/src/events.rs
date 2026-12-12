@@ -1,4 +1,4 @@
-//! The `events` tool (PLAN.md §16): the guard's decisions, overrides and mode changes as CSV
+//! The `events` tool: the guard's decisions, overrides and mode changes as CSV
 //! rows, oldest first, described like the web app's events page.
 
 use std::fmt::Write as _;

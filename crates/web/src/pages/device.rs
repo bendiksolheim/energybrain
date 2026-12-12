@@ -1,4 +1,4 @@
-//! One device (`/devices/<id>`, PLAN.md §13): its live state, its day chart and the day's
+//! One device (`/devices/<id>`): its live state, its day chart and the day's
 //! events about it.
 
 use std::sync::Arc;
@@ -94,7 +94,7 @@ fn DeviceView(page: Device) -> impl IntoView {
         None => None,
     }
     .unwrap_or_else(|| view! { <p class="empty">"No samples this day."</p> }.into_any());
-    // Floors also show how long they were shed lately (PLAN.md §15).
+    // Floors also show how long they were shed lately.
     let shed = (page.kind == DeviceKind::Floor).then(|| {
         let id = page.id.clone();
         let shed = Resource::new(move || live.resumed(), |_| load_shed_time());

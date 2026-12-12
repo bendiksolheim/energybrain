@@ -1,7 +1,7 @@
 //! The EV charger (Easee Charge Lite): what it reports, what we know about it, and when to
 //! write its current limit.
 //!
-//! Readings come from polling Easee's cloud (PLAN.md §9), so they are tens of seconds old.
+//! Readings come from polling Easee's cloud, so they are tens of seconds old.
 //! The HAN meter stays the truth for the hour's projection; a reading only tells the guard
 //! what the car draws and what it is offered.
 //!
@@ -217,7 +217,7 @@ pub struct ChargerConfig {
 
 impl Default for ChargerConfig {
     /// A charger called `car`, first in the shed order: one phase on a 230 V IT net, an
-    /// Easee's 6–32 A range, and PLAN.md §9's timings.
+    /// Easee's 6–32 A range, and the timings documented in `config/example.toml`.
     fn default() -> Self {
         // `car` is a valid id (lower-case letters only).
         #[allow(clippy::expect_used)]
@@ -493,7 +493,7 @@ impl Charger {
 /// A car drawing at most this much above its limit is taken to have followed it.
 const EFFECT_TOLERANCE: Kw = Kw::new(0.3);
 
-/// The charger's ladder (PLAN.md §11): whole amps down to `min_current`, then a pause if
+/// The charger's ladder: whole amps down to `min_current`, then a pause if
 /// allowed. See [`crate::ladder`].
 impl Charger {
     /// A limited charger is let go when limiting is no longer allowed, the car is unplugged

@@ -365,7 +365,7 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     assert!(health.starts_with("HTTP/1.1 200"), "{health}");
     let events = http_get(http_port, "/api/events").await;
     assert!(events.contains(r#""type":"shed""#), "{events}");
-    // The MCP endpoint is mounted next to them (PLAN.md §16).
+    // The MCP endpoint is mounted next to them.
     let mcp = mcp_initialize(http_port).await;
     assert!(mcp.contains(r#""name":"energybrain""#), "{mcp}");
     // The web app's pages render from the status and the store. The clock stands still, so
@@ -374,7 +374,7 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     let dashboard = http_get(http_port, "/").await;
     assert!(dashboard.starts_with("HTTP/1.1 200"), "{dashboard}");
     assert!(dashboard.contains("This month"), "{dashboard}");
-    // Installable on a phone's home screen (PLAN.md §14).
+    // Installable on a phone's home screen.
     assert!(
         dashboard.contains(r#"<link rel="manifest" href="/manifest.webmanifest">"#),
         "{dashboard}"
@@ -553,7 +553,7 @@ fn architecture_diagram_names_every_crate() {
     );
 }
 
-/// The web app's manifest (PLAN.md §14) is a static file in `crates/web/public`, outside the
+/// The web app's manifest is a static file in `crates/web/public`, outside the
 /// gate: it must parse, and every icon it names must exist with its stated size. iOS reads
 /// `apple-touch-icon.png` (180 px) instead.
 #[test]

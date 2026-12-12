@@ -1,4 +1,4 @@
-//! The house plan (PLAN.md §12): storeys of rooms drawn as polygons in metres, read from a
+//! The house plan: storeys of rooms drawn as polygons in metres, read from a
 //! `house.toml` written by the house-plan skill. Every storey shares one origin and they are
 //! listed bottom to top, so the front page can draw them as a stack.
 //!

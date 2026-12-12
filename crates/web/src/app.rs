@@ -22,7 +22,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
                 <meta name="color-scheme" content="light"/>
                 <title>"energybrain"</title>
-                // Installable as an app (PLAN.md §14): "Add to Home Screen" on iOS opens it
+                // Installable as an app: "Add to Home Screen" on iOS opens it
                 // standalone. The status bar stays `default` (dark text) and takes the
                 // background's top colour: `black-translucent` draws white text, which would
                 // vanish on the light background.
@@ -44,7 +44,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
     }
 }
 
-/// The app: the top bar and the page for the route (PLAN.md §13). The live status is shared
+/// The app: the top bar and the page for the route. The live status is shared
 /// by every page through [`Live`].
 ///
 /// Routes render with [`SsrMode::Async`]: the server waits for every resource and sends one
