@@ -72,9 +72,6 @@ Developer → Edit Config (`claude_desktop_config.json`), then restart Desktop:
 An HTTPS reverse proxy reachable from the computer works too: use its `https://…/mcp` URL
 without `--allow-http`, and add its name to `mcp_allowed_hosts`.
 
-**Against the simulator:** `just dev` serves on port 8082 with any host allowed:
-`claude mcp add --transport http energybrain-dev http://localhost:8082/mcp`.
-
 Questions it is built for:
 
 - *"Which hours went over 5 kWh last week, and what used the energy?"*

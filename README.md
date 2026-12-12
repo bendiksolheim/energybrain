@@ -66,7 +66,6 @@ describes every key.
 | [running.md](docs/running.md) | Installing, upgrading, backing up, and seeing what it did |
 | [house-plan.md](docs/house-plan.md) | Drawing the house on the front page |
 | [development.md](docs/development.md) | Commands, tests, the coverage gate, conventions, dependencies, releases |
-| [dev.md](docs/dev.md) | Running against a simulated house on accelerated time |
 | [architecture/](docs/architecture/README.md) | System, engine and crate diagrams |
 | [ROADMAP.md](ROADMAP.md) | What isn't built yet |
 
@@ -76,7 +75,7 @@ describes every key.
 |---|---|
 | [energybrain-core](crates/core/README.md) | The pure decision core: units, time, tariff, energy, peaks, devices, the peak guard, the engine |
 | [energybrain-config](crates/config/README.md) | TOML to validated configuration; devices, kinds and drivers |
-| [energybrain-han](crates/han/README.md) | Kaifa HAN frames: parser and encoder |
+| [energybrain-han](crates/han/README.md) | Kaifa HAN frames: the parser |
 | [energybrain-mqtt](crates/mqtt/README.md) | MQTT adapter: topics, Z-Wave thermostats, HomeKit |
 | [energybrain-easee](crates/easee/README.md) | The Easee charger over its cloud API |
 | [energybrain-store](crates/store/README.md) | SQLite persistence and history queries |
@@ -86,4 +85,3 @@ describes every key.
 | [energybrain-house](crates/house/README.md) | The house plan format and geometry |
 | [energybrain-mcp](crates/mcp/README.md) | Read-only MCP server for Claude |
 | [energybrain](crates/app/README.md) | The service: runtime loop and process plumbing |
-| [energybrain-sim](crates/sim/README.md) | Development only: the simulated house |

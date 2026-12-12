@@ -10,7 +10,6 @@
   - [running.md](docs/running.md)
   - [development.md](docs/development.md): commands, tests, coverage gotchas, lints, toolchain,
     dependencies, releases
-  - [dev.md](docs/dev.md): the simulated house
   - [house-plan.md](docs/house-plan.md)
   - [architecture/](docs/architecture/README.md)
 - [`config/example.toml`](config/example.toml): every config key, and this house's devices,
@@ -26,8 +25,6 @@ Read the READMEs of the crates a task touches before changing them.
 - `just test`, `just cov`: tests only; the coverage gate only.
 - `just arch`: render `docs/architecture/` and show it (kitty graphics, a new Rex tab inside
   Rex).
-- `just dev`, `just dev-down`, `just sim …`, `just dev-pub`, `just dev-sub`: the simulated
-  house ([docs/dev.md](docs/dev.md)). **The user runs these.**
 
 ## Non-negotiables
 

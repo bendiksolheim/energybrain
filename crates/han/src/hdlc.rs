@@ -98,12 +98,13 @@ pub fn information(frame: &[u8]) -> Result<&[u8], HanError> {
     body.get(c.pos()..).ok_or(HanError::Truncated)
 }
 
-/// Wraps an information field in a frame as a Kaifa meter sends it: destination address
-/// 0x01, source address 0x02 0x01, control 0x10 (UI frame), header and frame checksums.
-pub fn frame(info: &[u8]) -> Vec<u8> {
+/// For tests: wraps an information field in a frame as a Kaifa meter sends it: destination
+/// address 0x01, source address 0x02 0x01, control 0x10 (UI frame), header and frame
+/// checksums.
+#[cfg(test)]
+pub(crate) fn frame(info: &[u8]) -> Vec<u8> {
     let len = 2 + 1 + 2 + 1 + 2 + info.len() + 2;
-    // Callers keep frames far below the 11-bit length (`encode` limits each text field to
-    // 127 bytes, so its largest frame is under 600 bytes), so masking loses nothing.
+    // Test frames stay far below the 11-bit length, so masking loses nothing.
     #[allow(clippy::cast_possible_truncation)]
     let len = len as u16 & LENGTH_MASK;
     let mut inner = (FORMAT_TYPE_3 | len).to_be_bytes().to_vec();

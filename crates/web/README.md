@@ -67,7 +67,7 @@ live, and it would be our first hand-written JS.
 - **The binary** serves the bundle from `ENERGYBRAIN_SITE_ROOT` (default `target/site`;
   `/site` in the image).
 - **`disable-erase-components`** is set in the workspace metadata. Otherwise dev bundles
-  can't hydrate pages served by a plain-`cargo` build (the simulator).
+  can't hydrate pages served by a plain-`cargo` build (`just run`).
 - **`LEPTOS_OUTPUT_NAME`** is set in `.cargo/config.toml`, so plain-`cargo` servers ask for
   the same file names cargo-leptos writes (`pkg/energybrain.wasm`, not `*_bg.wasm`).
 - **Rendering:** routes use `SsrMode::Async` (one complete document). `leptos_meta` isn't
@@ -83,6 +83,5 @@ live, and it would be our first hand-written JS.
 - **`just check`** lints this crate for wasm32 (`clippy --features hydrate`) as well as
   natively.
 
-To check pages by hand, run the app against the simulator (`just dev`) and load them in
-headless Chromium (`zenika/alpine-chrome`). Pages with the SSE stream open never finish
+To check pages by hand, run the app (`just run`) and load them in headless Chromium (`zenika/alpine-chrome`). Pages with the SSE stream open never finish
 with `--virtual-time-budget`; use `--timeout=6000` instead.

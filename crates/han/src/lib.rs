@@ -11,14 +11,9 @@
 //! Date-times are COSEM 12-byte values. Kaifa sends **local wall-clock time** with the
 //! UTC deviation unspecified, so turning them into instants needs the time zone; the
 //! clock-status DST bit (0x80) resolves the repeated hour on the fall-back day.
-//!
-//! [`encode`] is the inverse of [`parse`], for simulating a meter in development.
 
 mod dlms;
-mod encode;
 mod hdlc;
-
-pub use encode::encode;
 
 use energybrain_core::time::HourStart;
 use energybrain_core::units::{Ampere, Kvar, Kvarh, Kw, Kwh, Volt};
@@ -75,12 +70,6 @@ pub enum HanError {
     /// An element of the wrong type.
     #[error("element {0} has an unexpected type")]
     UnexpectedValue(usize),
-    /// [`encode`]: a text field too long for a short DLMS string (at most 127 bytes).
-    #[error("text field of {0} bytes is too long to encode")]
-    TextTooLong(usize),
-    /// [`encode`]: a register without details; list 3 always carries list 2.
-    #[error("a register can only be encoded together with details")]
-    RegisterWithoutDetails,
 }
 
 /// A COSEM date-time as sent by the meter.
@@ -637,14 +626,6 @@ mod tests {
             (
                 HanError::UnexpectedValue(4),
                 "element 4 has an unexpected type",
-            ),
-            (
-                HanError::TextTooLong(200),
-                "text field of 200 bytes is too long to encode",
-            ),
-            (
-                HanError::RegisterWithoutDetails,
-                "a register can only be encoded together with details",
             ),
         ];
         for (e, msg) in all {

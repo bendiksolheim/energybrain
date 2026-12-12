@@ -1,6 +1,6 @@
 # energybrain-han
 
-A pure parser (and encoder) for the HAN frames of a Kaifa smart meter, as a Tibber Pulse
+A pure parser for the HAN frames of a Kaifa smart meter, as a Tibber Pulse
 forwards them raw over MQTT. It does no I/O and has no dependencies beyond core and `jiff`;
 the HDLC CRC-16 is written by hand.
 
@@ -33,12 +33,6 @@ units). energybrain uses only import power (`MeterPower`) and the A+ register
   but the meter's clock reads hh:00:10 when it sends them. `Register::captured_at` moves a
   clock within the first minute of an hour back to hh:00:00, so the hour's energy is
   `Measured` at the boundary rather than interpolated across a 10 s delay.
-
-## Encoding
-
-`encode` is the exact inverse of `parse`: it reproduces the real fixtures byte for byte. The
-simulator uses it to play the meter. The HDLC framing (`hdlc.rs`) and the DLMS
-data-notification (`dlms.rs`) are shared by both directions.
 
 ## Fixtures
 

@@ -6,7 +6,6 @@ direction: down
 classes: {
   pure: {style: {fill: "#ecfdf5"; stroke: "#059669"}}
   io: {style: {fill: "#eff6ff"; stroke: "#2563eb"}}
-  dev: {style: {fill: "#fff7ed"; stroke: "#ea580c"; stroke-dash: 4}}
 }
 
 app: "energybrain\naxum · jiff · serde_json · thiserror · tokio · tracing · tracing-subscriber" {class: io}
@@ -18,7 +17,6 @@ house: "energybrain-house\nserde · thiserror · toml" {class: io}
 http: "energybrain-http\naxum · futures-util · jiff · serde · serde_json · thiserror · tokio" {class: io}
 mcp: "energybrain-mcp\naxum · jiff · rmcp · serde · serde_json" {class: io}
 mqtt: "energybrain-mqtt\njiff · rumqttc · serde_json · thiserror · tokio" {class: io}
-sim: "energybrain-sim\naxum · jiff · serde · serde_json · thiserror · tokio · toml · tracing · tracing-subscriber" {class: dev}
 store: "energybrain-store\njiff · rusqlite · serde_json · thiserror" {class: io}
 view: "energybrain-view\njiff · serde · serde_json · thiserror" {class: io}
 web: "energybrain-web\naxum · leptos · leptos_axum · leptos_router · serde · serde_json · wasm-bindgen · web-sys" {class: io}
@@ -49,14 +47,6 @@ mcp -> view
 mqtt -> config
 mqtt -> core
 mqtt -> han
-sim -> app
-sim -> config
-sim -> core
-sim -> easee
-sim -> han
-sim -> house
-sim -> mqtt
-sim -> store
 store -> core
 view -> core
 view -> house

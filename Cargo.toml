@@ -53,5 +53,5 @@ style-file = "crates/web/style/main.css"
 assets-dir = "crates/web/public"
 env = "PROD"
 # Dev builds would otherwise use `--cfg erase_components`, which changes the view types: the
-# browser bundle then fails to hydrate pages from servers built by plain `cargo` (the simulator).
+# browser bundle then fails to hydrate pages from servers built by plain `cargo` (`just run`).
 disable-erase-components = true

@@ -56,7 +56,7 @@ impl Link {
         Self::with_timing(cfg, timing)
     }
 
-    /// A link with explicit timing (tests, the simulator).
+    /// A link with explicit timing (tests).
     pub fn with_timing(cfg: EaseeConfig, timing: Timing) -> Result<Self, Error> {
         Ok(Self {
             device: cfg.device.clone(),

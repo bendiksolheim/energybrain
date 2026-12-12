@@ -2,8 +2,7 @@
 
 The design is spread over the crates' READMEs (start with
 [energybrain-core](../crates/core/README.md)); the [architecture diagrams](architecture/README.md)
-show how they fit. To run energybrain on your machine against a simulated house, see
-[dev.md](dev.md).
+show how they fit.
 
 ## Commands
 
@@ -14,7 +13,6 @@ show how they fit. To run energybrain on your machine against a simulated house,
 | `just cov` / `just cov-html` | The coverage gate / an HTML report in `target/llvm-cov/html` |
 | `just site` | `cargo leptos build`: the server binary and the web app's bundle in `target/site` |
 | `just run [config]` | `just site`, then energybrain with `config/example.toml` (this connects to the real broker) |
-| `just dev` | energybrain against the simulated house ([dev.md](dev.md)) |
 | `just arch` | Render the architecture diagrams and show them ([architecture](architecture/README.md)) |
 | `just icons` | Render the web app's icon PNGs from `crates/web/public/icon.svg` |
 | `just skill` | Zip the house-plan skill to `target/skill/house-plan.zip` ([house-plan.md](house-plan.md)) |
@@ -130,7 +128,6 @@ Add a dependency only with a reason, and write that reason in the README of the 
 uses it. Small things are written by hand instead:
 
 - the HDLC CRC-16;
-- the simulator's random number generator;
 - the fake Easee (no mocking crate).
 
 The web app's font is vendored as a file, not added as a dependency.

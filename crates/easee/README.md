@@ -20,7 +20,7 @@ the observations URL is formatted by hand.
 
 ## API used
 
-Base URL `https://api.easee.com` (`api_url`, which the simulator points at its own fake);
+Base URL `https://api.easee.com` (`api_url`, which the tests point at `fake.rs`);
 `{serial}` is the charger's serial number.
 
 | Call | Use |

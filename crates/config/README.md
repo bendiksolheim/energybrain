@@ -15,8 +15,8 @@ only the rules the file follows.
   which keeps tests hermetic. `load(path, env)` adds reading the file.
 - **Credentials:** `ENERGYBRAIN_MQTT_USERNAME`/`_PASSWORD` and
   `ENERGYBRAIN_EASEE_USERNAME`/`_PASSWORD` override the file. Real credentials only ever go
-  in a gitignored file: every `config/*.toml` except `example.toml`, `dev.toml`, `sim.toml`
-  and `house.example.toml` is ignored.
+  in a gitignored file: every `config/*.toml` except `example.toml` and
+  `house.example.toml` is ignored.
 
 ## Devices
 

@@ -17,13 +17,12 @@ cargo metadata --format-version 1 --no-deps | jq -r --argjson pure "$pure" '
   "classes: {",
   "  pure: {style: {fill: \"#ecfdf5\"; stroke: \"#059669\"}}",
   "  io: {style: {fill: \"#eff6ff\"; stroke: \"#2563eb\"}}",
-  "  dev: {style: {fill: \"#fff7ed\"; stroke: \"#ea580c\"; stroke-dash: 4}}",
   "}",
   "",
   (.packages | sort_by(.name)[] |
     (.name | id) as $id
     | ([.dependencies[] | select((internal | not) and .kind == null) | .name] | unique | join(" · ")) as $ext
-    | .name as $n | (if ($pure | index($n)) then "pure" elif $n == "energybrain-sim" then "dev" else "io" end) as $class
+    | .name as $n | (if ($pure | index($n)) then "pure" else "io" end) as $class
     | "\($id): \"\(.name)\\n\($ext)\" {class: \($class)}"),
   "",
   (.packages | sort_by(.name)[] |
