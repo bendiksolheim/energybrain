@@ -36,7 +36,7 @@ mutability.
 |---|---|
 | `MeterPower`, `MeterCumulative` | Meter state; a settled hour emits `PersistHour` |
 | `ThermostatSetpoint`, `FloorPower`, `FloorEnergy` | A floor's reported setpoint (echo, new base or override), learned heating power, hourly energy |
-| `HeatPumpRemote` | A heat pump's own remote, seen by the driver: a new base, or an override while shed |
+| `HeatPumpRemote` | A heat pump's own remote, when its `remote` property sees it: a new base, or an override while shed |
 | `MonitorPower`, `MonitorEnergy` | A monitor's power and hourly energy |
 | `Charger` | A charger poll: reading, session energy per hour, detection of the user's own temporary limit |
 | `SetMode`, `SetShedAllowed` | Mode and per-device shed permission (persisted) |
@@ -96,8 +96,8 @@ outputs.
   `heating_threshold_kw`, and persisted. Power reports are last-known values (Z-Wave reports
   on change), not freshness-gated.
 
-**Heat pumps** have a lever but no readings: the first driver is an IR blaster, which
-confirms nothing. `heat_pump.rs` documents the consequences (the base from the config or a
+**Heat pumps** have a lever but no readings: the first one is reached through an IR
+blaster, which confirms nothing. `heat_pump.rs` documents the consequences (the base from the config or a
 seen remote, repeats and resends, credit for `settle` only). Why it is built this way:
 - **Assumed compliance, checked by the meter.** With no power reading, a shed is credited
   `nominal_kw` for `settle`. If the unit missed the command or saves less, the meter shows

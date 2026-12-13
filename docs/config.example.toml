@@ -117,10 +117,9 @@ restore_stagger_minutes = 2
 #             icon goes instead of the room's centre.
 # Settings of the kind sit on the device itself. How energybrain reaches the device sits in
 # sub-tables:
-#   - a floor's and a monitor's properties are mapped to MQTT topics, one sub-table per
-#     property, e.g. [device.power] (the keys are below);
-#   - a heat pump and a charger are reached through a driver, in a sub-table named after it,
-#     e.g. [device.tasmota_ir].
+#   - a floor's, a heat pump's and a monitor's properties are mapped to MQTT topics, one
+#     sub-table per property, e.g. [device.power] (the keys are below);
+#   - a charger is reached through a driver, in a sub-table named after it, [device.easee].
 # A property or driver that does not fit the kind, or a key in the wrong place, is rejected at
 # startup.
 #
@@ -129,10 +128,15 @@ restore_stagger_minutes = 2
 #   json      Optional. A dotted path to a number in a JSON payload, e.g. "ENERGY.Power".
 #             Left out, the payload is a plain number, like "1500" or "21.5".
 #   unit      The unit the device sends: "W" or "kW" for power, "Wh" or "kWh" for energy
-#             (required for both), "°C" for a setpoint (the default, and the only choice).
+#             (required for both), "°C" for a temperature (the default, and the only choice).
+#   match     Optional. Conditions a JSON payload must meet to be read at all, as
+#             { "<dotted path>" = <value> }: each value is a string or a whole number and must
+#             be what the payload holds there (the string "23" is not the number 23). A
+#             message that fails one is ignored, e.g. another device's on a shared topic.
 #   set       Only on a property energybrain writes, and required there: the topic it writes to.
 #   template  Optional, with set: the payload of a write, with {value} where the number goes,
 #             e.g. '{"current_heating_setpoint": {value}}'. Left out, a plain number is sent.
+#             The number is written as 20 or 20.5.
 # Several properties, of one device or several, may read the same topic (a plug that sends
 # its power and energy in one JSON message, each with its own json path).
 #
@@ -302,16 +306,15 @@ unit = "kWh"
 #                                repeated too, and the service waits for that repeat on stop.
 #   resend_minutes = 10          While shed, the held setpoint is sent again this often. Longer
 #                                than repeat_after_secs.
-# Driver [device.tasmota_ir]: an IR blaster running Tasmota's IR firmware (tasmota-ir).
-#   command_topic   Required. Where IRhvac commands go: cmnd/<Tasmota topic>/IRhvac.
-#   received_topic  Required. Where the blaster reports what it receives: tele/<topic>/RESULT.
-#   vendor          Required. Tasmota's protocol name for the unit (the "Vendor" the blaster
-#                   reports when it sees the remote), e.g. "MITSUBISHI_AC".
-#   model           Optional. Tasmota's "Model", for protocols that need one.
-#   beep = false    Whether the unit beeps when a command arrives.
-#   extra = {}      Further IRhvac fields sent with every command, e.g. the fan and vanes.
-#                   Every command carries the unit's whole state, so these are what it gets.
-#                   Vendor, Model, Power, Mode, Celsius, Temp and Beep are set by energybrain.
+# Properties:
+#   [device.command]  Required, written only (set, template): the command that sets the unit
+#                     heating at {value} °C.
+#   [device.remote]   Optional, read only: what the unit's own remote set, when seen. Its json
+#                     (required here) leads to the temperature, and it takes one more key:
+#                     heating  Conditions, like match, that say the unit is heating. A matching
+#                              message that fails one says it is off or not heating.
+# This unit sits behind an ESP32 IR blaster running Tasmota's IR firmware (crates/mqtt/README.md):
+# an IRhvac command carries the unit's whole state, so the template holds all of it.
 # ---------------------------------------------------------------------------------------------
 
 # Mitsubishi MSZ-FD35VA, the main heat source: last in the order, set back only once the floors
@@ -324,13 +327,17 @@ kind = "heat_pump"
 priority = 7
 setpoint = 24
 nominal_kw = 1.0
-[device.tasmota_ir]
-command_topic = "cmnd/varmepumpe/IRhvac"
-received_topic = "tele/varmepumpe/RESULT"
-vendor = "MITSUBISHI_AC"
-# On while getting to know it, to hear each command arrive.
-beep = true
-extra = { FanSpeed = "High", SwingV = "Auto", SwingH = "Auto" }
+# Beep on while getting to know it, to hear each command arrive.
+[device.command]
+set = "cmnd/varmepumpe/IRhvac"
+template = '{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Celsius":"On","Temp":{value},"Beep":"On","FanSpeed":"High","SwingV":"Auto","SwingH":"Auto"}'
+# The unit's own remote, as the blaster reports it. Other remotes, Tasmota's other messages
+# and a temperature in °F are not the unit's.
+[device.remote]
+get = "tele/varmepumpe/RESULT"
+json = "IrReceived.IRHVAC.Temp"
+match = { "IrReceived.IRHVAC.Vendor" = "MITSUBISHI_AC", "IrReceived.IRHVAC.Celsius" = "On" }
+heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" }
 
 # kind = "ev_charger": the EV charger (Easee Charge Lite), controlled only through a dynamic
 # current with a time to live. One charger for now. Uncomment to enable it; without

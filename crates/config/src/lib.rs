@@ -1,17 +1,17 @@
 //! TOML configuration → validated, typed configuration.
 //!
 //! Devices are one `[[device]]` list: each has a `kind` (what it is: its keys sit on the
-//! device). A floor's and a monitor's properties are mapped to MQTT topics, each in a
-//! sub-table named after the property ([`mapping`]); a heat pump and a charger are reached
-//! through a driver, whose keys sit in a sub-table named after it (`[device.tasmota_ir]`).
-//! Unknown keys, a property or driver that doesn't fit the kind and a misplaced key are
-//! parse errors naming the key.
+//! device). A floor's, a heat pump's and a monitor's properties are mapped to MQTT topics,
+//! each in a sub-table named after the property ([`mapping`]); a charger is reached through a
+//! driver, whose keys sit in a sub-table named after it (`[device.easee]`). Unknown keys, a
+//! property or driver that doesn't fit the kind and a misplaced key are parse errors naming
+//! the key.
 //!
 //! Parsing is pure ([`parse`]); [`load`] adds reading the file. Environment variables are
 //! passed in as a lookup function so tests stay hermetic. Every validation error names the
 //! offending key.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -35,8 +35,8 @@ use serde::Deserialize;
 
 pub mod mapping;
 
-pub use mapping::{Get, JsonPath, Read, Reading, Set, Unit};
-use mapping::{RawGet, RawGetSet};
+pub use mapping::{Condition, Get, JsonPath, Read, Reading, Scalar, Set, Unit};
+use mapping::{RawGet, RawGetSet, RawRemote, RawSet};
 
 /// Environment variable overriding `mqtt.username`.
 pub const ENV_MQTT_USERNAME: &str = "ENERGYBRAIN_MQTT_USERNAME";
@@ -140,40 +140,6 @@ impl fmt::Debug for EaseeConfig {
     }
 }
 
-/// A value of a Tasmota `IRhvac` field: text (`"High"`) or a whole number (`-1`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
-pub enum IrValue {
-    /// Text.
-    Text(String),
-    /// A whole number.
-    Integer(i64),
-}
-
-/// How one heat pump is reached through a Tasmota IR blaster (driver `tasmota_ir`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeatPumpIr {
-    /// The heat pump.
-    pub device: DeviceId,
-    /// Where `IRhvac` commands go (`cmnd/<topic>/IRhvac`).
-    pub command: String,
-    /// Where the blaster reports what it received (`tele/<topic>/RESULT`).
-    pub received: String,
-    /// Tasmota's name of the unit's protocol (`Vendor`), e.g. `MITSUBISHI_AC`.
-    pub vendor: String,
-    /// Tasmota's `Model`, if the protocol needs one.
-    pub model: Option<IrValue>,
-    /// Whether the unit beeps when a command arrives.
-    pub beep: bool,
-    /// Further `IRhvac` fields sent with every command, by name.
-    pub extra: BTreeMap<String, IrValue>,
-}
-
-/// The `IRhvac` fields the driver sets itself; `extra` may not.
-pub const MANAGED_IR_FIELDS: [&str; 7] = [
-    "Vendor", "Model", "Power", "Mode", "Celsius", "Temp", "Beep",
-];
-
 /// MQTT topics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicConfig {
@@ -185,8 +151,8 @@ pub struct TopicConfig {
     pub reads: Vec<Read>,
     /// Where each floor's setpoint is written, in configuration order.
     pub setpoints: Vec<(DeviceId, Set)>,
-    /// The heat pumps' IR blasters, in configuration order.
-    pub heat_pumps: Vec<HeatPumpIr>,
+    /// Where each heat pump's command is written, in configuration order.
+    pub commands: Vec<(DeviceId, Set)>,
     /// Every device that can be shed, in configuration order: each gets
     /// `<prefix>/device/<id>/shed` and `<prefix>/device/<id>/shed_allowed` (+ `/set`).
     pub sheddable: Vec<DeviceId>,
@@ -355,20 +321,8 @@ struct RawHeatPump {
     repeat_after_secs: u32,
     #[serde(default = "default_resend")]
     resend_minutes: u32,
-    tasmota_ir: RawTasmotaIr,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawTasmotaIr {
-    command_topic: String,
-    received_topic: String,
-    vendor: String,
-    model: Option<IrValue>,
-    #[serde(default)]
-    beep: bool,
-    #[serde(default)]
-    extra: BTreeMap<String, IrValue>,
+    command: RawSet,
+    remote: Option<RawRemote>,
 }
 
 #[derive(Deserialize)]
@@ -706,7 +660,7 @@ impl Raw {
             devices,
             reads,
             setpoints,
-            heat_pumps,
+            commands,
             easee,
             placements,
         } = validate_devices(self.devices, env)?;
@@ -717,7 +671,7 @@ impl Raw {
                 prefix: mqtt.1,
                 reads,
                 setpoints,
-                heat_pumps,
+                commands,
                 sheddable: devices
                     .iter()
                     .filter(|d| d.sheddable())
@@ -749,7 +703,7 @@ struct DeviceList {
     devices: Vec<DeviceConfig>,
     reads: Vec<Read>,
     setpoints: Vec<(DeviceId, Set)>,
-    heat_pumps: Vec<HeatPumpIr>,
+    commands: Vec<(DeviceId, Set)>,
     easee: Option<EaseeConfig>,
     placements: Vec<Placement>,
 }
@@ -804,7 +758,7 @@ fn validate_devices(
     let mut devices = Vec::new();
     let mut reads = Vec::new();
     let mut setpoints = Vec::new();
-    let mut heat_pumps = Vec::new();
+    let mut commands = Vec::new();
     let mut easee: Option<EaseeConfig> = None;
     let mut placements = Vec::new();
     for (i, mut raw) in raw.into_iter().enumerate() {
@@ -818,8 +772,9 @@ fn validate_devices(
                 DeviceConfig::Floor(cfg)
             }
             RawDevice::HeatPump(h) => {
-                let (cfg, ir) = h.validate(&key)?;
-                heat_pumps.push(ir);
+                let (cfg, remote, command) = h.validate(&key)?;
+                reads.extend(remote);
+                commands.push((cfg.id.clone(), command));
                 DeviceConfig::HeatPump(cfg)
             }
             RawDevice::EvCharger(c) => {
@@ -853,7 +808,7 @@ fn validate_devices(
         devices,
         reads,
         setpoints,
-        heat_pumps,
+        commands,
         easee,
         placements,
     })
@@ -949,11 +904,13 @@ impl RawHeatPump {
     fn validate(
         self,
         key: &dyn Fn(&str) -> String,
-    ) -> Result<(HeatPumpConfig, HeatPumpIr), ConfigError> {
+    ) -> Result<(HeatPumpConfig, Option<Read>, Set), ConfigError> {
         let id = device_id(key, &self.id)?;
-        let ir = self
-            .tasmota_ir
-            .validate(&|k| key(&format!("tasmota_ir.{k}")), &id)?;
+        let command = self.command.validate(&|k| key(&format!("command.{k}")))?;
+        let remote = self
+            .remote
+            .map(|r| r.validate(&|k| key(&format!("remote.{k}")), &id))
+            .transpose()?;
         let min = non_negative(&key("min_setpoint"), self.min_setpoint)?;
         let max = non_negative(&key("max_setpoint"), self.max_setpoint)?;
         let setpoint = non_negative(&key("setpoint"), self.setpoint)?;
@@ -991,39 +948,7 @@ impl RawHeatPump {
             nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
             settings,
         };
-        Ok((cfg, ir))
-    }
-}
-
-impl RawTasmotaIr {
-    fn validate(
-        self,
-        key: &dyn Fn(&str) -> String,
-        device: &DeviceId,
-    ) -> Result<HeatPumpIr, ConfigError> {
-        if self.vendor.is_empty() {
-            return Err(invalid(key("vendor"), "must not be empty"));
-        }
-        // In any letter case: a differently spelled duplicate must not reach the blaster.
-        if let Some(field) = self
-            .extra
-            .keys()
-            .find(|k| MANAGED_IR_FIELDS.iter().any(|m| m.eq_ignore_ascii_case(k)))
-        {
-            return Err(invalid(
-                key("extra"),
-                format!("{field} is set by energybrain itself"),
-            ));
-        }
-        Ok(HeatPumpIr {
-            device: device.clone(),
-            command: topic(&key("command_topic"), &self.command_topic)?,
-            received: topic(&key("received_topic"), &self.received_topic)?,
-            vendor: self.vendor,
-            model: self.model,
-            beep: self.beep,
-            extra: self.extra,
-        })
+        Ok((cfg, remote, command))
     }
 }
 
@@ -1340,11 +1265,13 @@ mod tests {
             topic: format!("zwave/Bathroom/Floor_bathroom/{suffix}"),
             json: None,
             unit,
+            matches: Vec::new(),
         };
         let read = |reading, get| Read {
             device: bathroom.clone(),
             reading,
             get,
+            heating: Vec::new(),
         };
         assert_eq!(
             c.topics.reads[..3],
@@ -1357,7 +1284,7 @@ mod tests {
                 read(Reading::FloorEnergy, get("50/1/value/65537", Unit::Kwh)),
             ]
         );
-        assert_eq!(c.topics.reads.len(), 18);
+        assert_eq!(c.topics.reads.len(), 19);
         assert_eq!(
             c.topics.setpoints[0],
             (
@@ -1481,7 +1408,9 @@ mod tests {
                     topic: "own/setpoint".to_owned(),
                     json: None,
                     unit: Unit::Celsius,
+                    matches: Vec::new(),
                 },
+                heating: Vec::new(),
             }]
         );
         assert_eq!(
@@ -1921,7 +1850,7 @@ mod tests {
     }
 
     #[test]
-    fn the_example_heat_pump_is_reached_through_tasmota() {
+    fn the_example_heat_pump_maps_its_command_and_remote() {
         let c = ok(EXAMPLE);
         let h = c
             .engine
@@ -1944,23 +1873,45 @@ mod tests {
                 settings: HeatPumpSettings::default(),
             }
         );
-        let text = |s: &str| IrValue::Text(s.to_owned());
+        let (id, command) = &c.topics.commands[0];
+        assert_eq!(id, &h.id);
+        assert_eq!(command.topic, "cmnd/varmepumpe/IRhvac");
+        assert!(
+            command
+                .template
+                .as_ref()
+                .unwrap()
+                .contains(r#""Temp":{value}"#)
+        );
+        let condition = |path: &str, value: &str| Condition {
+            path: JsonPath::parse(path).unwrap(),
+            value: Scalar::Text(value.to_owned()),
+        };
+        let remote = c
+            .topics
+            .reads
+            .iter()
+            .find(|r| r.reading == Reading::HeatPumpRemote)
+            .unwrap();
         assert_eq!(
-            c.topics.heat_pumps,
-            [HeatPumpIr {
-                device: DeviceId::new("heat_pump").unwrap(),
-                command: "cmnd/varmepumpe/IRhvac".to_owned(),
-                received: "tele/varmepumpe/RESULT".to_owned(),
-                vendor: "MITSUBISHI_AC".to_owned(),
-                model: None,
-                beep: true,
-                extra: [
-                    ("FanSpeed".to_owned(), text("High")),
-                    ("SwingH".to_owned(), text("Auto")),
-                    ("SwingV".to_owned(), text("Auto")),
-                ]
-                .into(),
-            }]
+            *remote,
+            Read {
+                device: h.id.clone(),
+                reading: Reading::HeatPumpRemote,
+                get: Get {
+                    topic: "tele/varmepumpe/RESULT".to_owned(),
+                    json: Some(JsonPath::parse("IrReceived.IRHVAC.Temp").unwrap()),
+                    unit: Unit::Celsius,
+                    matches: vec![
+                        condition("IrReceived.IRHVAC.Celsius", "On"),
+                        condition("IrReceived.IRHVAC.Vendor", "MITSUBISHI_AC"),
+                    ],
+                },
+                heating: vec![
+                    condition("IrReceived.IRHVAC.Mode", "Heat"),
+                    condition("IrReceived.IRHVAC.Power", "On"),
+                ],
+            }
         );
         assert!(c.topics.sheddable.contains(&h.id));
     }
@@ -1971,10 +1922,14 @@ mod tests {
         kind = "heat_pump"
         priority = 1
         setpoint = 22
-        [device.tasmota_ir]
-        command_topic = "cmnd/hp/IRhvac"
-        received_topic = "tele/hp/RESULT"
-        vendor = "DAIKIN"
+        [device.command]
+        set = "cmnd/hp/IRhvac"
+        template = '{"Temp":{value}}'
+        [device.remote]
+        get = "tele/hp/RESULT"
+        json = "IRHVAC.Temp"
+        match = { "IRHVAC.Model" = -1 }
+        heating = { "IRHVAC.Mode" = "Heat" }
     "#;
 
     #[test]
@@ -1983,22 +1938,34 @@ mod tests {
         let h = c.engine.devices[0].as_heat_pump().unwrap();
         assert_eq!((h.name.as_str(), h.shed_allowed), ("hp", true));
         assert_eq!(h.settings, HeatPumpSettings::default());
-        let ir = &c.topics.heat_pumps[0];
-        assert_eq!((ir.model.as_ref(), ir.beep), (None, false));
-        assert!(ir.extra.is_empty());
+        assert_eq!(
+            c.topics.reads[0].get.matches,
+            [Condition {
+                path: JsonPath::parse("IRHVAC.Model").unwrap(),
+                value: Scalar::Integer(-1),
+            }]
+        );
+        // The remote is optional, and so is a command's template.
+        let bare = HEAT_PUMP.split("[device.remote]").next().unwrap();
         let c = ok(&minimal(
-            &HEAT_PUMP
-                .replace(
-                    "setpoint = 22",
-                    "setpoint = 22\nname = \"Stue\"\nshed_allowed = false\nroom = \"living\"\n\
+            &bare.replace("template = '{\"Temp\":{value}}'", "").replace(
+                "setpoint = 22",
+                "setpoint = 22\nname = \"Stue\"\nshed_allowed = false\nroom = \"living\"\n\
              override_minutes = 30\nmin_shed_minutes = 5\nsettle_secs = 60\n\
              repeat_after_secs = 30\nresend_minutes = 5",
-                )
-                .replace(
-                    "vendor = \"DAIKIN\"",
-                    "vendor = \"DAIKIN\"\nmodel = 2\nextra = { Quiet = \"On\" }",
-                ),
+            ),
         ));
+        assert_eq!(c.topics.reads, []);
+        assert_eq!(
+            c.topics.commands,
+            [(
+                DeviceId::new("hp").unwrap(),
+                Set {
+                    topic: "cmnd/hp/IRhvac".to_owned(),
+                    template: None,
+                }
+            )]
+        );
         let h = c.engine.devices[0].as_heat_pump().unwrap();
         assert_eq!((h.name.as_str(), h.shed_allowed), ("Stue", false));
         assert_eq!(
@@ -2011,18 +1978,17 @@ mod tests {
                 resend_interval: SignedDuration::from_mins(5),
             }
         );
-        let ir = &c.topics.heat_pumps[0];
-        assert_eq!(ir.model, Some(IrValue::Integer(2)));
-        assert_eq!(ir.extra["Quiet"], IrValue::Text("On".to_owned()));
         assert_eq!(c.placements[0].room.as_str(), "living");
+    }
+
+    /// `HEAT_PUMP` with one substitution, and its error.
+    fn heat_pump_err(from: &str, to: &str) -> String {
+        assert!(HEAT_PUMP.contains(from), "{from}");
+        err(&minimal(&HEAT_PUMP.replacen(from, to, 1)))
     }
 
     #[test]
     fn invalid_heat_pump_settings_name_their_key() {
-        let with = |from: &str, to: &str| {
-            assert!(HEAT_PUMP.contains(from), "{from}");
-            err(&minimal(&HEAT_PUMP.replacen(from, to, 1)))
-        };
         let cases = [
             (
                 "setpoint = 22",
@@ -2070,36 +2036,94 @@ mod tests {
                 "device[0].repeat_after_secs: must be shorter than resend_minutes",
             ),
             ("id = \"hp\"", "id = \"HP\"", "device[0].id: "),
-            (
-                "vendor = \"DAIKIN\"",
-                "vendor = \"\"",
-                "device[0].tasmota_ir.vendor: must not be empty",
-            ),
-            (
-                "cmnd/hp/IRhvac",
-                "cmnd/+/IRhvac",
-                "device[0].tasmota_ir.command_topic: ",
-            ),
-            (
-                "tele/hp/RESULT",
-                "",
-                "device[0].tasmota_ir.received_topic: ",
-            ),
-            (
-                "vendor = \"DAIKIN\"",
-                "vendor = \"DAIKIN\"\nextra = { temp = 20 }",
-                "device[0].tasmota_ir.extra: temp is set by energybrain itself",
-            ),
         ];
         for (from, to, expected) in cases {
-            let e = with(from, to);
+            let e = heat_pump_err(from, to);
             assert!(
                 e.starts_with(expected),
                 "{e} does not start with {expected}"
             );
         }
-        let floor_driver = with("[device.tasmota_ir]", "[device.zwave_thermostat]");
-        assert!(floor_driver.contains("unknown field"), "{floor_driver}");
+    }
+
+    #[test]
+    fn invalid_heat_pump_properties_name_their_key() {
+        let cases = [
+            ("cmnd/hp/IRhvac", "cmnd/+/IRhvac", "device[0].command.set: "),
+            (
+                "'{\"Temp\":{value}}'",
+                "'{\"Temp\":20}'",
+                "device[0].command.template: must contain {value}",
+            ),
+            ("tele/hp/RESULT", "", "device[0].remote.get: "),
+            (
+                "json = \"IRHVAC.Temp\"",
+                "json = \"IRHVAC.\"",
+                "device[0].remote.json: \"IRHVAC.\" has an empty key",
+            ),
+            (
+                "json = \"IRHVAC.Temp\"",
+                "json = \"IRHVAC.Temp\"\nunit = \"W\"",
+                "device[0].remote.unit: must be °C, got \"W\"",
+            ),
+            (
+                "\"IRHVAC.Model\"",
+                "\"IRHVAC..Model\"",
+                "device[0].remote.match: \"IRHVAC..Model\" has an empty key",
+            ),
+            (
+                "\"IRHVAC.Mode\"",
+                "\"\"",
+                "device[0].remote.heating: \"\" has an empty key",
+            ),
+        ];
+        for (from, to, expected) in cases {
+            let e = heat_pump_err(from, to);
+            assert!(
+                e.starts_with(expected),
+                "{e} does not start with {expected}"
+            );
+        }
+        for (from, to) in [
+            // A remote is required to say where its temperature is.
+            ("json = \"IRHVAC.Temp\"\n", ""),
+            // A command is only written, and a remote only read.
+            (
+                "set = \"cmnd/hp/IRhvac\"",
+                "set = \"cmnd/hp/IRhvac\"\nget = \"x\"",
+            ),
+            (
+                "get = \"tele/hp/RESULT\"",
+                "get = \"tele/hp/RESULT\"\nset = \"x\"",
+            ),
+            // Condition values are strings or whole numbers.
+            ("\"IRHVAC.Model\" = -1", "\"IRHVAC.Model\" = 1.5"),
+            ("[device.command]", "[device.tasmota_ir]"),
+        ] {
+            let e = heat_pump_err(from, to);
+            assert!(e.contains("TOML parse error"), "{to}: {e}");
+        }
+        let no_command = HEAT_PUMP.replace(
+            "[device.command]\n        set = \"cmnd/hp/IRhvac\"\n        template = '{\"Temp\":{value}}'",
+            "",
+        );
+        assert!(err(&minimal(&no_command)).contains("missing field `command`"));
+    }
+
+    #[test]
+    fn match_needs_a_json_payload() {
+        let monitor = |json: &str| {
+            minimal(&format!(
+                "[[device]]\nid = \"m\"\nkind = \"monitor\"\n[device.power]\n\
+                 get = \"t\"\nunit = \"W\"\n{json}match = {{ \"id\" = \"m\" }}\n"
+            ))
+        };
+        assert_eq!(
+            err(&monitor("")),
+            "device[0].power.match: needs json: a plain number has no fields"
+        );
+        let c = ok(&monitor("json = \"power\"\n"));
+        assert_eq!(c.topics.reads[0].get.matches.len(), 1);
     }
 
     #[test]
@@ -2141,7 +2165,9 @@ mod tests {
                 topic: topic.to_owned(),
                 json: None,
                 unit,
+                matches: Vec::new(),
             },
+            heating: Vec::new(),
         };
         assert_eq!(
             c.topics.reads,

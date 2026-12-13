@@ -444,18 +444,22 @@ async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() 
         setpoint = 24
         repeat_after_secs = 1
         resend_minutes = 1
-        [device.tasmota_ir]
-        command_topic = "cmnd/hp/IRhvac"
-        received_topic = "tele/hp/RESULT"
-        vendor = "MITSUBISHI_AC"
+        [device.command]
+        set = "cmnd/hp/IRhvac"
+        template = '{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Temp":{value}}'
+        [device.remote]
+        get = "tele/hp/RESULT"
+        json = "IrReceived.IRHVAC.Temp"
+        match = { "IrReceived.IRHVAC.Vendor" = "MITSUBISHI_AC" }
+        heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" }
         "#,
         &|_| None,
     )
     .unwrap();
     cfg.engine.devices = hp.engine.devices;
-    cfg.topics.reads = Vec::new();
+    cfg.topics.reads = hp.topics.reads;
     cfg.topics.setpoints = Vec::new();
-    cfg.topics.heat_pumps = hp.topics.heat_pumps;
+    cfg.topics.commands = hp.topics.commands;
     cfg.topics.sheddable = hp.topics.sheddable;
     let store = Box::new(SqliteStore::open(&db).unwrap());
     let (rt, _) = runtime(cfg, store, sqlite_events(db.clone())).await;
@@ -476,11 +480,8 @@ async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() 
     world.send("tibber", fixture("kaifa_ma304h3e_list1")).await;
     world.expect("energybrain/device/hp/shed", "1").await;
     world.send("energybrain/mode/set", "active").await;
-    let command = |t: u8| {
-        format!(
-            r#"{{"Beep":"Off","Celsius":"On","Mode":"Heat","Power":"On","Temp":{t},"Vendor":"MITSUBISHI_AC"}}"#
-        )
-    };
+    let command =
+        |t: u8| format!(r#"{{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Temp":{t}}}"#);
     world.expect("cmnd/hp/IRhvac", &command(19)).await;
 
     // Stopping restores the base, and sends it again a second later.

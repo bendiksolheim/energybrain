@@ -4,8 +4,7 @@ The MQTT adapter. It has two layers:
 
 - `translate.rs` — **pure** translation between MQTT messages and the engine's
   `Input`/`Output`. All topic and payload rules live here, tested exhaustively. Mapped
-  properties are read and written in `mapping.rs`, and the `tasmota_ir` driver's JSON is in
-  `tasmota.rs`.
+  properties are read and written in `mapping.rs`.
 - `transport.rs` — a thin `rumqttc` client. It connects, subscribes again on every
   `ConnAck`, passes messages on and publishes. After an error the next poll reconnects,
   paced by a retry delay. It is tested against an embedded `rumqttd` broker running
@@ -25,8 +24,8 @@ tables), and our own topics sit under `mqtt.prefix` (default `energybrain`).
 | a floor's `setpoint.get` | in | Reported setpoint |
 | a floor's `setpoint.set` | **out** | Setpoint we write (below): QoS 1, not retained, `Active` only |
 | a floor's or monitor's `power.get` / `energy.get` | in | Power / cumulative energy |
-| a heat pump's `received_topic` | in | What its IR blaster received (Tasmota JSON, below) |
-| a heat pump's `command_topic` | **out** | An `IRhvac` command (Tasmota JSON, below): QoS 1, not retained, `Active` only, plus the final restore's repeat |
+| a heat pump's `remote.get` | in | What its own remote set, when seen |
+| a heat pump's `command.set` | **out** | Command we send: QoS 1, not retained, `Active` only, plus the final restore's repeat |
 | `<prefix>/mode` · `/set` | out · in | `off` \| `observe` \| `active` |
 | `<prefix>/active` · `/set` | out · in | `1` = active, `0` = observe (for a HomeKit switch) |
 | `<prefix>/peakguard/active` | out | `1` while the guard is shedding or the limit is unreachable |
@@ -47,13 +46,18 @@ tables), and our own topics sit under `mqtt.prefix` (default `energybrain`).
 
 ## Mapped properties
 
-A floor's and a monitor's properties are read and written as their config maps them
+A device's properties are read and written as its config maps them
 ([energybrain-config](../config/README.md)):
 
 - **Reading.** Without `json`, the payload is a plain number (surrounding whitespace is
   allowed). With `json`, the payload is JSON and the dotted path leads to a JSON number. A
   number written as a string (`"21.5"`) doesn't count. The value is then scaled to core's
   unit by its `unit` (W → kW, Wh → kWh).
+- **`match`.** A JSON payload that fails one of the property's `match` conditions is
+  ignored, without a warning.
+- **A heat pump's remote.** A matching message that fails a `heating` condition is read as
+  not heating. Otherwise it is heating at the number at `json`, and a missing number is
+  invalid.
 - **Several properties on one topic** each get their own reading from the same message. One
   that can't be read doesn't stop the others.
 - **What is logged.** A value that can't be read is logged with the device, the property and
@@ -79,14 +83,14 @@ number. A Z-TRM3 under `zwave/<Room>/<Device>/` has these topics:
 
 ## Tasmota IR blaster (heat pumps)
 
-The `tasmota_ir` driver talks to an ESP32 IR blaster running Tasmota's IR firmware
-(`tasmota-ir`), e.g. in front of a Mitsubishi MSZ-FD35VA.
+This house's heat pump, a Mitsubishi MSZ-FD35VA, is mapped to an ESP32 IR blaster running
+Tasmota's IR firmware (`tasmota-ir`) under the Tasmota topic `<topic>`:
 
-- **Commands** go to `cmnd/<topic>/IRhvac` as one JSON object holding the unit's whole state,
-  since an IR frame always carries all of it: `Vendor`, `Model` (if configured), `Power`
-  `On`, `Mode` `Heat`, `Celsius` `On`, `Temp`, `Beep`, plus the configured `extra` fields
-  (fan, vanes). The unit honours `Beep`. A whole setpoint is sent as an integer (`"Temp":20`),
-  as Tasmota reports it.
+- **The command** goes to `cmnd/<topic>/IRhvac` (`command.set`) as one JSON object holding
+  the unit's whole state, since an IR frame always carries all of it. The `template` sets
+  `Vendor`, `Power` `On`, `Mode` `Heat`, `Celsius` `On`, `Temp` `{value}`, `Beep`, the fan
+  and the vanes; a protocol that needs one also takes `Model`. The unit honours `Beep`. A
+  whole setpoint goes out as an integer (`"Temp":20`), as Tasmota reports it.
 - **Nothing confirms that the unit got a command.** Tasmota answers on
   `stat/<topic>/RESULT` with the state it transmitted, which only says the blaster sent it;
   that topic isn't subscribed to.
@@ -94,10 +98,9 @@ The `tasmota_ir` driver talks to an ESP32 IR blaster running Tasmota's IR firmwa
   `{"IrReceived":{"Protocol":"MITSUBISHI_AC",…,"IRHVAC":{"Vendor":"MITSUBISHI_AC",
   "Power":"On","Mode":"Heat","Celsius":"On","Temp":23,…}}}`
   ([fixtures](../../tests/fixtures/tasmota/)). It misses most presses: it sits where the
-  unit can see it, not where the remote points. A message whose `IRHVAC.Vendor` is the
-  configured `vendor` is read as heating at `Temp` when `Power` is `On` and `Mode` is
-  `Heat`, else as not heating; other remotes and Tasmota's other messages are ignored. A
-  temperature in °F, or none, is invalid.
+  unit can see it, not where the remote points. `remote` reads it: `match` on
+  `IRHVAC.Vendor` and `IRHVAC.Celsius` `On` leaves out other remotes, Tasmota's other
+  messages and °F, and `heating` on `Power` `On` and `Mode` `Heat`.
 - **The blaster doesn't receive its own transmissions**, so our commands never come back as
   remote presses.
 

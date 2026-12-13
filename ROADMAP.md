@@ -5,20 +5,20 @@ when it is picked up, and its documentation then goes where the code lands.
 
 ## Devices
 
-New loads are new device **kinds** (each with one interface in core). A floor or monitor
-of any product is config only (mapped properties); a heat pump or charger of a new product
-is a new **driver** (one adapter each). See [energybrain-config](crates/config/README.md).
+New loads are new device **kinds** (each with one interface in core). A floor, heat pump or
+monitor of any product is config only (mapped properties); a charger of a new product is a
+new **driver** (one adapter each). See [energybrain-config](crates/config/README.md).
 
 | Idea | Fits as |
 |---|---|
 | Heat pump: switching off | An opt-in last rung below the setback, for the worst peak hours |
 | Heat pump: cooling | Setbacks are heating only; cooling would shed by raising the setpoint |
 | Heat pump: learned saving | Learn what a setback saves from the meter's step after a command, instead of `nominal_kw` |
-| Heat pump: the remote's own fan and vanes | Adopt the fan and swing settings from a seen remote command, instead of the configured `extra` |
-| Heat pump: more drivers | E.g. a unit's own Wi-Fi or a Modbus/serial interface, which could also read its state |
+| Heat pump: the remote's own fan and vanes | Adopt the fan and swing settings from a seen remote command, instead of the ones in the command's `template` |
+| Heat pump: a readable state | A unit that reports its setpoint or power (its own Wi-Fi, or Modbus through a bridge) could map them as properties, confirming commands instead of repeating them |
 | Water heater | A `water_heater` kind: on/off, deferrable, with a daily energy need |
 | A floor on a plain relay | A new kind, rather than a driver that changes what `floor` means |
-| Generic devices | Heat pumps and chargers as mapped properties too, as floors and monitors are; logic a mapping can't express (Easee's cloud) runs as a separate bridge on MQTT |
+| Generic devices | Chargers as mapped properties too, as floors, heat pumps and monitors are; logic a mapping can't express (Easee's cloud) runs as a separate bridge on MQTT |
 | More than one charger | Core has no limit; the app runs one Easee link. Follows from generic devices |
 | Interleaved steps | E.g. car to 6 A → bathroom → pause the car, as steps with their own priorities. Today a device goes all the way down before the next one. |
 | EV departure target | "Full by 07:00", which limits how much the charger may be shed |
