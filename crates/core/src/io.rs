@@ -89,12 +89,19 @@ pub enum Input {
         /// Counter value.
         total: Kwh,
     },
-    /// A poll of an EV charger.
+    /// A reading of an EV charger.
     Charger {
         /// The charger.
         device: DeviceId,
         /// What it reported.
         reading: ChargerReading,
+    },
+    /// An EV charger's availability topic (a bridge's Last Will) said it is online or not.
+    ChargerAvailability {
+        /// The charger.
+        device: DeviceId,
+        /// Whether it is online.
+        online: bool,
     },
     /// The user changed the mode.
     SetMode {
@@ -537,7 +544,7 @@ pub struct ChargerSample {
     pub power: Option<Kw>,
     /// The current the charger offers the car.
     pub offered: Option<Ampere>,
-    /// The user's charger limit (observation 47).
+    /// The user's persistent maximum (the reading's `ceiling`).
     pub max: Option<Ampere>,
     /// The guard's limit (what it would write in observe mode); 0 A is a pause.
     pub limit: Option<Ampere>,
@@ -553,8 +560,8 @@ impl ChargerSample {
             .filter(|_| status.freshness == Freshness::Fresh);
         Self {
             power: fresh.map(|r| r.power),
-            offered: fresh.map(|r| r.offered),
-            max: fresh.and_then(|r| r.max_current),
+            offered: fresh.and_then(|r| r.offered),
+            max: fresh.and_then(|r| r.ceiling),
             limit: status.limit.map(ChargerTarget::current),
             overridden: status.override_until.is_some(),
         }
@@ -827,7 +834,7 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
-    use crate::charger::ChargerMode;
+    use crate::charger::ChargerState;
     use crate::energy::Quality;
     use crate::floor::tests::ts;
     use crate::guard::ReleaseReason;
@@ -900,13 +907,13 @@ mod tests {
                         available: true,
                         reading: Some(ChargerReading {
                             at: ts("2026-11-15T17:19:40Z"),
-                            mode: ChargerMode::Charging,
+                            state: ChargerState::Charging,
                             power: Kw::new(2.3),
-                            session: Kwh::new(4.1),
-                            dynamic_current: None,
-                            max_current: Some(Ampere::new(15.0)),
-                            offered: Ampere::new(10.0),
-                            connected: true,
+                            session_energy: Some(Kwh::new(4.1)),
+                            limit: None,
+                            ceiling: Some(Ampere::new(15.0)),
+                            offered: Some(Ampere::new(10.0)),
+                            reachable: true,
                         }),
                         limit: Some(ChargerTarget::Limit(Ampere::new(10.0))),
                         shed_allowed: true,

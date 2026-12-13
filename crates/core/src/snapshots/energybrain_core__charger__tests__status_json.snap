@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/charger.rs
-assertion_line: 826
+assertion_line: 1048
 expression: "serde_json::to_string_pretty(&c.status(now, limit)).unwrap()"
 ---
 {
@@ -8,7 +8,7 @@ expression: "serde_json::to_string_pretty(&c.status(now, limit)).unwrap()"
   "available": true,
   "reading": {
     "at": "2026-11-15T17:00:00Z",
-    "mode": "charging",
+    "state": "charging",
     "power": {
       "value": 2.3,
       "unit": "kW"
@@ -17,11 +17,11 @@ expression: "serde_json::to_string_pretty(&c.status(now, limit)).unwrap()"
       "value": 3.2,
       "unit": "kWh"
     },
-    "dynamic_current": {
+    "limit": {
       "value": 10.0,
       "unit": "A"
     },
-    "max_current": {
+    "ceiling": {
       "value": 15.0,
       "unit": "A"
     },
@@ -29,7 +29,7 @@ expression: "serde_json::to_string_pretty(&c.status(now, limit)).unwrap()"
       "value": 10.0,
       "unit": "A"
     },
-    "connected": true
+    "reachable": true
   },
   "limit": {
     "type": "limit",

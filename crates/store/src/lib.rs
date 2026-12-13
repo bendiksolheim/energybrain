@@ -1193,7 +1193,7 @@ impl Store for MemoryStore {
 #[cfg(test)]
 mod tests {
     use energybrain_core::charger::{
-        ChargerMode, ChargerReading, ChargerStatus, ChargerTarget, ChargerWrite,
+        ChargerReading, ChargerState, ChargerStatus, ChargerTarget, ChargerWrite,
     };
     use energybrain_core::energy::Freshness;
     use energybrain_core::guard::ReleaseReason;
@@ -1436,7 +1436,7 @@ mod tests {
                 device: DeviceId::new("car").unwrap(),
                 write: ChargerWrite {
                     current: Ampere::new(7.0),
-                    ttl: SignedDuration::from_mins(10),
+                    until: ts("2026-11-15T17:10:00Z"),
                 },
                 reason: String::new(),
             },
@@ -1444,7 +1444,7 @@ mod tests {
                 device: DeviceId::new("car").unwrap(),
                 write: ChargerWrite {
                     current: Ampere::new(7.0),
-                    ttl: SignedDuration::from_mins(10),
+                    until: ts("2026-11-15T17:10:00Z"),
                 },
                 reason: String::new(),
             },
@@ -1626,13 +1626,13 @@ mod tests {
             available: true,
             reading: Some(ChargerReading {
                 at: ts("2026-11-15T17:20:50Z"),
-                mode: ChargerMode::Charging,
+                state: ChargerState::Charging,
                 power: Kw::new(2.3),
-                session: Kwh::new(4.1),
-                dynamic_current: Some(Ampere::new(10.0)),
-                max_current: Some(Ampere::new(15.0)),
-                offered: Ampere::new(10.0),
-                connected: true,
+                session_energy: Some(Kwh::new(4.1)),
+                limit: Some(Ampere::new(10.0)),
+                ceiling: Some(Ampere::new(15.0)),
+                offered: Some(Ampere::new(10.0)),
+                reachable: true,
             }),
             limit: Some(ChargerTarget::Limit(Ampere::new(10.0))),
             shed_allowed: true,

@@ -14,7 +14,7 @@ inputs: Input {
   class: msg
   meter_in: "MeterPower\nMeterCumulative" {class: msg}
   floor_in: "ThermostatSetpoint\nFloorPower · FloorEnergy" {class: msg}
-  charger_in: "Charger { device, reading }\n(Easee poll)" {class: msg}
+  charger_in: "Charger { device, reading }\nChargerAvailability { device }" {class: msg}
   monitor_in: "MonitorPower\nMonitorEnergy" {class: msg}
   heat_pump_in: "HeatPumpRemote\n(the unit's remote, seen)" {class: msg}
   user_in: "SetMode\nSetShedAllowed { device }" {class: msg}
@@ -28,7 +28,7 @@ engine: "Engine (single owner of all state)" {
   devices: "Devices (one list, enum Device)" {
     class: pure
     floors: "Floor\nbase setpoint, echo detection,\nlearned heating power" {class: pure}
-    chargers: "Charger\nreading, override detection,\nTTL writes / refresh / retry,\nhourly energy" {class: pure}
+    chargers: "Charger\nreading, availability, override detection,\nwrites until / refresh / retry,\nhourly energy" {class: pure}
     monitors: "Monitor\npower, hourly energy\n(never shed)" {class: pure}
     heat_pumps: "HeatPump\nbase from config or remote,\nno readings: nominal load,\nrepeat · resend while shed" {class: pure}
   }

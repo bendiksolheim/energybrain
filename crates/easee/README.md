@@ -30,11 +30,31 @@ Base URL `https://api.easee.com` (`api_url`, which the tests point at `fake.rs`)
 | `GET /state/{serial}/observations?ids=…` | The reading (note `/state`, not `/api`); 100 requests per 5 min |
 | `POST /api/chargers/{serial}/commands/set_dynamic_charger_current {amps, minutes}` | Our limit, cleared after `minutes`; the response `status` is 0 sent, 1 expired, 2 executed, 3 rejected |
 
-Observations read: 109 op mode (0 offline, 1 disconnected, 2 awaiting start, 3 charging,
-4 completed, 5 error, 6 ready to charge, 7 awaiting authentication, 8 deauthenticating),
-120 total power (kW), 121 session energy (kWh), 48 dynamic current (A, volatile), 47 max
-current (A), 114 current offered to the car (A), 96 reason for no current, 250 connected to
-the cloud. Observations are reported on change, so a value can lag the app by a few seconds.
+Observations read, and the reading's property each becomes
+([energybrain-core](../core/README.md)):
+
+| Observation | Property |
+|---|---|
+| 109 op mode | `state`, below |
+| 120 total power (kW) | `power` |
+| 121 session energy (kWh) | `session_energy` |
+| 48 dynamic current (A, volatile) | `limit` |
+| 47 max current (A) | `ceiling` |
+| 114 current offered to the car (A) | `offered` |
+| 250 connected to the cloud | `reachable` (missing: reachable, since the poll itself just went through the cloud) |
+| 96 reason for no current | only logged |
+
+The op mode maps to the kind's state:
+
+| Op mode | `state` |
+|---|---|
+| 0 offline, 5 error | `offline` |
+| 1 disconnected, 8 deauthenticating, any code not listed | `no_car` |
+| 2 awaiting start, 4 completed, 6 ready to charge, 7 awaiting authentication | `connected` |
+| 3 charging | `charging` |
+
+An unknown code counts as no car, so the guard leaves the charger alone. Observations are
+reported on change, so a value can lag the app by a few seconds.
 
 Not used:
 
@@ -53,6 +73,8 @@ Not used:
 - **Backoff.** A failed poll (network, 5xx, 429) backs off exponentially from 30 s to
   10 min, and never less than the server's `Retry-After`. Meanwhile the engine sees the
   charger go stale and sheds floors only.
+- **A write's `minutes`** are those left until its `until` when it is sent, rounded up and
+  at least one. A write whose `until` has passed on the way is dropped.
 - **A failed or rejected write** is only logged. The engine's actuator retries any write
   that a later poll doesn't confirm.
 - **The raw value of observation 48** is logged at debug level.

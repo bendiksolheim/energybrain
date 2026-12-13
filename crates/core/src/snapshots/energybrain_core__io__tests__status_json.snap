@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/io.rs
-assertion_line: 974
+assertion_line: 981
 expression: json(&status)
 ---
 {
@@ -127,7 +127,7 @@ expression: json(&status)
       "available": true,
       "reading": {
         "at": "2026-11-15T17:19:40Z",
-        "mode": "charging",
+        "state": "charging",
         "power": {
           "value": 2.3,
           "unit": "kW"
@@ -136,8 +136,8 @@ expression: json(&status)
           "value": 4.1,
           "unit": "kWh"
         },
-        "dynamic_current": null,
-        "max_current": {
+        "limit": null,
+        "ceiling": {
           "value": 15.0,
           "unit": "A"
         },
@@ -145,7 +145,7 @@ expression: json(&status)
           "value": 10.0,
           "unit": "A"
         },
-        "connected": true
+        "reachable": true
       },
       "limit": {
         "type": "limit",

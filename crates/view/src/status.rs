@@ -1,7 +1,7 @@
 //! The live header: what the engine's latest [`Status`] looks like on the page. The server
 //! builds it for every status and streams it to the browser (`/api/stream`).
 
-use energybrain_core::charger::{ChargerMode, ChargerTarget};
+use energybrain_core::charger::{ChargerState, ChargerTarget};
 use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::io::{DeviceDetail, DeviceStatus, HeatPumpStatus, Status};
@@ -246,18 +246,12 @@ pub fn tier_text(t: &Tier) -> String {
     )
 }
 
-fn charger_mode(m: ChargerMode) -> String {
-    match m {
-        ChargerMode::Offline => "offline".to_owned(),
-        ChargerMode::Disconnected => "no car".to_owned(),
-        ChargerMode::AwaitingStart => "awaiting start".to_owned(),
-        ChargerMode::Charging => "charging".to_owned(),
-        ChargerMode::Completed => "completed".to_owned(),
-        ChargerMode::Error => "error".to_owned(),
-        ChargerMode::ReadyToCharge => "ready to charge".to_owned(),
-        ChargerMode::AwaitingAuthentication => "awaiting authentication".to_owned(),
-        ChargerMode::Deauthenticating => "deauthenticating".to_owned(),
-        ChargerMode::Unknown(code) => format!("mode {code}"),
+fn charger_state(s: ChargerState) -> &'static str {
+    match s {
+        ChargerState::Offline => "offline",
+        ChargerState::NoCar => "no car",
+        ChargerState::Connected => "car connected",
+        ChargerState::Charging => "charging",
     }
 }
 
@@ -346,8 +340,8 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
                 (DeviceState::Shed, label)
             } else {
                 match c.reading.filter(|_| c.freshness == Freshness::Fresh) {
-                    Some(r) if drawing => (DeviceState::Drawing, charger_mode(r.mode)),
-                    Some(r) => (DeviceState::Idle, charger_mode(r.mode)),
+                    Some(r) if drawing => (DeviceState::Drawing, charger_state(r.state).to_owned()),
+                    Some(r) => (DeviceState::Idle, charger_state(r.state).to_owned()),
                     None => (DeviceState::Idle, freshness(c.freshness).to_owned()),
                 }
             };
@@ -355,7 +349,8 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
             let offered = c
                 .reading
                 .filter(|_| c.freshness == Freshness::Fresh)
-                .map(|r| qty(Some(r.offered.value()), 0, Ampere::UNIT));
+                .and_then(|r| r.offered)
+                .map(|a| qty(Some(a.value()), 0, Ampere::UNIT));
             let note = offered.is_some().then(|| "offered".to_owned());
             ("ev_charger", state, label, offered, note)
         }
@@ -422,13 +417,13 @@ pub(crate) mod tests {
             available: true,
             reading: Some(ChargerReading {
                 at: ts("2026-11-15T17:19:30Z"),
-                mode: ChargerMode::Charging,
+                state: ChargerState::Charging,
                 power: Kw::new(2.3),
-                session: Kwh::new(4.0),
-                dynamic_current: None,
-                max_current: Some(Ampere::new(16.0)),
-                offered: Ampere::new(16.0),
-                connected: true,
+                session_energy: Some(Kwh::new(4.0)),
+                limit: None,
+                ceiling: Some(Ampere::new(16.0)),
+                offered: Some(Ampere::new(16.0)),
+                reachable: true,
             }),
             limit,
             shed_allowed: true,
@@ -696,33 +691,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn charger_modes_read_as_words() {
-        let modes = [
-            ChargerMode::Offline,
-            ChargerMode::Disconnected,
-            ChargerMode::AwaitingStart,
-            ChargerMode::Charging,
-            ChargerMode::Completed,
-            ChargerMode::Error,
-            ChargerMode::ReadyToCharge,
-            ChargerMode::AwaitingAuthentication,
-            ChargerMode::Deauthenticating,
-            ChargerMode::Unknown(42),
+    fn charger_states_read_as_words() {
+        let states = [
+            ChargerState::Offline,
+            ChargerState::NoCar,
+            ChargerState::Connected,
+            ChargerState::Charging,
         ];
         assert_eq!(
-            modes.map(charger_mode),
-            [
-                "offline",
-                "no car",
-                "awaiting start",
-                "charging",
-                "completed",
-                "error",
-                "ready to charge",
-                "awaiting authentication",
-                "deauthenticating",
-                "mode 42"
-            ]
+            states.map(charger_state),
+            ["offline", "no car", "car connected", "charging"]
         );
     }
 

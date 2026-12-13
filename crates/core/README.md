@@ -38,7 +38,8 @@ mutability.
 | `ThermostatSetpoint`, `FloorPower`, `FloorEnergy` | A floor's reported setpoint (echo, new base or override), learned heating power, hourly energy |
 | `HeatPumpRemote` | A heat pump's own remote, when its `remote` property sees it: a new base, or an override while shed |
 | `MonitorPower`, `MonitorEnergy` | A monitor's power and hourly energy |
-| `Charger` | A charger poll: reading, session energy per hour, detection of the user's own temporary limit |
+| `Charger` | A charger reading: state, session energy per hour, detection of the user's own temporary limit |
+| `ChargerAvailability` | A charger's availability topic (a bridge's Last Will): unavailable at once while offline |
 | `SetMode`, `SetShedAllowed` | Mode and per-device shed permission (persisted) |
 | `Tick` | Evaluate (below) |
 
@@ -79,7 +80,7 @@ outputs.
 |---|---|---|---|
 | floor | `floor.rs` | setpoint, lowered by `shed_delta` (never below `min_setpoint`) | last power report, else learned heating power, else `nominal_kw` |
 | heat_pump | `heat_pump.rs` | setpoint, lowered by `shed_delta` (never below `min_setpoint`); never switched off | `nominal_kw` while heating |
-| ev_charger | `charger.rs` | dynamic current with a TTL, amp by amp down to `min_current`, then a pause if allowed | `min(demand, current × V)`, V = 230 V × phases |
+| ev_charger | `charger.rs` | a current limit that holds until a set time, amp by amp down to `min_current`, then a pause if allowed | `min(demand, current × V)`, V = 230 V × phases |
 | monitor | `monitor.rs` | none: read only, never shed | its power reports |
 
 **Floors**
@@ -112,17 +113,30 @@ seen remote, repeats and resends, credit for `settle` only). Why it is built thi
   so a later policy (night or away setbacks) covers both kinds.
 
 **Chargers**
-- **Readings** come from cloud polls tens of seconds old. The HAN meter stays the truth
-  for the projection; a reading only tells the guard what the car draws and is offered.
+- **A reading is one whole snapshot** (`ChargerReading`): the state, power, session energy,
+  the volatile `limit` in force, the user's persistent `ceiling`, the current `offered` and
+  whether a write is `reachable`. Taking it whole means override detection never sees a
+  charger half-way through a change. Readings may be tens of seconds old (a cloud poll);
+  the HAN meter stays the truth for the projection, and a reading only tells the guard what
+  the car draws and is offered.
+- **The state is the kind's, not a product's:** `offline`, `no_car`, `connected` (a car is
+  plugged in but not charging) or `charging`. Each product's states are mapped onto these
+  outside core.
+- **Available** means a fresh reading, a reachable charger that isn't offline, and no
+  availability topic saying it is offline. An unavailable charger is let go and never
+  written.
 - **Hourly energy** comes from the session energy (`energy::SessionCounter`): a drop starts
-  a new session counted from 0, and energy across an hour boundary is split by time.
-- **Every write has a time to live** and is refreshed while it applies, so a stopped
-  energybrain hands the charger back to its own settings. To release, we write `max_current`
-  with a one-minute TTL: we can't delete a limit, and the lowest limit wins.
-- **The user's temporary limit is an override.** A dynamic current below the charger's own
-  limit that isn't one of our last two writes and isn't 0 was set by the user. The guard
-  leaves the charger alone until it is cleared or back at the charger's limit, the car is
-  unplugged, or `override_minutes` pass.
+  a new session counted from 0, and energy across an hour boundary is split by time. A
+  charger that doesn't report session energy has no hourly energy.
+- **Every write holds until an absolute time** (`ChargerWrite::until`, `ttl_minutes` ahead)
+  and is refreshed while it applies, so a stopped energybrain hands the charger back to its
+  own settings, and a write delayed on its way never outlives its intent. To release, we
+  write `max_current` until a minute ahead: we can't delete a limit, and the lowest limit
+  wins.
+- **The user's temporary limit is an override.** A `limit` below the `ceiling` that isn't
+  one of our last two writes and isn't 0 was set by the user. The guard leaves the charger
+  alone until it is cleared or back at the ceiling, the car is unplugged, or
+  `override_minutes` pass. Overrides are worked out here, never by an adapter or bridge.
 
 ## The peak guard
 

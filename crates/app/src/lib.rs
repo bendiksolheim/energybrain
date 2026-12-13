@@ -502,14 +502,14 @@ fn log(o: &Output) {
             write,
             reason,
         } => {
-            info!(%device, current = %write.current, ttl = ?write.ttl, %reason, "write charger limit");
+            info!(%device, current = %write.current, until = %write.until, %reason, "write charger limit");
         }
         Output::WouldWriteCharger {
             device,
             write,
             reason,
         } => {
-            info!(%device, current = %write.current, ttl = ?write.ttl, %reason, "would write charger limit (observe)");
+            info!(%device, current = %write.current, until = %write.until, %reason, "would write charger limit (observe)");
         }
         Output::PersistEvent(e) => {
             // Serializing plain data structs to a String cannot fail.

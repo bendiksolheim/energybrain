@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use energybrain_core::charger::{ChargerMode, ChargerReading, ChargerWrite};
+use energybrain_core::charger::{ChargerReading, ChargerState, ChargerWrite};
 use energybrain_core::units::{Ampere, Kw, Kwh};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -136,11 +136,25 @@ fn flag(v: &Value) -> Option<bool> {
     }
 }
 
+/// The kind's state for Easee's op mode (observation 109): 0 offline and 5 error are
+/// offline; 1 disconnected and 8 deauthenticating have no car; 3 is charging; 2 awaiting
+/// start, 4 completed, 6 ready to charge and 7 awaiting authentication have a car connected.
+/// A code missing from Easee's table when this was written counts as no car, so the guard
+/// leaves the charger alone.
+pub const fn state(op_mode: u8) -> ChargerState {
+    match op_mode {
+        0 | 5 => ChargerState::Offline,
+        3 => ChargerState::Charging,
+        2 | 4 | 6 | 7 => ChargerState::Connected,
+        _ => ChargerState::NoCar,
+    }
+}
+
 /// Parses an observations response polled at `at` (receive time, like meter power).
 ///
-/// The op mode (109) and power (120) are required. A missing dynamic or max current stays
-/// `None`; missing session energy or offered current reads as 0; a missing cloud flag as
-/// connected (the poll itself just went through the cloud).
+/// The op mode (109) and power (120) are required. A missing dynamic or max current, session
+/// energy or offered current stays `None`; a missing cloud flag reads as reachable (the poll
+/// itself just went through the cloud).
 pub fn reading(body: &[u8], at: Timestamp) -> Result<ChargerReading, ParseError> {
     let parsed: Observations =
         serde_json::from_slice(body).map_err(|e| ParseError(e.to_string()))?;
@@ -153,12 +167,11 @@ pub fn reading(body: &[u8], at: Timestamp) -> Result<ChargerReading, ParseError>
             .map(|o| &o.value)
     };
     let num = |id: u32| get(id).and_then(number);
-    let mode = get(id::OP_MODE)
+    let op_mode = get(id::OP_MODE)
         .and_then(|v| match v {
             Value::String(s) => s.trim().parse::<u8>().ok(),
             other => other.as_u64().and_then(|n| u8::try_from(n).ok()),
         })
-        .map(ChargerMode::from_code)
         .ok_or_else(|| ParseError(format!("no op mode ({})", id::OP_MODE)))?;
     let power = num(id::POWER).ok_or_else(|| ParseError(format!("no power ({})", id::POWER)))?;
     // The raw dynamic current shows how a cleared limit reads.
@@ -170,23 +183,24 @@ pub fn reading(body: &[u8], at: Timestamp) -> Result<ChargerReading, ParseError>
     tracing::debug!(?dynamic, ?max, reason_for_no_current = ?reason, "easee observations");
     Ok(ChargerReading {
         at,
-        mode,
+        state: state(op_mode),
         power: Kw::new(power),
-        session: Kwh::new(num(id::SESSION_ENERGY).unwrap_or(0.0)),
-        dynamic_current: num(id::DYNAMIC_CURRENT).map(Ampere::new),
-        max_current: num(id::MAX_CURRENT).map(Ampere::new),
-        offered: Ampere::new(num(id::OFFERED).unwrap_or(0.0)),
-        connected: get(id::CONNECTED_TO_CLOUD).and_then(flag).unwrap_or(true),
+        session_energy: num(id::SESSION_ENERGY).map(Kwh::new),
+        limit: num(id::DYNAMIC_CURRENT).map(Ampere::new),
+        ceiling: num(id::MAX_CURRENT).map(Ampere::new),
+        offered: num(id::OFFERED).map(Ampere::new),
+        reachable: get(id::CONNECTED_TO_CLOUD).and_then(flag).unwrap_or(true),
     })
 }
 
-/// Body of `set_dynamic_charger_current`: whole amps and whole minutes (Easee wants
-/// integers; a TTL is rounded up so a limit never ends early, and is at least a minute).
-pub fn command_body(w: &ChargerWrite) -> Value {
+/// Body of `set_dynamic_charger_current`, sent at `now`: whole amps, and the whole minutes
+/// left until the write's `until` (Easee wants integers; the time is rounded up so a limit
+/// never ends early, and is at least a minute).
+pub fn command_body(w: &ChargerWrite, now: Timestamp) -> Value {
     // Currents are 0–40 A and TTLs minutes to hours, far inside i64.
     #[allow(clippy::cast_possible_truncation)]
     let amps = w.current.value().round() as i64;
-    let secs = w.ttl.as_secs().max(1);
+    let secs = w.until.duration_since(now).as_secs().max(1);
     let minutes = (secs + 59) / 60;
     serde_json::json!({ "amps": amps, "minutes": minutes })
 }
@@ -293,13 +307,13 @@ mod tests {
             reading(&b, at()).unwrap(),
             ChargerReading {
                 at: at(),
-                mode: ChargerMode::Charging,
+                state: ChargerState::Charging,
                 power: Kw::new(2.31),
-                session: Kwh::new(4.5),
-                dynamic_current: Some(Ampere::new(10.0)),
-                max_current: Some(Ampere::new(16.0)),
-                offered: Ampere::new(10.0),
-                connected: true,
+                session_energy: Some(Kwh::new(4.5)),
+                limit: Some(Ampere::new(10.0)),
+                ceiling: Some(Ampere::new(16.0)),
+                offered: Some(Ampere::new(10.0)),
+                reachable: true,
             }
         );
     }
@@ -312,13 +326,13 @@ mod tests {
             (250, "False".into()),
         ]);
         let r = reading(&b, at()).unwrap();
-        assert_eq!(r.mode, ChargerMode::Disconnected);
+        assert_eq!(r.state, ChargerState::NoCar);
         assert_eq!(r.power, Kw::ZERO);
-        assert_eq!(r.session, Kwh::ZERO);
-        assert_eq!(r.dynamic_current, None);
-        assert_eq!(r.max_current, None);
-        assert_eq!(r.offered, Ampere::ZERO);
-        assert!(!r.connected);
+        assert_eq!(r.session_energy, None);
+        assert_eq!(r.limit, None);
+        assert_eq!(r.ceiling, None);
+        assert_eq!(r.offered, None);
+        assert!(!r.reachable);
         let flags: Vec<_> = [
             Value::from("TRUE"),
             Value::from(0),
@@ -334,8 +348,21 @@ mod tests {
         assert_eq!(number(&serde_json::json!([1])), None);
         assert_eq!(number(&serde_json::json!({})), None);
         let defaults = reading(&body(&[(109, 9.into()), (120, 0.into())]), at()).unwrap();
-        assert!(defaults.connected, "no cloud flag: the poll went through");
-        assert_eq!(defaults.mode, ChargerMode::Unknown(9));
+        assert!(defaults.reachable, "no cloud flag: the poll went through");
+        assert_eq!(defaults.state, ChargerState::NoCar);
+    }
+
+    #[test]
+    fn op_modes_map_to_the_kinds_states() {
+        use ChargerState::{Charging, Connected, NoCar, Offline};
+        let states: Vec<_> = (0..=9).map(state).collect();
+        assert_eq!(
+            states,
+            [
+                Offline, NoCar, Connected, Charging, Connected, Offline, Connected, Connected,
+                NoCar, NoCar
+            ]
+        );
     }
 
     #[test]
@@ -361,10 +388,13 @@ mod tests {
     #[test]
     fn command_bodies_use_whole_amps_and_minutes() {
         let w = |amps: f64, ttl: SignedDuration| {
-            command_body(&ChargerWrite {
-                current: Ampere::new(amps),
-                ttl,
-            })
+            command_body(
+                &ChargerWrite {
+                    current: Ampere::new(amps),
+                    until: at() + ttl,
+                },
+                at(),
+            )
         };
         assert_eq!(
             w(9.0, SignedDuration::from_mins(10)),

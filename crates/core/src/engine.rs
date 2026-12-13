@@ -353,6 +353,16 @@ impl Engine {
                 });
                 hour.into_iter().chain(event).collect()
             }
+            Input::ChargerAvailability { device, online } => {
+                if let Some(c) = self
+                    .devices
+                    .get_mut(&device)
+                    .and_then(Device::as_charger_mut)
+                {
+                    c.online = online;
+                }
+                Vec::new()
+            }
             Input::SetMode { at, mode } => self.set_mode(at, mode),
             Input::SetShedAllowed { device, allowed } => {
                 let applies = self
@@ -1365,11 +1375,11 @@ mod tests {
 
     #[test]
     fn charger_session_energy_is_recorded_per_hour() {
-        use crate::charger::{ChargerMode, tests::reading};
+        use crate::charger::{ChargerState, tests::reading};
         let mut e = Engine::new(with_charger(), PersistedState::default(), ts(T0));
         let mut feed = |at: &str, session: f64| {
-            let mut r = reading(at, ChargerMode::Charging, 2.3);
-            r.session = Kwh::new(session);
+            let mut r = reading(at, ChargerState::Charging, 2.3);
+            r.session_energy = Some(Kwh::new(session));
             e.handle(Input::Charger {
                 device: id("car"),
                 reading: r,
@@ -1388,9 +1398,45 @@ mod tests {
     }
 
     #[test]
+    fn a_chargers_availability_topic_makes_it_unavailable_at_once() {
+        use crate::charger::{ChargerState, tests::reading};
+        let mut e = Engine::new(with_charger(), PersistedState::default(), ts(T0));
+        let r = reading("2026-11-15T17:00:00Z", ChargerState::Charging, 2.3);
+        e.handle(Input::Charger {
+            device: id("car"),
+            reading: r,
+        });
+        let available = |e: &mut Engine| {
+            let out = e.handle(Input::Tick {
+                at: ts("2026-11-15T17:00:10Z"),
+            });
+            out.iter().any(
+                |o| matches!(o, Output::PublishStatus(s) if s.chargers().next().unwrap().1.available),
+            )
+        };
+        assert!(available(&mut e));
+        let offline = |online| Input::ChargerAvailability {
+            device: id("car"),
+            online,
+        };
+        assert_eq!(e.handle(offline(false)), Vec::new());
+        assert!(!available(&mut e));
+        e.handle(offline(true));
+        assert!(available(&mut e));
+        // Not a charger: ignored.
+        assert_eq!(
+            e.handle(Input::ChargerAvailability {
+                device: id("bathroom"),
+                online: false,
+            }),
+            Vec::new()
+        );
+    }
+
+    #[test]
     fn charger_readings_reach_the_status_only_when_a_charger_is_configured() {
-        use crate::charger::{ChargerMode, tests::reading};
-        let r = reading("2026-11-15T17:00:00Z", ChargerMode::Charging, 2.3);
+        use crate::charger::{ChargerState, tests::reading};
+        let r = reading("2026-11-15T17:00:00Z", ChargerState::Charging, 2.3);
         let input = || Input::Charger {
             device: id("car"),
             reading: r,
@@ -1497,9 +1543,9 @@ mod tests {
 
     #[test]
     fn charger_inputs_for_unknown_or_other_devices_are_ignored() {
-        use crate::charger::{ChargerMode, tests::reading};
+        use crate::charger::{ChargerState, tests::reading};
         let mut e = Engine::new(with_charger(), PersistedState::default(), ts(T0));
-        let r = reading("2026-11-15T17:00:00Z", ChargerMode::Charging, 2.3);
+        let r = reading("2026-11-15T17:00:00Z", ChargerState::Charging, 2.3);
         for device in [id("bathroom"), id("ghost")] {
             assert_eq!(e.handle(Input::Charger { device, reading: r }), Vec::new());
         }

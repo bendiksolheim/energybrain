@@ -13,6 +13,7 @@ use energybrain_core::charger::ChargerWrite;
 use energybrain_core::clock::Clock;
 use energybrain_core::ids::DeviceId;
 use energybrain_core::io::Input;
+use jiff::Timestamp;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 
@@ -96,19 +97,24 @@ impl Link {
                 }
                 w = writes.recv() => {
                     let Some(w) = w else { return };
-                    self.write(w).await;
+                    self.write(w, clock.now()).await;
                 }
             }
         }
     }
 
-    async fn write(&mut self, w: ChargerWrite) {
-        match self.client.write(w).await {
+    /// Sends `w` at `now`, unless its `until` has passed on the way.
+    async fn write(&mut self, w: ChargerWrite, now: Timestamp) {
+        if w.until <= now {
+            tracing::warn!(current = %w.current, until = %w.until, "charger limit expired before it was sent");
+            return;
+        }
+        match self.client.write(w, now).await {
             Ok(outcome @ (CommandOutcome::Rejected | CommandOutcome::Expired)) => {
                 tracing::warn!(current = %w.current, ?outcome, "easee did not apply the charger limit");
             }
             Ok(outcome) => {
-                tracing::info!(current = %w.current, ttl = ?w.ttl, ?outcome, "charger limit sent");
+                tracing::info!(current = %w.current, until = %w.until, ?outcome, "charger limit sent");
             }
             Err(e) => tracing::warn!(current = %w.current, error = %e, "charger limit failed"),
         }

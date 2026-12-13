@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::charger::{ChargerConfig, ChargerMode, ChargerReading};
+use crate::charger::{ChargerConfig, ChargerReading, ChargerState};
 use crate::device::DeviceConfig;
 use crate::energy::HourEnergy;
 use crate::energy::{MeterConfig, Quality};
@@ -213,23 +213,27 @@ impl Ev {
     }
 
     fn reading(&self, now: Timestamp) -> ChargerReading {
-        let mode = match (self.plugged, self.power > 0.0) {
-            (false, _) => ChargerMode::Disconnected,
-            (true, true) => ChargerMode::Charging,
-            (true, false) => ChargerMode::ReadyToCharge,
+        let state = match (self.plugged, self.power > 0.0) {
+            (false, _) => ChargerState::NoCar,
+            (true, true) => ChargerState::Charging,
+            (true, false) => ChargerState::Connected,
         };
         ChargerReading {
             at: now,
-            mode,
+            state,
             power: Kw::new(self.power),
-            session: Kwh::ZERO,
-            dynamic_current: self
+            session_energy: Some(Kwh::ZERO),
+            limit: self
                 .dynamic
                 .filter(|&(_, until)| until > now)
                 .map(|(a, _)| Ampere::new(a)),
-            max_current: Some(Ampere::new(self.app_limit)),
-            offered: Ampere::new(if self.plugged { self.offered(now) } else { 0.0 }),
-            connected: true,
+            ceiling: Some(Ampere::new(self.app_limit)),
+            offered: Some(Ampere::new(if self.plugged {
+                self.offered(now)
+            } else {
+                0.0
+            })),
+            reachable: true,
         }
     }
 }
@@ -434,7 +438,7 @@ impl Sim {
                 }
             }
             if let Output::WriteCharger { write, .. } = &o {
-                self.ev.dynamic = Some((write.current.value(), self.now + write.ttl));
+                self.ev.dynamic = Some((write.current.value(), write.until));
             }
             if let Output::PublishStatus(s) = &o {
                 self.status = Some(s.clone());
@@ -594,12 +598,12 @@ fn describe(now: Timestamp, o: &Output) -> Option<String> {
         Output::WriteCharger { write, .. } => Some(format!(
             "{t} write charger {} for {} min",
             write.current,
-            write.ttl.as_mins()
+            write.until.duration_since(now).as_mins()
         )),
         Output::WouldWriteCharger { write, .. } => Some(format!(
             "{t} would write charger {} for {} min",
             write.current,
-            write.ttl.as_mins()
+            write.until.duration_since(now).as_mins()
         )),
         Output::PersistEvent(e) => Some(format!("{t} [{}] {}", e.mode, describe_event(&e.kind))),
         Output::PersistHour(e) if e.quality != Quality::Estimated => Some(format!(

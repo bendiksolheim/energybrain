@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use energybrain_core::charger::{ChargerMode, ChargerWrite};
+use energybrain_core::charger::{ChargerState, ChargerWrite};
 use energybrain_core::clock::{Clock, SimClock};
 use energybrain_core::io::Input;
 use energybrain_core::units::{Ampere, Kw};
@@ -22,7 +22,7 @@ fn at() -> Timestamp {
 fn nine_amps() -> ChargerWrite {
     ChargerWrite {
         current: Ampere::new(9.0),
-        ttl: SignedDuration::from_mins(10),
+        until: at() + SignedDuration::from_mins(10),
     }
 }
 
@@ -32,9 +32,12 @@ async fn logs_in_once_reads_and_writes() {
     let mut c = Client::new(cfg).unwrap();
     let r = c.read(at()).await.unwrap();
     assert_eq!(r.at, at());
-    assert_eq!(r.mode, ChargerMode::Charging);
+    assert_eq!(r.state, ChargerState::Charging);
     assert_eq!(r.power, Kw::new(2.3));
-    assert_eq!(c.write(nine_amps()).await.unwrap(), CommandOutcome::Sent);
+    assert_eq!(
+        c.write(nine_amps(), at()).await.unwrap(),
+        CommandOutcome::Sent
+    );
     c.read(at()).await.unwrap();
     let f = fake.lock().unwrap();
     assert_eq!((f.logins, f.refreshes, f.polls), (1, 0, 2));
@@ -100,7 +103,7 @@ async fn errors_are_typed() {
         Err(Error::Status { status: 404, .. })
     ));
     assert!(matches!(
-        other.write(nine_amps()).await,
+        other.write(nine_amps(), at()).await,
         Err(Error::Status { status: 401, .. })
     ));
 
@@ -211,6 +214,13 @@ async fn the_link_polls_backs_off_writes_and_stops_with_the_engine() {
     }
     w_tx.send(nine_amps()).await.unwrap();
     attempts(&fake, 3).await;
+    // A write whose time has passed on the way is dropped.
+    w_tx.send(ChargerWrite {
+        until: at(),
+        ..nine_amps()
+    })
+    .await
+    .unwrap();
 
     // Closing the write channel stops the link.
     drop(w_tx);

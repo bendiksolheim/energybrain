@@ -3,7 +3,7 @@
 //! offline), pinned to the device on the house plan. Built with every status and streamed with
 //! the [`StatusBar`](crate::status::StatusBar).
 
-use energybrain_core::charger::{ChargerMode, ChargerStatus, ChargerTarget};
+use energybrain_core::charger::{ChargerState, ChargerStatus, ChargerTarget};
 use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::io::{DeviceDetail, DeviceStatus, FloorStatus, HeatPumpStatus, Status};
@@ -240,7 +240,7 @@ pub fn callouts(status: &Status, tz: &TimeZone) -> Vec<Callout> {
                         )
                     }
                 }
-                DeviceDetail::Charger(c) if offline(c.freshness, c.reading.map(|r| r.mode)) => {
+                DeviceDetail::Charger(c) if offline(c.freshness, c.reading.map(|r| r.state)) => {
                     ("Not responding".to_owned(), Tone::Alert)
                 }
                 DeviceDetail::Charger(ChargerStatus {
@@ -271,8 +271,8 @@ pub fn callouts(status: &Status, tz: &TimeZone) -> Vec<Callout> {
 }
 
 /// A charger that stopped answering, or says it's offline or broken.
-fn offline(freshness: Freshness, mode: Option<ChargerMode>) -> bool {
-    freshness == Freshness::Stale || matches!(mode, Some(ChargerMode::Offline | ChargerMode::Error))
+fn offline(freshness: Freshness, state: Option<ChargerState>) -> bool {
+    freshness == Freshness::Stale || state == Some(ChargerState::Offline)
 }
 
 fn callout(d: &DeviceStatus, text: String, tone: Tone) -> Callout {
@@ -492,13 +492,13 @@ mod tests {
             available: true,
             reading: Some(ChargerReading {
                 at: ts("2026-11-15T17:19:30Z"),
-                mode: ChargerMode::Charging,
+                state: ChargerState::Charging,
                 power: Kw::new(2.3),
-                session: Kwh::new(4.0),
-                dynamic_current: None,
-                max_current: Some(Ampere::new(16.0)),
-                offered: Ampere::new(16.0),
-                connected: true,
+                session_energy: Some(Kwh::new(4.0)),
+                limit: None,
+                ceiling: Some(Ampere::new(16.0)),
+                offered: Some(Ampere::new(16.0)),
+                reachable: true,
             }),
             limit: None,
             shed_allowed: true,
@@ -560,8 +560,7 @@ mod tests {
             charger(|c| c.limit = Some(ChargerTarget::Pause)),
             charger(|c| c.override_until = Some(ts("2026-11-15T19:30:00Z"))),
             charger(|c| c.freshness = Freshness::Stale),
-            charger(|c| c.reading.as_mut().unwrap().mode = ChargerMode::Error),
-            charger(|c| c.reading.as_mut().unwrap().mode = ChargerMode::Offline),
+            charger(|c| c.reading.as_mut().unwrap().state = ChargerState::Offline),
             charger(|_| ()),
         ];
         assert_eq!(
@@ -576,7 +575,6 @@ mod tests {
                 row("car", "Limited to 6 A", Tone::Normal),
                 row("car", "Paused", Tone::Normal),
                 row("car", "App limit until 20:30", Tone::Normal),
-                row("car", "Not responding", Tone::Alert),
                 row("car", "Not responding", Tone::Alert),
                 row("car", "Not responding", Tone::Alert),
             ]

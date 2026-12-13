@@ -106,13 +106,17 @@ impl Client {
         Ok(api::reading(&resp.bytes().await?, at)?)
     }
 
-    /// Sets the charger's dynamic current.
-    pub async fn write(&mut self, w: ChargerWrite) -> Result<CommandOutcome, Error> {
+    /// Sets the charger's dynamic current at `now`, until the write's `until`.
+    pub async fn write(
+        &mut self,
+        w: ChargerWrite,
+        now: Timestamp,
+    ) -> Result<CommandOutcome, Error> {
         let url = self.url(&format!(
             "/api/chargers/{}/commands/set_dynamic_charger_current",
             self.cfg.serial
         ));
-        let body = api::command_body(&w);
+        let body = api::command_body(&w, now);
         let resp = self
             .send(|http, token| http.post(&url).json(&body).bearer_auth(token))
             .await?;

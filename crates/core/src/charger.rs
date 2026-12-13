@@ -1,14 +1,14 @@
-//! The EV charger (Easee Charge Lite): what it reports, what we know about it, and when to
-//! write its current limit.
+//! The EV charger kind: what it reports, what we know about it, and when to write its
+//! current limit.
 //!
-//! Readings come from polling Easee's cloud, so they are tens of seconds old.
+//! Readings may be tens of seconds old (a cloud poll, or a bridge in front of one).
 //! The HAN meter stays the truth for the hour's projection; a reading only tells the guard
 //! what the car draws and what it is offered.
 //!
-//! Every limit is written with a time to live, so it clears by itself if energybrain stops
-//! refreshing it. The charger offers the car the lowest of its limits, so the user's own
-//! "Charger limit" in the app stays the ceiling. A dynamic limit we didn't write is the
-//! user's "Temporary charging limit": an override that keeps the guard away from the
+//! Every limit is written to hold until an absolute time, so it clears by itself if
+//! energybrain stops refreshing it. The charger offers the car the lowest of its limits, so
+//! the user's own persistent maximum (the `ceiling`) stays the ceiling. A limit we didn't
+//! write is the user's own temporary one: an override that keeps the guard away from the
 //! charger for a while.
 
 use jiff::{SignedDuration, Timestamp};
@@ -32,88 +32,52 @@ fn same(a: Ampere, b: Ampere) -> bool {
     (a.value() - b.value()).abs() < SAME_CURRENT
 }
 
-/// The charger's operating mode (Easee observation 109).
+/// What the charger is doing, in the kind's own terms: each product's states are mapped onto
+/// these (in the config for a mapped charger, in the driver for Easee).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ChargerMode {
-    /// The charger is offline.
+pub enum ChargerState {
+    /// The charger is offline or in an error state.
     Offline,
-    /// No car connected.
-    Disconnected,
-    /// A car is connected and the charger waits for the car or for load balancing.
-    AwaitingStart,
-    /// Charging.
+    /// No car is connected.
+    NoCar,
+    /// A car is connected but not charging (waiting, paused, full or not authorised yet).
+    Connected,
+    /// A car is charging.
     Charging,
-    /// The car has paused or stopped charging.
-    Completed,
-    /// The charger is in an error state.
-    Error,
-    /// The charger offers current, but the car takes none.
-    ReadyToCharge,
-    /// Waiting for authentication.
-    AwaitingAuthentication,
-    /// De-authenticating.
-    Deauthenticating,
-    /// A code missing from Easee's table when this was written; treated as not charging.
-    Unknown(u8),
 }
 
-impl ChargerMode {
-    /// Maps Easee's op-mode code.
-    pub const fn from_code(code: u8) -> Self {
-        match code {
-            0 => Self::Offline,
-            1 => Self::Disconnected,
-            2 => Self::AwaitingStart,
-            3 => Self::Charging,
-            4 => Self::Completed,
-            5 => Self::Error,
-            6 => Self::ReadyToCharge,
-            7 => Self::AwaitingAuthentication,
-            8 => Self::Deauthenticating,
-            other => Self::Unknown(other),
-        }
-    }
-
+impl ChargerState {
     /// Whether a car is plugged in. Only then can a limit change anything; unplugging also
     /// clears the charger's dynamic current by itself.
     pub const fn car_connected(self) -> bool {
         match self {
-            Self::AwaitingStart
-            | Self::Charging
-            | Self::Completed
-            | Self::ReadyToCharge
-            | Self::AwaitingAuthentication => true,
-            Self::Offline
-            | Self::Disconnected
-            | Self::Error
-            | Self::Deauthenticating
-            | Self::Unknown(_) => false,
+            Self::Connected | Self::Charging => true,
+            Self::Offline | Self::NoCar => false,
         }
     }
 }
 
-/// One poll of the charger.
+/// One reading of the charger, taken whole so a change is never seen half-way.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct ChargerReading {
-    /// When it was polled (receive time, like meter power).
+    /// When it was taken: the payload's own time, or else the receive time.
     pub at: Timestamp,
-    /// Operating mode.
-    pub mode: ChargerMode,
+    /// What the charger is doing.
+    pub state: ChargerState,
     /// What the car draws.
     pub power: Kw,
-    /// Energy charged in the current session.
-    #[serde(rename = "session_energy")]
-    pub session: Kwh,
-    /// The volatile limit (ours, or the app's "Temporary charging limit"), if one is set.
-    pub dynamic_current: Option<Ampere>,
-    /// The persistent limit (the app's "Charger limit"), if known.
-    pub max_current: Option<Ampere>,
-    /// What the pilot signal offers the car right now.
-    pub offered: Ampere,
-    /// Whether the charger is connected to Easee's cloud. When it isn't, the reading is
-    /// cached and writes can't reach it.
-    pub connected: bool,
+    /// Energy charged in the current session, if the charger reports it.
+    pub session_energy: Option<Kwh>,
+    /// The volatile limit in force (ours, or the user's temporary one), if one is set.
+    pub limit: Option<Ampere>,
+    /// The user's persistent maximum, if known.
+    pub ceiling: Option<Ampere>,
+    /// What the car is offered right now, if known (status only).
+    pub offered: Option<Ampere>,
+    /// Whether a write can reach the charger (for Easee: whether it is connected to the
+    /// cloud). When it can't, the reading may be cached.
+    pub reachable: bool,
 }
 
 /// What the guard wants from the charger while it limits it.
@@ -145,13 +109,14 @@ impl ChargerTarget {
     }
 }
 
-/// A dynamic-current write: `set_dynamic_charger_current { amps, minutes }`.
+/// A limit to write. `until` is an absolute time, so a command that is delayed on its way
+/// never outlives its intent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChargerWrite {
     /// The limit (0 A pauses; `max_current` releases).
     pub current: Ampere,
-    /// After this the charger clears the limit by itself.
-    pub ttl: SignedDuration,
+    /// At this time the charger clears the limit by itself.
+    pub until: Timestamp,
 }
 
 /// Our last real write, persisted so a restart neither forgets a limit still in force nor
@@ -166,7 +131,7 @@ pub struct ChargerWriteRecord {
     pub until: Timestamp,
 }
 
-/// The user's "Temporary charging limit": the guard leaves the charger alone until `until`.
+/// The user's own temporary limit: the guard leaves the charger alone until `until`.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct ChargerOverride {
     /// The user's limit.
@@ -275,6 +240,8 @@ pub struct Charger {
     /// The user's latest temporary limit, active or expired (kept so an expired one isn't
     /// detected again).
     pub manual: Option<ChargerOverride>,
+    /// What the charger's availability topic said last; `true` until it says otherwise.
+    pub online: bool,
     /// Hourly energy from the readings' session energy.
     energy: SessionCounter,
 }
@@ -290,14 +257,17 @@ impl Charger {
             last_would_write: None,
             shed_allowed_override: None,
             manual: None,
+            online: true,
             energy: SessionCounter::default(),
         }
     }
 
-    /// Records a reading's session energy; returns the previous hour's energy once it is
-    /// complete.
+    /// Records a reading's session energy, if it has one; returns the previous hour's energy
+    /// once it is complete.
     pub fn on_energy(&mut self, reading: &ChargerReading) -> Option<(HourStart, Kwh)> {
-        self.energy.record(reading.at, reading.session)
+        reading
+            .session_energy
+            .and_then(|e| self.energy.record(reading.at, e))
     }
 
     /// Records a reading. One older than the latest (a slow poll overtaken by a faster
@@ -311,13 +281,13 @@ impl Charger {
             return None;
         }
         self.reading = Some(reading);
-        if !reading.mode.car_connected() {
+        if !reading.state.car_connected() {
             // Unplugging clears the charger's dynamic current, and with it the override.
             self.manual = None;
             return None;
         }
-        let ceiling = reading.max_current.unwrap_or(self.config.max_current);
-        let Some(d) = reading.dynamic_current.filter(|&d| d < ceiling) else {
+        let ceiling = reading.ceiling.unwrap_or(self.config.max_current);
+        let Some(d) = reading.limit.filter(|&d| d < ceiling) else {
             // No temporary limit any more (cleared, or back at the charger limit): the user
             // removed theirs, so the override ends.
             self.manual = None;
@@ -347,12 +317,13 @@ impl Charger {
     }
 
     /// Whether the guard can rely on the charger at `now`: a fresh reading from a charger
-    /// that is connected to the cloud (so a write would reach it).
+    /// that is online and reachable (so a write would reach it).
     pub fn available(&self, now: Timestamp) -> bool {
-        self.freshness(now) == Freshness::Fresh
+        self.online
+            && self.freshness(now) == Freshness::Fresh
             && self
                 .reading
-                .is_some_and(|r| r.connected && r.mode != ChargerMode::Offline)
+                .is_some_and(|r| r.reachable && r.state != ChargerState::Offline)
     }
 
     /// The device id.
@@ -380,7 +351,7 @@ impl Charger {
     /// within the charger's own maximum.
     pub fn ceiling(&self) -> Ampere {
         self.reading
-            .and_then(|r| r.max_current)
+            .and_then(|r| r.ceiling)
             .map_or(self.config.max_current, |m| m.min(self.config.max_current))
     }
 
@@ -405,7 +376,7 @@ impl Charger {
         let Some(r) = self.reading else {
             return ChargerActuation::None;
         };
-        if !r.mode.car_connected() || self.active_override(now).is_some() {
+        if !r.state.car_connected() || self.active_override(now).is_some() {
             self.last_would_write = None;
             self.previous_write = self.last_write.map(|w| w.current).or(self.previous_write);
             return match self.last_write.take() {
@@ -426,13 +397,12 @@ impl Charger {
                     return ChargerActuation::None;
                 }
                 self.last_would_write = want;
-                ChargerActuation::WouldWrite(self.write_for(want))
+                ChargerActuation::WouldWrite(self.write_for(want, now))
             }
             Mode::Active => match want {
                 Some(current) => {
                     let due = self.last_write.is_none_or(|w| {
-                        let confirmed =
-                            r.at > w.at && r.dynamic_current.is_some_and(|d| same(d, w.current));
+                        let confirmed = r.at > w.at && r.limit.is_some_and(|d| same(d, w.current));
                         !same(w.current, current)
                             || now.duration_since(w.at) >= self.config.ttl / 2
                             || (!confirmed
@@ -447,13 +417,13 @@ impl Charger {
                         at: now,
                         until: now + self.config.ttl,
                     });
-                    ChargerActuation::Write(self.write_for(Some(current)))
+                    ChargerActuation::Write(self.write_for(Some(current), now))
                 }
                 None => match self.last_write.take() {
                     Some(w) => {
                         self.previous_write = Some(w.current);
                         if w.until > now {
-                            ChargerActuation::Write(self.write_for(None))
+                            ChargerActuation::Write(self.write_for(None, now))
                         } else {
                             ChargerActuation::Forget
                         }
@@ -464,15 +434,15 @@ impl Charger {
         }
     }
 
-    fn write_for(&self, current: Option<Ampere>) -> ChargerWrite {
+    fn write_for(&self, current: Option<Ampere>, now: Timestamp) -> ChargerWrite {
         match current {
             Some(current) => ChargerWrite {
                 current,
-                ttl: self.config.ttl,
+                until: now + self.config.ttl,
             },
             None => ChargerWrite {
                 current: self.config.max_current,
-                ttl: RELEASE_TTL,
+                until: now + RELEASE_TTL,
             },
         }
     }
@@ -506,7 +476,7 @@ impl Charger {
         };
         if !self.sheddable(now) {
             Some(ReleaseReason::NotSheddable)
-        } else if !r.mode.car_connected() {
+        } else if !r.state.car_connected() {
             Some(ReleaseReason::CarDisconnected)
         } else if !self.available(now) {
             Some(ReleaseReason::ChargerUnavailable)
@@ -586,7 +556,7 @@ impl Charger {
             return Down::NOTHING;
         };
         let charging = held.is_some()
-            || (r.mode == ChargerMode::Charging && r.power > self.config.charging_threshold);
+            || (r.state == ChargerState::Charging && r.power > self.config.charging_threshold);
         if !(charging && self.available(now) && self.sheddable(now)) {
             return Down::NOTHING;
         }
@@ -704,7 +674,7 @@ impl Charger {
 pub struct ChargerStatus {
     /// How current the latest reading is.
     pub freshness: Freshness,
-    /// Whether the guard can rely on it (fresh and connected).
+    /// Whether the guard can rely on it (fresh, online and reachable).
     pub available: bool,
     /// The latest reading.
     pub reading: Option<ChargerReading>,
@@ -721,16 +691,16 @@ pub(crate) mod tests {
     use super::*;
     use crate::floor::tests::ts;
 
-    pub(crate) fn reading(at: &str, mode: ChargerMode, power: f64) -> ChargerReading {
+    pub(crate) fn reading(at: &str, state: ChargerState, power: f64) -> ChargerReading {
         ChargerReading {
             at: ts(at),
-            mode,
+            state,
             power: Kw::new(power),
-            session: Kwh::new(3.2),
-            dynamic_current: None,
-            max_current: Some(Ampere::new(15.0)),
-            offered: Ampere::new(10.0),
-            connected: true,
+            session_energy: Some(Kwh::new(3.2)),
+            limit: None,
+            ceiling: Some(Ampere::new(15.0)),
+            offered: Some(Ampere::new(10.0)),
+            reachable: true,
         }
     }
 
@@ -740,42 +710,26 @@ pub(crate) mod tests {
 
     fn charging_at(at: &str) -> Charger {
         let mut c = Charger::new(ChargerConfig::default());
-        c.on_reading(reading(at, ChargerMode::Charging, 3.4));
+        c.on_reading(reading(at, ChargerState::Charging, 3.4));
         c
     }
 
     #[test]
-    fn maps_every_op_mode_code() {
-        let modes: Vec<_> = (0..=9).map(ChargerMode::from_code).collect();
-        assert_eq!(
-            modes,
-            [
-                ChargerMode::Offline,
-                ChargerMode::Disconnected,
-                ChargerMode::AwaitingStart,
-                ChargerMode::Charging,
-                ChargerMode::Completed,
-                ChargerMode::Error,
-                ChargerMode::ReadyToCharge,
-                ChargerMode::AwaitingAuthentication,
-                ChargerMode::Deauthenticating,
-                ChargerMode::Unknown(9),
-            ]
-        );
-        let connected: Vec<_> = modes.iter().map(|m| m.car_connected()).collect();
-        assert_eq!(
-            connected,
-            [
-                false, false, true, true, true, false, true, true, false, false
-            ]
-        );
+    fn only_connected_and_charging_have_a_car() {
+        let states = [
+            ChargerState::Offline,
+            ChargerState::NoCar,
+            ChargerState::Connected,
+            ChargerState::Charging,
+        ];
+        let connected = states.map(ChargerState::car_connected);
+        assert_eq!(connected, [false, false, true, true]);
     }
 
     #[test]
-    fn modes_and_targets_serialize_in_snake_case() {
+    fn states_and_targets_serialize_in_snake_case() {
         let json = |v: &dyn erased::Ser| v.json();
-        assert_eq!(json(&ChargerMode::ReadyToCharge), r#""ready_to_charge""#);
-        assert_eq!(json(&ChargerMode::Unknown(42)), r#"{"unknown":42}"#);
+        assert_eq!(json(&ChargerState::NoCar), r#""no_car""#);
         assert_eq!(json(&ChargerTarget::Pause), r#"{"type":"pause"}"#);
         assert_eq!(
             json(&ChargerTarget::Limit(a(9.0))),
@@ -806,11 +760,15 @@ pub(crate) mod tests {
     #[test]
     fn keeps_the_newest_reading() {
         let mut c = Charger::new(ChargerConfig::default());
-        let newer = reading("2026-11-15T17:00:30Z", ChargerMode::Charging, 2.3);
+        let newer = reading("2026-11-15T17:00:30Z", ChargerState::Charging, 2.3);
         c.on_reading(newer);
-        c.on_reading(reading("2026-11-15T17:00:00Z", ChargerMode::Completed, 0.0));
+        c.on_reading(reading(
+            "2026-11-15T17:00:00Z",
+            ChargerState::Connected,
+            0.0,
+        ));
         assert_eq!(c.reading, Some(newer));
-        let same_time = reading("2026-11-15T17:00:30Z", ChargerMode::Completed, 0.0);
+        let same_time = reading("2026-11-15T17:00:30Z", ChargerState::Connected, 0.0);
         c.on_reading(same_time);
         assert_eq!(c.reading, Some(same_time));
     }
@@ -822,19 +780,27 @@ pub(crate) mod tests {
         assert_eq!(c.freshness(at("2026-11-15T17:00:00Z")), Freshness::NoData);
         assert!(!c.available(at("2026-11-15T17:00:00Z")));
 
-        c.on_reading(reading("2026-11-15T17:00:00Z", ChargerMode::Charging, 2.3));
+        c.on_reading(reading("2026-11-15T17:00:00Z", ChargerState::Charging, 2.3));
         assert_eq!(c.freshness(at("2026-11-15T17:03:00Z")), Freshness::Fresh);
         assert!(c.available(at("2026-11-15T17:03:00Z")));
         assert_eq!(c.freshness(at("2026-11-15T17:03:01Z")), Freshness::Stale);
         assert!(!c.available(at("2026-11-15T17:03:01Z")));
 
-        let mut offline = reading("2026-11-15T17:00:00Z", ChargerMode::Offline, 0.0);
+        let mut offline = reading("2026-11-15T17:00:00Z", ChargerState::Offline, 0.0);
         c.on_reading(offline);
         assert!(!c.available(at("2026-11-15T17:00:10Z")), "offline");
-        offline.mode = ChargerMode::Charging;
-        offline.connected = false;
+        offline.state = ChargerState::Charging;
+        offline.reachable = false;
         c.on_reading(offline);
-        assert!(!c.available(at("2026-11-15T17:00:10Z")), "no cloud");
+        assert!(!c.available(at("2026-11-15T17:00:10Z")), "unreachable");
+        offline.reachable = true;
+        c.on_reading(offline);
+        assert!(c.available(at("2026-11-15T17:00:10Z")));
+        c.online = false;
+        assert!(
+            !c.available(at("2026-11-15T17:00:10Z")),
+            "its availability topic"
+        );
     }
 
     #[test]
@@ -846,7 +812,7 @@ pub(crate) mod tests {
             a(32.0),
             "no reading: the charger's own maximum"
         );
-        c.on_reading(reading("2026-11-15T17:00:00Z", ChargerMode::Charging, 2.3));
+        c.on_reading(reading("2026-11-15T17:00:00Z", ChargerState::Charging, 2.3));
         assert_eq!(c.ceiling(), a(15.0), "the user's charger limit");
         let now = ts("2026-11-15T17:00:10Z");
         assert!(c.sheddable(now));
@@ -865,8 +831,8 @@ pub(crate) mod tests {
     fn detects_the_users_temporary_limit_but_not_ours_or_a_cleared_one() {
         let mut c = Charger::new(ChargerConfig::default());
         let with = |d: Option<f64>, at: &str| {
-            let mut r = reading(at, ChargerMode::Charging, 2.3);
-            r.dynamic_current = d.map(a);
+            let mut r = reading(at, ChargerState::Charging, 2.3);
+            r.limit = d.map(a);
             r
         };
         // A cleared limit, whatever it reads as.
@@ -910,11 +876,7 @@ pub(crate) mod tests {
             c.on_reading(with(Some(8.0), "2026-11-15T19:01:30Z"))
                 .is_some()
         );
-        c.on_reading(reading(
-            "2026-11-15T19:02:00Z",
-            ChargerMode::Disconnected,
-            0.0,
-        ));
+        c.on_reading(reading("2026-11-15T19:02:00Z", ChargerState::NoCar, 0.0));
         assert_eq!(c.manual, None);
     }
 
@@ -923,16 +885,16 @@ pub(crate) mod tests {
         let mut c = charging_at("2026-11-15T17:00:00Z");
         let t = |s: &str| ts(&format!("2026-11-15T{s}Z"));
         let limit = Some(ChargerTarget::Limit(a(9.0)));
-        let write = |current: f64, ttl: i64| {
+        let write = |current: f64, until: &str| {
             ChargerActuation::Write(ChargerWrite {
                 current: a(current),
-                ttl: SignedDuration::from_mins(ttl),
+                until: t(until),
             })
         };
 
         assert_eq!(
             c.actuate(Mode::Active, limit, t("17:00:10")),
-            write(9.0, 10)
+            write(9.0, "17:10:10")
         );
         assert_eq!(
             c.last_write,
@@ -948,8 +910,8 @@ pub(crate) mod tests {
             ChargerActuation::None
         );
         // Confirmed by a poll: no retry, only the refresh at half the TTL.
-        let mut r = reading("2026-11-15T17:00:40Z", ChargerMode::Charging, 2.1);
-        r.dynamic_current = Some(a(9.0));
+        let mut r = reading("2026-11-15T17:00:40Z", ChargerState::Charging, 2.1);
+        r.limit = Some(a(9.0));
         c.on_reading(r);
         assert_eq!(
             c.actuate(Mode::Active, limit, t("17:03:00")),
@@ -958,7 +920,7 @@ pub(crate) mod tests {
         c.reading.as_mut().unwrap().at = t("17:05:00");
         assert_eq!(
             c.actuate(Mode::Active, limit, t("17:05:10")),
-            write(9.0, 10)
+            write(9.0, "17:15:10")
         );
         // Unconfirmed after `min_change_interval`: presumed lost, retried.
         c.reading.as_mut().unwrap().at = t("17:06:00");
@@ -967,20 +929,23 @@ pub(crate) mod tests {
             ChargerActuation::None,
             "the 17:06 poll still shows 9 A"
         );
-        c.reading.as_mut().unwrap().dynamic_current = None;
+        c.reading.as_mut().unwrap().limit = None;
         assert_eq!(
             c.actuate(Mode::Active, limit, t("17:07:10")),
-            write(9.0, 10)
+            write(9.0, "17:17:10")
         );
         // A different target is written at once; the old one is still "ours".
         let seven = Some(ChargerTarget::Limit(a(7.0)));
         assert_eq!(
             c.actuate(Mode::Active, seven, t("17:07:20")),
-            write(7.0, 10)
+            write(7.0, "17:17:20")
         );
         assert_eq!(c.previous_write, Some(a(9.0)));
-        // No target: release with the charger's maximum and a short TTL.
-        assert_eq!(c.actuate(Mode::Active, None, t("17:07:30")), write(32.0, 1));
+        // No target: release with the charger's maximum for a minute.
+        assert_eq!(
+            c.actuate(Mode::Active, None, t("17:07:30")),
+            write(32.0, "17:08:30")
+        );
         assert_eq!(c.last_write, None);
         assert_eq!(c.previous_write, Some(a(7.0)));
         assert_eq!(
@@ -1010,7 +975,7 @@ pub(crate) mod tests {
         let limit = Some(ChargerTarget::Pause);
         let now = ts("2026-11-15T17:00:00Z");
         assert_eq!(c.actuate(Mode::Active, limit, now), ChargerActuation::None);
-        c.on_reading(reading("2026-11-15T16:50:00Z", ChargerMode::Charging, 2.3));
+        c.on_reading(reading("2026-11-15T16:50:00Z", ChargerState::Charging, 2.3));
         assert_eq!(
             c.actuate(Mode::Active, limit, now),
             ChargerActuation::None,
@@ -1024,11 +989,7 @@ pub(crate) mod tests {
         let limit = Some(ChargerTarget::Limit(a(9.0)));
         let now = ts("2026-11-15T17:00:10Z");
         c.actuate(Mode::Active, limit, now);
-        c.on_reading(reading(
-            "2026-11-15T17:00:20Z",
-            ChargerMode::Disconnected,
-            0.0,
-        ));
+        c.on_reading(reading("2026-11-15T17:00:20Z", ChargerState::NoCar, 0.0));
         assert_eq!(c.actuate(Mode::Active, None, now), ChargerActuation::Forget);
         assert_eq!(c.previous_write, Some(a(9.0)));
         assert_eq!(c.actuate(Mode::Active, None, now), ChargerActuation::None);
@@ -1051,7 +1012,7 @@ pub(crate) mod tests {
         let would = |current: f64, ttl: i64| {
             ChargerActuation::WouldWrite(ChargerWrite {
                 current: a(current),
-                ttl: SignedDuration::from_mins(ttl),
+                until: now + SignedDuration::from_mins(ttl),
             })
         };
         assert_eq!(c.actuate(Mode::Observe, None, now), ChargerActuation::None);
@@ -1078,8 +1039,8 @@ pub(crate) mod tests {
             at: ts("2026-11-15T16:59:00Z"),
             until: ts("2026-11-15T17:09:00Z"),
         });
-        let mut r = reading("2026-11-15T17:00:00Z", ChargerMode::Charging, 2.3);
-        r.dynamic_current = Some(Ampere::new(10.0));
+        let mut r = reading("2026-11-15T17:00:00Z", ChargerState::Charging, 2.3);
+        r.limit = Some(Ampere::new(10.0));
         assert_eq!(c.on_reading(r), None, "our own limit");
         let limit = Some(ChargerTarget::Limit(a(10.0)));
         insta::assert_snapshot!(serde_json::to_string_pretty(&c.status(now, limit)).unwrap());

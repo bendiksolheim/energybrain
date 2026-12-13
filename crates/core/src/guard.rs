@@ -461,7 +461,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::charger::{Charger, ChargerMode, ChargerReading};
+    use crate::charger::{Charger, ChargerReading, ChargerState};
     use crate::energy::Basis;
     use crate::floor::Floor;
     use crate::floor::Override;
@@ -904,13 +904,13 @@ mod tests {
         let mut c = Charger::new(cfg);
         c.on_reading(ChargerReading {
             at,
-            mode: ChargerMode::Charging,
+            state: ChargerState::Charging,
             power: Kw::new(kw),
-            session: Kwh::ZERO,
-            dynamic_current: None,
-            max_current: Some(Ampere::new(16.0)),
-            offered: Ampere::new(16.0),
-            connected: true,
+            session_energy: Some(Kwh::ZERO),
+            limit: None,
+            ceiling: Some(Ampere::new(16.0)),
+            offered: Some(Ampere::new(16.0)),
+            reachable: true,
         });
         c
     }
