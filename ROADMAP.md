@@ -18,8 +18,8 @@ energybrain as a bridge on MQTT. See [energybrain-config](crates/config/README.m
 | Heat pump: a readable state | A unit that reports its setpoint or power (its own Wi-Fi, or Modbus through a bridge) could map them as properties, confirming commands instead of repeating them |
 | Water heater | A `water_heater` kind: on/off, deferrable, with a daily energy need |
 | A floor on a plain relay | A new kind, rather than a driver that changes what `floor` means |
-| Easee bridge | Easee's cloud (tokens, backoff, `Retry-After`) as a separate bridge publishing a mapped charger's topics, checked against the Easee driver in observe mode; then the driver goes |
-| Command results | A bridge's accepted/rejected result for a charger limit, logged, and awaited (up to a timeout) for the release at shutdown |
+| Easee driver removal | [easee-mqtt](https://github.com/bendiksolheim/easee-mqtt) publishes the topics of a mapped charger. Once it is checked against the Easee driver in observe mode, the driver goes. |
+| Command results | A bridge's result for a charger limit (easee-mqtt publishes one on `<base>/limit/result`), logged, and awaited (up to a timeout) for the release at shutdown |
 | Interleaved steps | E.g. car to 6 A → bathroom → pause the car, as steps with their own priorities. Today a device goes all the way down before the next one. |
 | EV departure target | "Full by 07:00", which limits how much the charger may be shed |
 

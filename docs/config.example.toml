@@ -384,7 +384,8 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 # Power above this counts as charging.
 # charging_threshold_kw = 0.5
 # Properties: one JSON reading, a limit to write, and optionally an availability topic. This
-# example reads a bridge in front of Easee's cloud that publishes the raw observations.
+# example reads easee-mqtt (github.com/bendiksolheim/easee-mqtt) with MQTT_TOPIC=easee/car,
+# a bridge in front of Easee's cloud that publishes the raw observations.
 # [device.reading]
 # get = "easee/car/reading"
 # Optional: a path to the reading's own RFC 3339 time (else the receive time).
