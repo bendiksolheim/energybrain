@@ -257,7 +257,7 @@ mod tests {
     fn example() -> Config {
         let monitor = format!(
             "{EXAMPLE}\n[[device]]\nid = \"sauna\"\nkind = \"monitor\"\n\
-             [device.mqtt]\npower_topic = \"shellies/sauna/power\"\n\
+             [device.power]\nget = \"shellies/sauna/power\"\nunit = \"W\"\n\
              [[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\nroom = \"garage\"\n\
              [device.easee]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\n"
         );

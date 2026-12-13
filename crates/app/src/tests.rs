@@ -89,10 +89,15 @@ fn config(mqtt_port: u16, store: &Path) -> Config {
         name = "Bathroom"
         kind = "floor"
         priority = 1
-        [device.zwave_thermostat]
-        setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
-        power_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
-        energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
+        [device.setpoint]
+        get = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
+        set = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set"
+        [device.power]
+        get = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+        unit = "W"
+        [device.energy]
+        get = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
+        unit = "kWh"
         "#,
         store.display()
     );
@@ -448,7 +453,8 @@ async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() 
     )
     .unwrap();
     cfg.engine.devices = hp.engine.devices;
-    cfg.topics.thermostats = Vec::new();
+    cfg.topics.reads = Vec::new();
+    cfg.topics.setpoints = Vec::new();
     cfg.topics.heat_pumps = hp.topics.heat_pumps;
     cfg.topics.sheddable = hp.topics.sheddable;
     let store = Box::new(SqliteStore::open(&db).unwrap());

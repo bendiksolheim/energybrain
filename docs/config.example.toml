@@ -115,9 +115,26 @@ restore_stagger_minutes = 2
 #             Without it the device is only in the device list.
 #   position  Optional, needs room: [x, y] in metres on that room's storey, where the device's
 #             icon goes instead of the room's centre.
-# Settings of the kind sit on the device itself; settings of the driver (how energybrain
-# reaches the device) sit in a sub-table named after the driver, e.g. [device.zwave_thermostat].
-# A driver that does not fit the kind, or a key in the wrong place, is rejected at startup.
+# Settings of the kind sit on the device itself. How energybrain reaches the device sits in
+# sub-tables:
+#   - a floor's and a monitor's properties are mapped to MQTT topics, one sub-table per
+#     property, e.g. [device.power] (the keys are below);
+#   - a heat pump and a charger are reached through a driver, in a sub-table named after it,
+#     e.g. [device.tasmota_ir].
+# A property or driver that does not fit the kind, or a key in the wrong place, is rejected at
+# startup.
+#
+# A property's table maps it to topics:
+#   get       Required. The topic energybrain reads the property from.
+#   json      Optional. A dotted path to a number in a JSON payload, e.g. "ENERGY.Power".
+#             Left out, the payload is a plain number, like "1500" or "21.5".
+#   unit      The unit the device sends: "W" or "kW" for power, "Wh" or "kWh" for energy
+#             (required for both), "°C" for a setpoint (the default, and the only choice).
+#   set       Only on a property energybrain writes, and required there: the topic it writes to.
+#   template  Optional, with set: the payload of a write, with {value} where the number goes,
+#             e.g. '{"current_heating_setpoint": {value}}'. Left out, a plain number is sent.
+# Several properties, of one device or several, may read the same topic (a plug that sends
+# its power and energy in one JSON message, each with its own json path).
 #
 # kind = "floor": optional keys, with their defaults
 #   shed_allowed = true          Whether the guard may shed this floor. HomeKit can switch it at
@@ -146,12 +163,15 @@ restore_stagger_minutes = 2
 #   deadband = 0.25              Setpoint differences up to this many °C are not worth a write.
 #   min_interval_secs = 60       Minimum seconds between two writes that lower this thermostat;
 #                                writes that restore it are never delayed by this.
-# Driver [device.zwave_thermostat]: a thermostat in Z-Wave JS UI's "value only" mode (plain
-# numbers, no JSON). These are the Heatit Z-TRM3 topics under zwave/<Room>/<Device>/.
-#   setpoint_topic  Required. The heating setpoint in °C; writes go to <setpoint_topic>/set.
-#   power_topic     Optional. Power the heater draws now, in watts (about 0.1 W while idle).
-#   energy_topic    Optional. The thermostat's cumulative energy counter in kWh, used to log
-#                   each floor's hourly use.
+# Properties:
+#   [device.setpoint]  Required, read and written. The heating setpoint the thermostat
+#                      reports; a change you make on it shows up here and becomes the floor's
+#                      new normal.
+#   [device.power]     Optional. Power the heater draws now.
+#   [device.energy]    Optional. A cumulative energy counter, used to log each floor's hourly
+#                      use.
+# These floors are Heatit Z-TRM3 thermostats in Z-Wave JS UI's "value only" mode (plain
+# numbers, no JSON), under zwave/<Room>/<Device>/ (crates/mqtt/README.md).
 # ---------------------------------------------------------------------------------------------
 
 # Large room with the biggest heater, so shedding it helps the most.
@@ -161,10 +181,15 @@ name = "Bathroom"
 kind = "floor"
 room = "bathroom"
 priority = 1
-[device.zwave_thermostat]
-setpoint_topic = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
-power_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
-energy_topic = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
+[device.setpoint]
+get = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
+set = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set"
+[device.power]
+get = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+unit = "W"
+[device.energy]
+get = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
+unit = "kWh"
 
 # Laundry-room heating cable, measured at about 575 W.
 [[device]]
@@ -174,10 +199,15 @@ kind = "floor"
 room = "laundry"
 priority = 2
 nominal_kw = 0.6
-[device.zwave_thermostat]
-setpoint_topic = "zwave/Laundry/Heating_cable/67/1/setpoint/1"
-power_topic = "zwave/Laundry/Heating_cable/50/1/value/66049"
-energy_topic = "zwave/Laundry/Heating_cable/50/1/value/65537"
+[device.setpoint]
+get = "zwave/Laundry/Heating_cable/67/1/setpoint/1"
+set = "zwave/Laundry/Heating_cable/67/1/setpoint/1/set"
+[device.power]
+get = "zwave/Laundry/Heating_cable/50/1/value/66049"
+unit = "W"
+[device.energy]
+get = "zwave/Laundry/Heating_cable/50/1/value/65537"
+unit = "kWh"
 
 [[device]]
 id = "hallway"
@@ -185,10 +215,15 @@ name = "Hallway"
 kind = "floor"
 room = "hallway"
 priority = 3
-[device.zwave_thermostat]
-setpoint_topic = "zwave/Hallway/Floor_hallway/67/1/setpoint/1"
-power_topic = "zwave/Hallway/Floor_hallway/50/1/value/66049"
-energy_topic = "zwave/Hallway/Floor_hallway/50/1/value/65537"
+[device.setpoint]
+get = "zwave/Hallway/Floor_hallway/67/1/setpoint/1"
+set = "zwave/Hallway/Floor_hallway/67/1/setpoint/1/set"
+[device.power]
+get = "zwave/Hallway/Floor_hallway/50/1/value/66049"
+unit = "W"
+[device.energy]
+get = "zwave/Hallway/Floor_hallway/50/1/value/65537"
+unit = "kWh"
 
 [[device]]
 id = "guest_1"
@@ -196,10 +231,15 @@ name = "Guest 1"
 kind = "floor"
 room = "guest_1"
 priority = 4
-[device.zwave_thermostat]
-setpoint_topic = "zwave/Guest/Floor_guest_1/67/1/setpoint/1"
-power_topic = "zwave/Guest/Floor_guest_1/50/1/value/66049"
-energy_topic = "zwave/Guest/Floor_guest_1/50/1/value/65537"
+[device.setpoint]
+get = "zwave/Guest/Floor_guest_1/67/1/setpoint/1"
+set = "zwave/Guest/Floor_guest_1/67/1/setpoint/1/set"
+[device.power]
+get = "zwave/Guest/Floor_guest_1/50/1/value/66049"
+unit = "W"
+[device.energy]
+get = "zwave/Guest/Floor_guest_1/50/1/value/65537"
+unit = "kWh"
 
 [[device]]
 id = "guest_2"
@@ -207,10 +247,15 @@ name = "Guest 2"
 kind = "floor"
 room = "guest_2"
 priority = 5
-[device.zwave_thermostat]
-setpoint_topic = "zwave/Guest/Floor_guest_2/67/1/setpoint/1"
-power_topic = "zwave/Guest/Floor_guest_2/50/1/value/66049"
-energy_topic = "zwave/Guest/Floor_guest_2/50/1/value/65537"
+[device.setpoint]
+get = "zwave/Guest/Floor_guest_2/67/1/setpoint/1"
+set = "zwave/Guest/Floor_guest_2/67/1/setpoint/1/set"
+[device.power]
+get = "zwave/Guest/Floor_guest_2/50/1/value/66049"
+unit = "W"
+[device.energy]
+get = "zwave/Guest/Floor_guest_2/50/1/value/65537"
+unit = "kWh"
 
 # Already kept at 15 °C, so shedding it gains little: last of the floors.
 [[device]]
@@ -219,10 +264,15 @@ name = "Basement"
 kind = "floor"
 room = "basement"
 priority = 6
-[device.zwave_thermostat]
-setpoint_topic = "zwave/Basement/Floor_basement/67/1/setpoint/1"
-power_topic = "zwave/Basement/Floor_basement/50/1/value/66049"
-energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
+[device.setpoint]
+get = "zwave/Basement/Floor_basement/67/1/setpoint/1"
+set = "zwave/Basement/Floor_basement/67/1/setpoint/1/set"
+[device.power]
+get = "zwave/Basement/Floor_basement/50/1/value/66049"
+unit = "W"
+[device.energy]
+get = "zwave/Basement/Floor_basement/50/1/value/65537"
+unit = "kWh"
 
 # kind = "heat_pump": an air-to-air heat pump that energybrain can send commands to but not
 # read: no power, no setpoint report, no confirmation that a command arrived. It is shed by
@@ -341,13 +391,19 @@ extra = { FanSpeed = "High", SwingV = "Auto", SwingH = "Auto" }
 # plug or its own meter). It is never written and never shed, but its power and hourly
 # energy show up in the status and the history, next to the floors and the charger. It has no
 # priority and no settings of its own (room and position work as for every device).
-# Driver [device.mqtt]: plain numbers on MQTT topics; at least one of the two.
-#   power_topic   Power now, in watts.
-#   energy_topic  A cumulative energy counter, in kWh, for the device's hourly energy.
+# Properties, at least one of the two:
+#   [device.power]   Power now.
+#   [device.energy]  A cumulative energy counter, for the device's hourly energy.
 # [[device]]
 # id = "sauna"
 # name = "Sauna"
 # kind = "monitor"
-# [device.mqtt]
-# power_topic = "shellies/sauna/relay/0/power"
-# energy_topic = "shellies/sauna/relay/0/energy_kwh"
+# A Tasmota plug: power and energy in one JSON message on its SENSOR topic.
+# [device.power]
+# get = "tele/sauna/SENSOR"
+# json = "ENERGY.Power"
+# unit = "W"
+# [device.energy]
+# get = "tele/sauna/SENSOR"
+# json = "ENERGY.Total"
+# unit = "kWh"

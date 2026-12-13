@@ -1,9 +1,9 @@
 //! Pure translation between MQTT messages and engine inputs/outputs.
 //!
-//! Inbound: HAN frames on the meter topic, plain-number values from the `zwave_thermostat`
-//! driver's topics (Z-Wave JS UI "value only"), what a `tasmota_ir` blaster received, and our
-//! own Easy MQTT control topics (`<prefix>/…/set`). Outbound: setpoint writes to
-//! `<setpoint topic>/set`, heat pump commands to the blaster's command topic, and retained
+//! Inbound: HAN frames on the meter topic, the mapped properties of floors and monitors (a
+//! topic may carry several), what a `tasmota_ir` blaster received,
+//! and our own Easy MQTT control topics (`<prefix>/…/set`). Outbound: setpoint writes to the
+//! setpoint's `set` topic, heat pump commands to the blaster's command topic, and retained
 //! status topics for HomeKit: every sheddable device has `<prefix>/device/<id>/shed` and
 //! `<prefix>/device/<id>/shed_allowed` (+ `/set`), whatever its kind (a charger is "shed"
 //! while limited). Retained topics are only re-published when their payload changes, and all
@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use energybrain_config::{HeatPumpIr, TopicConfig};
+use energybrain_config::{HeatPumpIr, Read, Reading, Set, TopicConfig};
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::ids::DeviceId;
 use energybrain_core::io::{Input, Output, Status};
@@ -32,31 +32,38 @@ pub struct Publish {
     pub retain: bool,
 }
 
-/// What an inbound message meant.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Decoded {
+/// What an inbound message meant. Both empty: not for us, or deliberately ignored (like the
+/// Pulse's own JSON status).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Decoded {
     /// Inputs for the engine.
-    Inputs(Vec<Input>),
-    /// Not for us (or deliberately ignored, like the Pulse's own JSON status).
-    Ignored,
-    /// For us, but malformed. Worth a warning.
-    Invalid {
-        /// The topic.
-        topic: String,
-        /// What was wrong.
-        reason: String,
-    },
+    pub inputs: Vec<Input>,
+    /// What was for us but malformed, each worth a warning. A topic that carries several
+    /// properties can give some inputs and some of these.
+    pub invalid: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-/// What a device topic carries, by driver: `zwave_thermostat` (a floor) or `mqtt` (a
-/// monitor).
-enum Reading {
-    Setpoint,
-    FloorPower,
-    FloorEnergy,
-    MonitorPower,
-    MonitorEnergy,
+impl Decoded {
+    /// Nothing for us.
+    pub fn ignored() -> Self {
+        Self::default()
+    }
+
+    /// Only inputs.
+    pub fn inputs(inputs: Vec<Input>) -> Self {
+        Self {
+            inputs,
+            invalid: Vec::new(),
+        }
+    }
+
+    /// Only one problem.
+    pub fn invalid(reason: impl Into<String>) -> Self {
+        Self {
+            inputs: Vec::new(),
+            invalid: vec![reason.into()],
+        }
+    }
 }
 
 /// Translates between MQTT and the engine. Holds only the retained-topic cache.
@@ -65,8 +72,8 @@ pub struct Translator {
     meter: String,
     prefix: String,
     tz: TimeZone,
-    device_topics: HashMap<String, (DeviceId, Reading)>,
-    setpoint_topics: HashMap<DeviceId, String>,
+    device_topics: HashMap<String, Vec<Read>>,
+    setpoint_topics: HashMap<DeviceId, Set>,
     heat_pumps: Vec<HeatPumpIr>,
     sheddable: Vec<DeviceId>,
     retained: BTreeMap<String, String>,
@@ -75,32 +82,19 @@ pub struct Translator {
 impl Translator {
     /// A translator for the configured topics. `tz` resolves the meter's local clock.
     pub fn new(topics: &TopicConfig, tz: TimeZone) -> Self {
-        let mut device_topics = HashMap::new();
-        let mut setpoint_topics = HashMap::new();
-        for z in &topics.thermostats {
-            device_topics.insert(z.setpoint.clone(), (z.device.clone(), Reading::Setpoint));
-            for (t, v) in [
-                (&z.power, Reading::FloorPower),
-                (&z.energy, Reading::FloorEnergy),
-            ] {
-                device_topics.extend(t.clone().map(|t| (t, (z.device.clone(), v))));
-            }
-            setpoint_topics.insert(z.device.clone(), z.setpoint.clone());
-        }
-        for m in &topics.monitors {
-            for (t, v) in [
-                (&m.power, Reading::MonitorPower),
-                (&m.energy, Reading::MonitorEnergy),
-            ] {
-                device_topics.extend(t.clone().map(|t| (t, (m.device.clone(), v))));
-            }
+        let mut device_topics: HashMap<String, Vec<Read>> = HashMap::new();
+        for r in &topics.reads {
+            device_topics
+                .entry(r.get.topic.clone())
+                .or_default()
+                .push(r.clone());
         }
         Self {
             meter: topics.meter.clone(),
             prefix: topics.prefix.clone(),
             tz,
             device_topics,
-            setpoint_topics,
+            setpoint_topics: topics.setpoints.iter().cloned().collect(),
             heat_pumps: topics.heat_pumps.clone(),
             sheddable: topics.sheddable.clone(),
             retained: BTreeMap::new(),
@@ -127,66 +121,44 @@ impl Translator {
 
     /// Interprets one inbound message received at `now`.
     pub fn decode(&self, topic: &str, payload: &[u8], now: Timestamp) -> Decoded {
-        let invalid = |reason: String| Decoded::Invalid {
-            topic: topic.to_owned(),
-            reason,
-        };
         if topic == self.meter {
-            return self.decode_meter(payload, now).unwrap_or_else(invalid);
+            return self
+                .decode_meter(payload, now)
+                .unwrap_or_else(Decoded::invalid);
         }
         if let Some(ir) = self.heat_pumps.iter().find(|h| h.received == topic) {
             return match crate::tasmota::decode(ir, payload) {
-                Ok(Some(state)) => Decoded::Inputs(vec![Input::HeatPumpRemote {
+                Ok(Some(state)) => Decoded::inputs(vec![Input::HeatPumpRemote {
                     device: ir.device.clone(),
                     at: now,
                     state,
                 }]),
-                Ok(None) => Decoded::Ignored,
-                Err(reason) => invalid(reason),
+                Ok(None) => Decoded::ignored(),
+                Err(reason) => Decoded::invalid(reason),
             };
+        }
+        if let Some(reads) = self.device_topics.get(topic) {
+            let mut decoded = Decoded::ignored();
+            for r in reads {
+                match crate::mapping::read(&r.get, payload) {
+                    Ok(v) => decoded.inputs.push(input(r, v, now)),
+                    Err(reason) => decoded.invalid.push(format!(
+                        "{}.{}: {reason}",
+                        r.device,
+                        r.reading.property()
+                    )),
+                }
+            }
+            return decoded;
         }
         let text = String::from_utf8_lossy(payload);
         let text = text.trim();
-        if let Some((device, kind)) = self.device_topics.get(topic) {
-            let Some(v) = number(text) else {
-                return invalid(format!("not a number: {text:?}"));
-            };
-            let device = device.clone();
-            let input = match kind {
-                Reading::Setpoint => Input::ThermostatSetpoint {
-                    device,
-                    at: now,
-                    value: Celsius::new(v),
-                },
-                Reading::FloorPower => Input::FloorPower {
-                    device,
-                    at: now,
-                    power: Kw::new(v / 1000.0),
-                },
-                Reading::FloorEnergy => Input::FloorEnergy {
-                    device,
-                    at: now,
-                    total: Kwh::new(v),
-                },
-                Reading::MonitorPower => Input::MonitorPower {
-                    device,
-                    at: now,
-                    power: Kw::new(v / 1000.0),
-                },
-                Reading::MonitorEnergy => Input::MonitorEnergy {
-                    device,
-                    at: now,
-                    total: Kwh::new(v),
-                },
-            };
-            return Decoded::Inputs(vec![input]);
-        }
         let Some(rest) = topic
             .strip_prefix(self.prefix.as_str())
             .and_then(|r| r.strip_prefix('/'))
             .and_then(|r| r.strip_suffix("/set"))
         else {
-            return Decoded::Ignored;
+            return Decoded::ignored();
         };
         let control = match rest.split('/').collect::<Vec<_>>().as_slice() {
             ["mode"] => Mode::parse(text)
@@ -205,15 +177,15 @@ impl Translator {
                     None => Err(format!("unknown device {id:?}")),
                 }
             }
-            _ => return Decoded::Ignored,
+            _ => return Decoded::ignored(),
         };
-        control.map_or_else(invalid, |input| Decoded::Inputs(vec![input]))
+        control.map_or_else(Decoded::invalid, |input| Decoded::inputs(vec![input]))
     }
 
     fn decode_meter(&self, payload: &[u8], now: Timestamp) -> Result<Decoded, String> {
         let reading = match energybrain_han::parse(payload) {
             Ok(r) => r,
-            Err(HanError::NotHdlc) => return Ok(Decoded::Ignored),
+            Err(HanError::NotHdlc) => return Ok(Decoded::ignored()),
             Err(e) => return Err(e.to_string()),
         };
         let mut inputs = vec![Input::MeterPower {
@@ -227,7 +199,7 @@ impl Translator {
                 total: reg.import,
             });
         }
-        Ok(Decoded::Inputs(inputs))
+        Ok(Decoded::inputs(inputs))
     }
 
     /// What to publish for an engine output.
@@ -236,9 +208,9 @@ impl Translator {
             Output::WriteSetpoint { device, value, .. } => self
                 .setpoint_topics
                 .get(device)
-                .map(|t| Publish {
-                    topic: format!("{t}/set"),
-                    payload: value.value().to_string(),
+                .map(|set| Publish {
+                    topic: set.topic.clone(),
+                    payload: crate::mapping::write(set, value.value()),
                     retain: false,
                 })
                 .into_iter()
@@ -324,8 +296,36 @@ impl Translator {
     }
 }
 
-fn number(text: &str) -> Option<f64> {
-    text.parse::<f64>().ok().filter(|v| v.is_finite())
+/// The input a mapped reading gives, with `v` in core's unit.
+fn input(r: &Read, v: f64, at: Timestamp) -> Input {
+    let device = r.device.clone();
+    match r.reading {
+        Reading::FloorSetpoint => Input::ThermostatSetpoint {
+            device,
+            at,
+            value: Celsius::new(v),
+        },
+        Reading::FloorPower => Input::FloorPower {
+            device,
+            at,
+            power: Kw::new(v),
+        },
+        Reading::FloorEnergy => Input::FloorEnergy {
+            device,
+            at,
+            total: Kwh::new(v),
+        },
+        Reading::MonitorPower => Input::MonitorPower {
+            device,
+            at,
+            power: Kw::new(v),
+        },
+        Reading::MonitorEnergy => Input::MonitorEnergy {
+            device,
+            at,
+            total: Kwh::new(v),
+        },
+    }
 }
 
 fn switch(text: &str) -> Result<bool, String> {
@@ -338,7 +338,7 @@ fn switch(text: &str) -> Result<bool, String> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use energybrain_config::{MonitorTopics, ThermostatTopics};
+    use energybrain_config::{Get, JsonPath, Unit};
     use energybrain_core::energy::{Freshness, HourEnergy, Quality};
     use energybrain_core::io::{Event, EventKind, FloorStatus, fixtures};
     use energybrain_core::peaks::{HourLimit, LimitBasis};
@@ -348,36 +348,119 @@ pub(crate) mod tests {
 
     use super::*;
 
-    pub(crate) fn topics() -> TopicConfig {
-        let zone = |id: &str, dev: &str| ThermostatTopics {
+    fn read(id: &str, reading: Reading, topic: &str, json: Option<&str>, unit: Unit) -> Read {
+        Read {
             device: DeviceId::new(id).unwrap(),
-            setpoint: format!("zwave/{dev}/67/1/setpoint/1"),
-            power: Some(format!("zwave/{dev}/50/1/value/66049")),
-            energy: Some(format!("zwave/{dev}/50/1/value/65537")),
+            reading,
+            get: Get {
+                topic: topic.to_owned(),
+                json: json.map(|p| JsonPath::parse(p).unwrap()),
+                unit,
+            },
+        }
+    }
+
+    /// Z-Wave floors (bathroom, hallway), a Zigbee-style floor that speaks JSON (`guest_1`), and
+    /// monitors: one with a topic per property, one (sauna) with both in one JSON message.
+    fn reads() -> Vec<Read> {
+        let zwave = |id: &str, dev: &str| {
+            [
+                read(
+                    id,
+                    Reading::FloorSetpoint,
+                    &format!("zwave/{dev}/67/1/setpoint/1"),
+                    None,
+                    Unit::Celsius,
+                ),
+                read(
+                    id,
+                    Reading::FloorPower,
+                    &format!("zwave/{dev}/50/1/value/66049"),
+                    None,
+                    Unit::W,
+                ),
+                read(
+                    id,
+                    Reading::FloorEnergy,
+                    &format!("zwave/{dev}/50/1/value/65537"),
+                    None,
+                    Unit::Kwh,
+                ),
+            ]
+        };
+        let mut reads = Vec::new();
+        reads.extend(zwave("bathroom", "Bathroom/Floor_bathroom"));
+        reads.extend(zwave("hallway", "Hallway/Floor_hallway"));
+        reads.extend([
+            read(
+                "guest_1",
+                Reading::FloorSetpoint,
+                "zigbee2mqtt/guest_1",
+                Some("current_heating_setpoint"),
+                Unit::Celsius,
+            ),
+            read(
+                "heat_pump",
+                Reading::MonitorPower,
+                "shellies/heat_pump/power",
+                None,
+                Unit::W,
+            ),
+            read(
+                "heat_pump",
+                Reading::MonitorEnergy,
+                "shellies/heat_pump/energy",
+                None,
+                Unit::Kwh,
+            ),
+            read(
+                "sauna",
+                Reading::MonitorPower,
+                "tele/sauna/SENSOR",
+                Some("ENERGY.Power"),
+                Unit::W,
+            ),
+            read(
+                "sauna",
+                Reading::MonitorEnergy,
+                "tele/sauna/SENSOR",
+                Some("ENERGY.Total"),
+                Unit::Kwh,
+            ),
+        ]);
+        reads
+    }
+
+    pub(crate) fn topics() -> TopicConfig {
+        let set = |id: &str, topic: &str, template: Option<&str>| {
+            (
+                DeviceId::new(id).unwrap(),
+                Set {
+                    topic: topic.to_owned(),
+                    template: template.map(str::to_owned),
+                },
+            )
         };
         TopicConfig {
             meter: "tibber".to_owned(),
             prefix: "energybrain".to_owned(),
-            thermostats: vec![
-                zone("bathroom", "Bathroom/Floor_bathroom"),
-                zone("hallway", "Hallway/Floor_hallway"),
-                ThermostatTopics {
-                    power: None,
-                    energy: None,
-                    ..zone("guest_1", "Guest/Floor_guest_1")
-                },
-            ],
-            monitors: vec![
-                MonitorTopics {
-                    device: DeviceId::new("heat_pump").unwrap(),
-                    power: Some("shellies/heat_pump/power".to_owned()),
-                    energy: Some("shellies/heat_pump/energy".to_owned()),
-                },
-                MonitorTopics {
-                    device: DeviceId::new("sauna").unwrap(),
-                    power: None,
-                    energy: Some("sauna/energy".to_owned()),
-                },
+            reads: reads(),
+            setpoints: vec![
+                set(
+                    "bathroom",
+                    "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set",
+                    None,
+                ),
+                set(
+                    "hallway",
+                    "zwave/Hallway/Floor_hallway/67/1/setpoint/1/set",
+                    None,
+                ),
+                set(
+                    "guest_1",
+                    "zigbee2mqtt/guest_1/set",
+                    Some(r#"{"current_heating_setpoint":{value}}"#),
+                ),
             ],
             heat_pumps: vec![crate::tasmota::tests::ir()],
             sheddable: vec![
@@ -439,14 +522,14 @@ pub(crate) mod tests {
     fn han_frames_become_power_and_register_inputs() {
         assert_eq!(
             decode("tibber", &fixture("kaifa_ma304h3e_list1")),
-            Decoded::Inputs(vec![Input::MeterPower {
+            Decoded::inputs(vec![Input::MeterPower {
                 at: ts(NOW),
                 power: Kw::new(6.371),
             }])
         );
         assert_eq!(
             decode("tibber", &fixture("kaifa_ma304h3e_list3")),
-            Decoded::Inputs(vec![
+            Decoded::inputs(vec![
                 Input::MeterPower {
                     at: ts(NOW),
                     power: Kw::new(5.616),
@@ -457,15 +540,12 @@ pub(crate) mod tests {
                 },
             ])
         );
-        assert_eq!(decode("tibber", br#"{"status":{}}"#), Decoded::Ignored);
+        assert_eq!(decode("tibber", br#"{"status":{}}"#), Decoded::ignored());
         let mut corrupt = fixture("kaifa_ma304h3e_list1");
         corrupt[20] ^= 0xff;
         assert_eq!(
             decode("tibber", &corrupt),
-            Decoded::Invalid {
-                topic: "tibber".to_owned(),
-                reason: "frame checksum mismatch".to_owned(),
-            }
+            Decoded::invalid("frame checksum mismatch")
         );
     }
 
@@ -488,9 +568,7 @@ pub(crate) mod tests {
         let fcs = crc(&f[1..n - 3]).to_le_bytes();
         f[n - 3] = fcs[0];
         f[n - 2] = fcs[1];
-        assert!(
-            matches!(t.decode("m", &f, ts(NOW)), Decoded::Invalid { reason, .. } if reason.starts_with("bad date-time"))
-        );
+        assert!(t.decode("m", &f, ts(NOW)).invalid[0].starts_with("bad date-time"));
     }
 
     fn crc(data: &[u8]) -> u16 {
@@ -512,7 +590,7 @@ pub(crate) mod tests {
     fn thermostat_values_are_plain_numbers() {
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/67/1/setpoint/1", b"26.5"),
-            Decoded::Inputs(vec![Input::ThermostatSetpoint {
+            Decoded::inputs(vec![Input::ThermostatSetpoint {
                 device: bathroom(),
                 at: ts(NOW),
                 value: Celsius::new(26.5),
@@ -520,7 +598,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/50/1/value/66049", b" 1500\n"),
-            Decoded::Inputs(vec![Input::FloorPower {
+            Decoded::inputs(vec![Input::FloorPower {
                 device: bathroom(),
                 at: ts(NOW),
                 power: Kw::new(1.5),
@@ -528,7 +606,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/50/1/value/65537", b"9558.2"),
-            Decoded::Inputs(vec![Input::FloorEnergy {
+            Decoded::inputs(vec![Input::FloorEnergy {
                 device: bathroom(),
                 at: ts(NOW),
                 total: Kwh::new(9558.2),
@@ -536,14 +614,11 @@ pub(crate) mod tests {
         );
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/67/1/setpoint/1", b"NaN"),
-            Decoded::Invalid {
-                topic: "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1".to_owned(),
-                reason: "not a number: \"NaN\"".to_owned(),
-            }
+            Decoded::invalid("bathroom.setpoint: not a number: \"NaN\"")
         );
         assert_eq!(
             decode("zwave/Living/Ceiling_light/50/0/value/66050", b"1"),
-            Decoded::Ignored
+            Decoded::ignored()
         );
     }
 
@@ -552,7 +627,7 @@ pub(crate) mod tests {
         let heat_pump = || DeviceId::new("heat_pump").unwrap();
         assert_eq!(
             decode("shellies/heat_pump/power", b"850"),
-            Decoded::Inputs(vec![Input::MonitorPower {
+            Decoded::inputs(vec![Input::MonitorPower {
                 device: heat_pump(),
                 at: ts(NOW),
                 power: Kw::new(0.85),
@@ -560,28 +635,80 @@ pub(crate) mod tests {
         );
         assert_eq!(
             decode("shellies/heat_pump/energy", b"1234.5"),
-            Decoded::Inputs(vec![Input::MonitorEnergy {
+            Decoded::inputs(vec![Input::MonitorEnergy {
                 device: heat_pump(),
                 at: ts(NOW),
                 total: Kwh::new(1234.5),
             }])
         );
-        assert!(
-            translator()
-                .subscriptions()
-                .contains(&"sauna/energy".to_owned())
-        );
         // Monitors have no HomeKit switch.
-        assert!(matches!(
+        assert_eq!(
             decode("energybrain/device/heat_pump/shed_allowed/set", b"1"),
-            Decoded::Invalid { .. }
-        ));
+            Decoded::invalid("unknown device \"heat_pump\"")
+        );
+    }
+
+    #[test]
+    fn one_json_topic_can_carry_several_properties() {
+        let sauna = || DeviceId::new("sauna").unwrap();
+        let subs = translator().subscriptions();
+        assert_eq!(
+            subs.iter().filter(|s| *s == "tele/sauna/SENSOR").count(),
+            1,
+            "subscribed once"
+        );
+        let sensor = |energy: &str| {
+            format!(r#"{{"Time":"2026-12-13T10:00:00","ENERGY":{{{energy}"Power":2400}}}}"#)
+        };
+        let power = Input::MonitorPower {
+            device: sauna(),
+            at: ts(NOW),
+            power: Kw::new(2.4),
+        };
+        assert_eq!(
+            decode("tele/sauna/SENSOR", sensor(r#""Total":12.5,"#).as_bytes()),
+            Decoded::inputs(vec![
+                power.clone(),
+                Input::MonitorEnergy {
+                    device: sauna(),
+                    at: ts(NOW),
+                    total: Kwh::new(12.5),
+                },
+            ])
+        );
+        // A property that can't be read doesn't stop the others.
+        assert_eq!(
+            decode("tele/sauna/SENSOR", sensor("").as_bytes()),
+            Decoded {
+                inputs: vec![power],
+                invalid: vec!["sauna.energy: nothing at \"ENERGY.Total\"".to_owned()],
+            }
+        );
+        let garbage = decode("tele/sauna/SENSOR", b"{");
+        assert_eq!(garbage.inputs, []);
+        assert_eq!(garbage.invalid.len(), 2);
+        assert!(garbage.invalid[0].starts_with("sauna.power: not JSON"));
+    }
+
+    #[test]
+    fn a_setpoint_can_be_read_from_json() {
+        assert_eq!(
+            decode(
+                "zigbee2mqtt/guest_1",
+                br#"{"current_heating_setpoint":21.5,"local_temperature":20.1}"#
+            ),
+            Decoded::inputs(vec![Input::ThermostatSetpoint {
+                device: DeviceId::new("guest_1").unwrap(),
+                at: ts(NOW),
+                value: Celsius::new(21.5),
+            }])
+        );
     }
 
     #[test]
     fn easy_mqtt_controls() {
         let mode = |m| {
-            Decoded::Inputs(vec![Input::SetMode {
+            Decoded::inputs(vec![Input::SetMode {
                 at: ts(NOW),
                 mode: m,
             }])
@@ -598,22 +725,19 @@ pub(crate) mod tests {
         );
         assert_eq!(
             decode("energybrain/device/bathroom/shed_allowed/set", b"off"),
-            Decoded::Inputs(vec![Input::SetShedAllowed {
+            Decoded::inputs(vec![Input::SetShedAllowed {
                 device: bathroom(),
                 allowed: false,
             }])
         );
         assert_eq!(
             decode("energybrain/device/hallway/shed_allowed/set", b"ON"),
-            Decoded::Inputs(vec![Input::SetShedAllowed {
+            Decoded::inputs(vec![Input::SetShedAllowed {
                 device: DeviceId::new("hallway").unwrap(),
                 allowed: true,
             }])
         );
-        let invalid = |topic: &str, reason: &str| Decoded::Invalid {
-            topic: topic.to_owned(),
-            reason: reason.to_owned(),
-        };
+        let invalid = |_topic: &str, reason: &str| Decoded::invalid(reason);
         assert_eq!(
             decode("energybrain/mode/set", b"turbo"),
             invalid("energybrain/mode/set", "unknown mode \"turbo\"")
@@ -638,7 +762,7 @@ pub(crate) mod tests {
             "energybrainx/mode/set",
             "other/mode/set",
         ] {
-            assert_eq!(decode(ignored, b"active"), Decoded::Ignored, "{ignored}");
+            assert_eq!(decode(ignored, b"active"), Decoded::ignored(), "{ignored}");
         }
     }
 
@@ -702,6 +826,14 @@ pub(crate) mod tests {
         );
         assert_eq!(t.encode(&write(bathroom(), 18.0))[0].payload, "18");
         assert_eq!(
+            t.encode(&write(DeviceId::new("guest_1").unwrap(), 17.5)),
+            [Publish {
+                topic: "zigbee2mqtt/guest_1/set".to_owned(),
+                payload: r#"{"current_heating_setpoint":17.5}"#.to_owned(),
+                retain: false,
+            }]
+        );
+        assert_eq!(
             t.encode(&write(DeviceId::new("ghost").unwrap(), 18.0)),
             Vec::<Publish>::new()
         );
@@ -734,18 +866,14 @@ pub(crate) mod tests {
             received(
                 r#"{"IrReceived":{"IRHVAC":{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Temp":23}}}"#
             ),
-            Decoded::Inputs(vec![Input::HeatPumpRemote {
+            Decoded::inputs(vec![Input::HeatPumpRemote {
                 device: heat_pump,
                 at: ts(NOW),
                 state: energybrain_core::heat_pump::HeatPumpState::Heating(Celsius::new(23.0)),
             }])
         );
-        assert_eq!(received(r#"{"IRSend":"Done"}"#), Decoded::Ignored);
-        assert!(matches!(
-            received("Done"),
-            Decoded::Invalid { topic, reason }
-                if topic == "tele/varmepumpe/RESULT" && reason.starts_with("not JSON")
-        ));
+        assert_eq!(received(r#"{"IRSend":"Done"}"#), Decoded::ignored());
+        assert!(received("Done").invalid[0].starts_with("not JSON"));
     }
 
     #[test]
@@ -884,15 +1012,17 @@ pub(crate) mod tests {
         let mut t = translator();
         assert_eq!(
             t.decode("energybrain/device/car/shed_allowed/set", b"0", ts(NOW)),
-            Decoded::Inputs(vec![Input::SetShedAllowed {
+            Decoded::inputs(vec![Input::SetShedAllowed {
                 device: DeviceId::new("car").unwrap(),
                 allowed: false
             }])
         );
-        assert!(matches!(
-            t.decode("energybrain/device/car/shed_allowed/set", b"maybe", ts(NOW)),
-            Decoded::Invalid { .. }
-        ));
+        assert_eq!(
+            t.decode("energybrain/device/car/shed_allowed/set", b"maybe", ts(NOW))
+                .invalid
+                .len(),
+            1
+        );
         let mut st = status(Mode::Active, GuardStatus::Shedding, false);
         st.devices.push(fixtures::charger(
             "car",

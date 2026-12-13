@@ -1,9 +1,11 @@
 //! TOML configuration → validated, typed configuration.
 //!
-//! Devices are one `[[device]]` list: each has a `kind` (what it is: its keys
-//! sit on the device) and a driver (how it is reached: its keys sit in a sub-table named
-//! after the driver, e.g. `[device.zwave_thermostat]`). Unknown keys, a driver that doesn't
-//! fit the kind and a misplaced key are parse errors naming the key.
+//! Devices are one `[[device]]` list: each has a `kind` (what it is: its keys sit on the
+//! device). A floor's and a monitor's properties are mapped to MQTT topics, each in a
+//! sub-table named after the property ([`mapping`]); a heat pump and a charger are reached
+//! through a driver, whose keys sit in a sub-table named after it (`[device.tasmota_ir]`).
+//! Unknown keys, a property or driver that doesn't fit the kind and a misplaced key are
+//! parse errors naming the key.
 //!
 //! Parsing is pure ([`parse`]); [`load`] adds reading the file. Environment variables are
 //! passed in as a lookup function so tests stay hermetic. Every validation error names the
@@ -30,6 +32,11 @@ use energybrain_house::{Placement, Point, RoomId};
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
+
+pub mod mapping;
+
+pub use mapping::{Get, JsonPath, Read, Reading, Set, Unit};
+use mapping::{RawGet, RawGetSet};
 
 /// Environment variable overriding `mqtt.username`.
 pub const ENV_MQTT_USERNAME: &str = "ENERGYBRAIN_MQTT_USERNAME";
@@ -133,30 +140,6 @@ impl fmt::Debug for EaseeConfig {
     }
 }
 
-/// The topics of one floor's Z-Wave thermostat (driver `zwave_thermostat`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThermostatTopics {
-    /// The floor.
-    pub device: DeviceId,
-    /// Reported setpoint; writes go to `<setpoint>/set`.
-    pub setpoint: String,
-    /// Reported power (W), if the thermostat reports it.
-    pub power: Option<String>,
-    /// Reported energy counter (kWh), if the thermostat reports it.
-    pub energy: Option<String>,
-}
-
-/// The topics of one monitor (driver `mqtt`: plain numbers, W and kWh).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MonitorTopics {
-    /// The monitor.
-    pub device: DeviceId,
-    /// Power in W, if measured.
-    pub power: Option<String>,
-    /// Cumulative energy in kWh, if measured.
-    pub energy: Option<String>,
-}
-
 /// A value of a Tasmota `IRhvac` field: text (`"High"`) or a whole number (`-1`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
@@ -198,10 +181,10 @@ pub struct TopicConfig {
     pub meter: String,
     /// Prefix for our own status and control topics.
     pub prefix: String,
-    /// The floors' thermostat topics, in configuration order.
-    pub thermostats: Vec<ThermostatTopics>,
-    /// The monitors' topics, in configuration order.
-    pub monitors: Vec<MonitorTopics>,
+    /// Every mapped property that is read, in configuration order.
+    pub reads: Vec<Read>,
+    /// Where each floor's setpoint is written, in configuration order.
+    pub setpoints: Vec<(DeviceId, Set)>,
     /// The heat pumps' IR blasters, in configuration order.
     pub heat_pumps: Vec<HeatPumpIr>,
     /// Every device that can be shed, in configuration order: each gets
@@ -300,16 +283,8 @@ struct RawMonitor {
     name: Option<String>,
     room: Option<String>,
     position: Option<[f64; 2]>,
-    mqtt: RawMqttReadings,
-}
-
-// The field names are the TOML keys.
-#[allow(clippy::struct_field_names)]
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawMqttReadings {
-    power_topic: Option<String>,
-    energy_topic: Option<String>,
+    power: Option<RawGet>,
+    energy: Option<RawGet>,
 }
 
 #[derive(Deserialize)]
@@ -346,17 +321,9 @@ struct RawFloor {
     deadband: f64,
     #[serde(default = "default_min_interval")]
     min_interval_secs: u32,
-    zwave_thermostat: RawZwaveThermostat,
-}
-
-// The field names are the TOML keys.
-#[allow(clippy::struct_field_names)]
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawZwaveThermostat {
-    setpoint_topic: String,
-    power_topic: Option<String>,
-    energy_topic: Option<String>,
+    setpoint: RawGetSet,
+    power: Option<RawGet>,
+    energy: Option<RawGet>,
 }
 
 #[derive(Deserialize)]
@@ -737,8 +704,8 @@ impl Raw {
 
         let DeviceList {
             devices,
-            thermostats,
-            monitors,
+            reads,
+            setpoints,
             heat_pumps,
             easee,
             placements,
@@ -748,8 +715,8 @@ impl Raw {
             topics: TopicConfig {
                 meter: meter_topic,
                 prefix: mqtt.1,
-                thermostats,
-                monitors,
+                reads,
+                setpoints,
                 heat_pumps,
                 sheddable: devices
                     .iter()
@@ -780,8 +747,8 @@ impl Raw {
 /// The validated `[[device]]` list, split the way the adapters need it.
 struct DeviceList {
     devices: Vec<DeviceConfig>,
-    thermostats: Vec<ThermostatTopics>,
-    monitors: Vec<MonitorTopics>,
+    reads: Vec<Read>,
+    setpoints: Vec<(DeviceId, Set)>,
     heat_pumps: Vec<HeatPumpIr>,
     easee: Option<EaseeConfig>,
     placements: Vec<Placement>,
@@ -835,8 +802,8 @@ fn validate_devices(
 ) -> Result<DeviceList, ConfigError> {
     let mut ids = BTreeSet::new();
     let mut devices = Vec::new();
-    let mut thermostats = Vec::new();
-    let mut monitors = Vec::new();
+    let mut reads = Vec::new();
+    let mut setpoints = Vec::new();
     let mut heat_pumps = Vec::new();
     let mut easee: Option<EaseeConfig> = None;
     let mut placements = Vec::new();
@@ -845,8 +812,9 @@ fn validate_devices(
         let place = raw.place();
         let device = match raw {
             RawDevice::Floor(f) => {
-                let (cfg, topics) = f.validate(&key)?;
-                thermostats.push(topics);
+                let (cfg, read, set) = f.validate(&key)?;
+                reads.extend(read);
+                setpoints.push((cfg.id.clone(), set));
                 DeviceConfig::Floor(cfg)
             }
             RawDevice::HeatPump(h) => {
@@ -866,8 +834,8 @@ fn validate_devices(
                 DeviceConfig::Charger(cfg)
             }
             RawDevice::Monitor(m) => {
-                let (cfg, topics) = m.validate(&key)?;
-                monitors.push(topics);
+                let (cfg, read) = m.validate(&key)?;
+                reads.extend(read);
                 DeviceConfig::Monitor(cfg)
             }
         };
@@ -883,8 +851,8 @@ fn validate_devices(
 
     Ok(DeviceList {
         devices,
-        thermostats,
-        monitors,
+        reads,
+        setpoints,
         heat_pumps,
         easee,
         placements,
@@ -899,17 +867,22 @@ impl RawFloor {
     fn validate(
         self,
         key: &dyn Fn(&str) -> String,
-    ) -> Result<(FloorConfig, ThermostatTopics), ConfigError> {
+    ) -> Result<(FloorConfig, Vec<Read>, Set), ConfigError> {
         let id = device_id(key, &self.id)?;
-        let driver = |k: &str| key(&format!("zwave_thermostat.{k}"));
-        let optional = |t: Option<String>, k: &str| t.map(|t| topic(&driver(k), &t)).transpose();
-        let z = self.zwave_thermostat;
-        let topics = ThermostatTopics {
-            device: id.clone(),
-            setpoint: topic(&driver("setpoint_topic"), &z.setpoint_topic)?,
-            power: optional(z.power_topic, "power_topic")?,
-            energy: optional(z.energy_topic, "energy_topic")?,
-        };
+        let (setpoint, set) = self.setpoint.validate(
+            &|k| key(&format!("setpoint.{k}")),
+            &id,
+            Reading::FloorSetpoint,
+        )?;
+        let mut reads = vec![setpoint];
+        reads.extend(readings(
+            key,
+            &id,
+            [
+                (self.power, Reading::FloorPower),
+                (self.energy, Reading::FloorEnergy),
+            ],
+        )?);
         let min = non_negative(&key("min_setpoint"), self.min_setpoint)?;
         let max = non_negative(&key("max_setpoint"), self.max_setpoint)?;
         if min > max {
@@ -949,8 +922,27 @@ impl RawFloor {
             nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
             settings,
         };
-        Ok((cfg, topics))
+        Ok((cfg, reads, set))
     }
+}
+
+/// The read-only properties a device has, each with the reading it gives.
+fn readings<const N: usize>(
+    key: &dyn Fn(&str) -> String,
+    device: &DeviceId,
+    properties: [(Option<RawGet>, Reading); N],
+) -> Result<Vec<Read>, ConfigError> {
+    properties
+        .into_iter()
+        .filter_map(|(raw, reading)| raw.map(|r| (r, reading)))
+        .map(|(raw, reading)| {
+            raw.validate(
+                &|k| key(&format!("{}.{k}", reading.property())),
+                device,
+                reading,
+            )
+        })
+        .collect()
 }
 
 impl RawHeatPump {
@@ -1039,26 +1031,27 @@ impl RawMonitor {
     fn validate(
         self,
         key: &dyn Fn(&str) -> String,
-    ) -> Result<(MonitorConfig, MonitorTopics), ConfigError> {
+    ) -> Result<(MonitorConfig, Vec<Read>), ConfigError> {
         let id = device_id(key, &self.id)?;
-        let driver = |k: &str| key(&format!("mqtt.{k}"));
-        let optional = |t: Option<String>, k: &str| t.map(|t| topic(&driver(k), &t)).transpose();
-        let topics = MonitorTopics {
-            device: id.clone(),
-            power: optional(self.mqtt.power_topic, "power_topic")?,
-            energy: optional(self.mqtt.energy_topic, "energy_topic")?,
-        };
-        if topics.power.is_none() && topics.energy.is_none() {
+        let reads = readings(
+            key,
+            &id,
+            [
+                (self.power, Reading::MonitorPower),
+                (self.energy, Reading::MonitorEnergy),
+            ],
+        )?;
+        if reads.is_empty() {
             return Err(invalid(
-                key("mqtt"),
-                "needs power_topic, energy_topic or both",
+                key("power"),
+                "a monitor needs power, energy or both",
             ));
         }
         let cfg = MonitorConfig {
             name: self.name.unwrap_or_else(|| self.id.clone()),
             id,
         };
-        Ok((cfg, topics))
+        Ok((cfg, reads))
     }
 }
 
@@ -1268,8 +1261,9 @@ mod tests {
         id = "z"
         kind = "floor"
         priority = 1
-        [device.zwave_thermostat]
-        setpoint_topic = "own/setpoint"
+        [device.setpoint]
+        get = "own/setpoint"
+        set = "own/setpoint/set"
     "#;
 
     /// The example's charger block, uncommented.
@@ -1341,15 +1335,40 @@ mod tests {
         assert_eq!(bathroom.shed_delta, CelsiusDelta::new(4.0));
         assert!(bathroom.shed_allowed);
         assert_eq!(floors(e)[1].nominal_kw, Kw::new(0.6));
+        let bathroom = DeviceId::new("bathroom").unwrap();
+        let get = |suffix: &str, unit| Get {
+            topic: format!("zwave/Bathroom/Floor_bathroom/{suffix}"),
+            json: None,
+            unit,
+        };
+        let read = |reading, get| Read {
+            device: bathroom.clone(),
+            reading,
+            get,
+        };
         assert_eq!(
-            c.topics.thermostats[0],
-            ThermostatTopics {
-                device: DeviceId::new("bathroom").unwrap(),
-                setpoint: "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1".to_owned(),
-                power: Some("zwave/Bathroom/Floor_bathroom/50/1/value/66049".to_owned()),
-                energy: Some("zwave/Bathroom/Floor_bathroom/50/1/value/65537".to_owned()),
-            }
+            c.topics.reads[..3],
+            [
+                read(
+                    Reading::FloorSetpoint,
+                    get("67/1/setpoint/1", Unit::Celsius)
+                ),
+                read(Reading::FloorPower, get("50/1/value/66049", Unit::W)),
+                read(Reading::FloorEnergy, get("50/1/value/65537", Unit::Kwh)),
+            ]
         );
+        assert_eq!(c.topics.reads.len(), 18);
+        assert_eq!(
+            c.topics.setpoints[0],
+            (
+                bathroom.clone(),
+                Set {
+                    topic: "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set".to_owned(),
+                    template: None,
+                }
+            )
+        );
+        assert_eq!(c.topics.setpoints.len(), 6);
         assert_eq!(charger(e), None);
         assert_eq!(c.easee, None);
         assert_eq!(c.topics.sheddable.len(), 7);
@@ -1424,8 +1443,9 @@ mod tests {
             id = "pump"
             kind = "monitor"
             room = "laundry"
-            [device.mqtt]
-            power_topic = "p"
+            [device.power]
+            get = "p"
+            unit = "W"
             "#,
         );
         assert_eq!(ok(&monitor).placements[0].room.as_str(), "laundry");
@@ -1451,9 +1471,29 @@ mod tests {
         assert_eq!(z.max_setpoint, Celsius::new(35.0));
         assert_eq!(z.nominal_kw, Kw::new(1.0));
         assert_eq!(z.settings, FloorSettings::default());
-        let t = &c.topics.thermostats[0];
-        assert_eq!(t.setpoint, "own/setpoint");
-        assert_eq!((t.power.as_deref(), t.energy.as_deref()), (None, None));
+        let z = DeviceId::new("z").unwrap();
+        assert_eq!(
+            c.topics.reads,
+            [Read {
+                device: z.clone(),
+                reading: Reading::FloorSetpoint,
+                get: Get {
+                    topic: "own/setpoint".to_owned(),
+                    json: None,
+                    unit: Unit::Celsius,
+                },
+            }]
+        );
+        assert_eq!(
+            c.topics.setpoints,
+            [(
+                z,
+                Set {
+                    topic: "own/setpoint/set".to_owned(),
+                    template: None,
+                }
+            )]
+        );
         // No devices at all is valid too (the meter is still tracked).
         assert_eq!(ok(&minimal("")).engine.devices, []);
     }
@@ -1474,14 +1514,16 @@ mod tests {
             settle_secs = 60
             deadband = 0.5
             min_interval_secs = 120
-            [device.zwave_thermostat]
-            setpoint_topic = "s"
+            [device.setpoint]
+            get = "s"
+            set = "s/set"
             [[device]]
             id = "y"
             kind = "floor"
             priority = 1
-            [device.zwave_thermostat]
-            setpoint_topic = "t"
+            [device.setpoint]
+            get = "t"
+            set = "t/set"
             "#,
         ));
         let f = floors(&c.engine);
@@ -1571,18 +1613,29 @@ mod tests {
                 FLOOR.replace("priority = 1", "priority = 1\nsetpoint_topic = \"s\""),
                 "unknown field `setpoint_topic`",
             ),
-            // A driver that doesn't fit the kind, or none.
+            // A driver or property that doesn't fit the kind, or no setpoint.
             (
-                FLOOR.replace("[device.zwave_thermostat]", "[device.easee]"),
+                FLOOR.replace("[device.setpoint]", "[device.easee]"),
                 "unknown field `easee`",
             ),
             (
-                FLOOR
-                    .replace("[device.zwave_thermostat]\n", "")
-                    .replace("        setpoint_topic = \"own/setpoint\"\n", ""),
-                "missing field `zwave_thermostat`",
+                FLOOR.replace("[device.setpoint]", "[device.zwave_thermostat]"),
+                "unknown field `zwave_thermostat`",
             ),
-            // A kind key in the driver table.
+            (
+                FLOOR[..FLOOR.find("[device.setpoint]").unwrap()].to_owned(),
+                "missing field `setpoint`",
+            ),
+            // A key a property doesn't take: power is never written.
+            (
+                format!("{FLOOR}\n[device.power]\nget = \"p\"\nunit = \"W\"\nset = \"q\""),
+                "unknown field `set`",
+            ),
+            (
+                FLOOR.replace("set = \"own/setpoint/set\"", "topic = \"t\""),
+                "unknown field `topic`",
+            ),
+            // A kind key in a property table.
             (
                 format!("{FLOOR}\nshed_delta = 2"),
                 "unknown field `shed_delta`",
@@ -1688,19 +1741,54 @@ mod tests {
             "device[1].id: duplicate id \"bathroom\"",
         ),
         (
-            "setpoint_topic = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1\"",
-            "setpoint_topic = \"\"",
-            "device[0].zwave_thermostat.setpoint_topic: ",
+            "get = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1\"",
+            "get = \"\"",
+            "device[0].setpoint.get: ",
         ),
         (
-            "power_topic = \"zwave/Bathroom/Floor_bathroom/50/1/value/66049\"",
-            "power_topic = \"x/+\"",
-            "device[0].zwave_thermostat.power_topic: ",
+            "set = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set\"",
+            "set = \"a/+\"",
+            "device[0].setpoint.set: ",
         ),
         (
-            "energy_topic = \"zwave/Bathroom/Floor_bathroom/50/1/value/65537\"",
-            "energy_topic = \"#\"",
-            "device[0].zwave_thermostat.energy_topic: ",
+            "set = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set\"",
+            "set = \"s\"\nunit = \"°F\"",
+            "device[0].setpoint.unit: must be °C, got \"°F\"",
+        ),
+        (
+            "set = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set\"",
+            "set = \"s\"\njson = \"a..b\"",
+            "device[0].setpoint.json: \"a..b\" has an empty key",
+        ),
+        (
+            "set = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set\"",
+            "set = \"s\"\ntemplate = \"{}\"",
+            "device[0].setpoint.template: must contain {value}",
+        ),
+        (
+            "get = \"zwave/Bathroom/Floor_bathroom/50/1/value/66049\"",
+            "get = \"x/+\"",
+            "device[0].power.get: ",
+        ),
+        (
+            "unit = \"W\"\n",
+            "unit = \"kWh\"\n",
+            "device[0].power.unit: must be W or kW, got \"kWh\"",
+        ),
+        (
+            "unit = \"W\"\n",
+            "",
+            "device[0].power.unit: required: W or kW",
+        ),
+        (
+            "get = \"zwave/Bathroom/Floor_bathroom/50/1/value/65537\"",
+            "get = \"#\"",
+            "device[0].energy.get: ",
+        ),
+        (
+            "unit = \"kWh\"\n",
+            "unit = \"W\"\n",
+            "device[0].energy.unit: must be Wh or kWh, got \"W\"",
         ),
         (
             "priority = 1",
@@ -2015,20 +2103,22 @@ mod tests {
     }
 
     #[test]
-    fn monitors_are_read_over_mqtt() {
+    fn monitors_map_power_and_energy() {
         let c = ok(&minimal(
             r#"
             [[device]]
             id = "heat_pump"
             name = "Heat pump"
             kind = "monitor"
-            [device.mqtt]
-            power_topic = "shelly/heat_pump/power"
+            [device.power]
+            get = "shelly/heat_pump/power"
+            unit = "kW"
             [[device]]
             id = "sauna"
             kind = "monitor"
-            [device.mqtt]
-            energy_topic = "sauna/energy"
+            [device.energy]
+            get = "sauna/energy"
+            unit = "Wh"
             "#,
         ));
         assert_eq!(
@@ -2044,36 +2134,105 @@ mod tests {
                 }),
             ]
         );
+        let read = |id: &str, reading, topic: &str, unit| Read {
+            device: DeviceId::new(id).unwrap(),
+            reading,
+            get: Get {
+                topic: topic.to_owned(),
+                json: None,
+                unit,
+            },
+        };
         assert_eq!(
-            c.topics.monitors[0],
-            MonitorTopics {
-                device: DeviceId::new("heat_pump").unwrap(),
-                power: Some("shelly/heat_pump/power".to_owned()),
-                energy: None,
-            }
+            c.topics.reads,
+            [
+                read(
+                    "heat_pump",
+                    Reading::MonitorPower,
+                    "shelly/heat_pump/power",
+                    Unit::Kw
+                ),
+                read("sauna", Reading::MonitorEnergy, "sauna/energy", Unit::Wh),
+            ]
         );
+        assert_eq!(c.topics.setpoints, []);
         assert_eq!(c.topics.sheddable, [], "monitors are never shed");
-        let monitor = |driver: &str| {
+        let monitor = |properties: &str| {
             minimal(&format!(
-                "[[device]]\nid = \"m\"\nkind = \"monitor\"\n[device.mqtt]\n{driver}"
+                "[[device]]\nid = \"m\"\nkind = \"monitor\"\n{properties}"
             ))
         };
         assert_eq!(
             err(&monitor("")),
-            "device[0].mqtt: needs power_topic, energy_topic or both"
+            "device[0].power: a monitor needs power, energy or both"
         );
-        assert!(err(&monitor("power_topic = \"a/#\"")).starts_with("device[0].mqtt.power_topic: "));
-        assert!(err(&monitor("energy_topic = \"\"")).starts_with("device[0].mqtt.energy_topic: "));
         assert!(
-            err(&monitor("power_topic = \"p\"")
-                .replace("kind = \"monitor\"", "kind = \"monitor\"\npriority = 1"))
+            err(&monitor("[device.power]\nget = \"a/#\"\nunit = \"W\""))
+                .starts_with("device[0].power.get: ")
+        );
+        assert!(
+            err(&monitor("[device.energy]\nget = \"e\""))
+                .starts_with("device[0].energy.unit: required: Wh or kWh")
+        );
+        assert!(
+            err(&monitor("[device.setpoint]\nget = \"s\"\nset = \"t\""))
+                .contains("unknown field `setpoint`")
+        );
+        assert!(
+            err(&monitor(
+                "priority = 1\n[device.power]\nget = \"p\"\nunit = \"W\""
+            ))
             .contains("unknown field `priority`")
         );
         assert!(
             err(&minimal(
-                "[[device]]\nid = \"M\"\nkind = \"monitor\"\n[device.mqtt]\npower_topic = \"p\""
+                "[[device]]\nid = \"M\"\nkind = \"monitor\"\n[device.power]\nget = \"p\"\nunit = \"W\""
             ))
             .starts_with("device[0].id: ")
+        );
+    }
+
+    #[test]
+    fn a_property_can_be_read_from_json_and_written_with_a_template() {
+        let c = ok(&minimal(
+            r#"
+            [[device]]
+            id = "z"
+            kind = "floor"
+            priority = 1
+            [device.setpoint]
+            get = "zigbee2mqtt/z"
+            json = "current_heating_setpoint"
+            unit = "°C"
+            set = "zigbee2mqtt/z/set"
+            template = '{"current_heating_setpoint": {value}}'
+            [device.power]
+            get = "zigbee2mqtt/z"
+            json = "a.power"
+            unit = "W"
+            "#,
+        ));
+        let gets: Vec<_> = c
+            .topics
+            .reads
+            .iter()
+            .map(|r| {
+                (
+                    r.get.topic.as_str(),
+                    r.get.json.as_ref().map(ToString::to_string),
+                )
+            })
+            .collect();
+        assert_eq!(
+            gets,
+            [
+                ("zigbee2mqtt/z", Some("current_heating_setpoint".to_owned())),
+                ("zigbee2mqtt/z", Some("a.power".to_owned())),
+            ]
+        );
+        assert_eq!(
+            c.topics.setpoints[0].1.template.as_deref(),
+            Some(r#"{"current_heating_setpoint": {value}}"#)
         );
     }
 

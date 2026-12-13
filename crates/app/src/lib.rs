@@ -352,17 +352,13 @@ async fn on_mqtt(
             mqtt_tx.send_replace(false);
         }
         TransportEvent::Message { topic, payload } => {
-            match sink.translator.decode(&topic, &payload, clock.now()) {
-                Decoded::Inputs(inputs) => {
-                    for input in inputs {
-                        let out = engine.handle(input);
-                        sink.emit(out).await;
-                    }
-                }
-                Decoded::Ignored => {}
-                Decoded::Invalid { topic, reason } => {
-                    warn!(%topic, %reason, "ignoring malformed message");
-                }
+            let Decoded { inputs, invalid } = sink.translator.decode(&topic, &payload, clock.now());
+            for reason in invalid {
+                warn!(%topic, %reason, "ignoring malformed message");
+            }
+            for input in inputs {
+                let out = engine.handle(input);
+                sink.emit(out).await;
             }
         }
     }

@@ -78,7 +78,7 @@ Then open `http://<server>:8080/`. Configuration:
 | Crate | |
 |---|---|
 | [energybrain-core](crates/core/README.md) | The pure decision core: units, time, tariff, energy, peaks, devices, the peak guard, the engine |
-| [energybrain-config](crates/config/README.md) | TOML to validated configuration; devices, kinds and drivers |
+| [energybrain-config](crates/config/README.md) | TOML to validated configuration; devices, kinds, mapped properties and drivers |
 | [energybrain-han](crates/han/README.md) | Kaifa HAN frames: the parser |
 | [energybrain-mqtt](crates/mqtt/README.md) | MQTT adapter: topics, Z-Wave thermostats, HomeKit |
 | [energybrain-easee](crates/easee/README.md) | The Easee charger over its cloud API |

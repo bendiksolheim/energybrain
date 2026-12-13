@@ -21,15 +21,37 @@ README covers only the rules the file follows.
 ## Devices
 
 Devices are one `[[device]]` list. The **kind** is what a device is, and its keys sit on the
-device. The **driver** is how the device is reached, and its keys sit in a sub-table named
-after it:
+device. How the device is reached sits in sub-tables:
 
-| `kind` | Driver table | Driver keys |
+- **Properties.** A floor and a monitor are sets of properties, and each property is mapped
+  to MQTT topics in a sub-table named after it (`mapping.rs`).
+- **Drivers.** A heat pump and a charger are reached through a driver, whose keys sit in a
+  sub-table named after it.
+
+| `kind` | Sub-tables | Keys |
 |---|---|---|
-| `floor` | `[device.zwave_thermostat]` | `setpoint_topic` (required), `power_topic`, `energy_topic` |
-| `heat_pump` | `[device.tasmota_ir]` | `command_topic`, `received_topic`, `vendor` (required), `model`, `beep`, `extra` |
-| `ev_charger` | `[device.easee]` | `serial`, `username`, `password`, `api_url`, `poll_interval_secs` |
-| `monitor` | `[device.mqtt]` | `power_topic` (W) and/or `energy_topic` (kWh), at least one |
+| `floor` | `[device.setpoint]` (required), `[device.power]`, `[device.energy]` | the mapping keys below |
+| `monitor` | `[device.power]` and/or `[device.energy]`, at least one | the mapping keys below |
+| `heat_pump` | driver `[device.tasmota_ir]` | `command_topic`, `received_topic`, `vendor` (required), `model`, `beep`, `extra` |
+| `ev_charger` | driver `[device.easee]` | `serial`, `username`, `password`, `api_url`, `poll_interval_secs` |
+
+A property's table has:
+
+| Key | Meaning |
+|---|---|
+| `get` | The topic it is read from. Required. |
+| `json` | A dotted path to a JSON number in the payload. Without it, the payload is a plain number. |
+| `unit` | The unit the device sends. Required where the property takes more than one. |
+| `set` | The topic it is written to. Only on a property energybrain writes (`setpoint`), and required there. |
+| `template` | Only with `set`: the payload, with `{value}` where the number goes. Without it, a plain number. |
+
+- **Units are a fixed list**, each property taking only its own: `power` W or kW, `energy`
+  Wh or kWh, `setpoint` °C. There is no free scale factor until a device needs one.
+- **Two raw structs** carry the keys: `RawGet` for a property that is only read, and
+  `RawGetSet` for one that is also written. A property only takes the keys it can use, so
+  `set` on `power` is a parse error.
+- **Several properties may read one topic**, so a plug that sends power and energy in one
+  JSON message is two `get`s of the same topic with different `json` paths.
 
 - **Every setting is per device**, with no shared per-kind defaults: repetitive, but each
   device reads completely on its own. Only `[guard]` (`release_margin_kwh`,
@@ -39,17 +61,19 @@ after it:
 - **`priority`** (lower sheds first) gives one order across kinds. Monitors have none.
 - **`room` and `position`** place the device in the house plan. They are presentation only.
 - **At most one `ev_charger`.** The app runs a single Easee link; core itself has no limit.
-- **Kinds and drivers are separate.** Each kind has one interface in core, and each driver
-  implements one kind's interface. A new driver for an existing kind touches only an
-  adapter and this crate; a new kind also touches core.
+- **Kinds are not products.** Each kind has one interface in core. A device of a mapped
+  kind needs only config: its own topics, paths and units. A heat pump or charger of a new
+  product needs a driver, which touches only an adapter and this crate. A new kind also
+  touches core.
 
 ## Validation
 
-Every variant struct is `deny_unknown_fields`, and its driver table is a required field.
-Unknown keys, a driver that doesn't fit the kind and misplaced keys are therefore parse
-errors.
+Every variant struct is `deny_unknown_fields`, and its required property or driver tables
+are required fields. Unknown keys, a property or driver that doesn't fit the kind and
+misplaced keys are therefore parse errors.
 
-Every error names its key, as `device[i].key` or `device[i].<driver>.key`, e.g.
+Every error names its key, as `device[i].key`, `device[i].<property>.key` or
+`device[i].<driver>.key`, e.g. `device[0].power.unit: required: W or kW` or
 `device[6].easee.username: required (or set ENERGYBRAIN_EASEE_USERNAME)`.
 
 Other checks:
@@ -58,6 +82,9 @@ Other checks:
   which is open;
 - `target_kw` is one of the tiers' `to_kw`;
 - topics are non-empty and have no `+` or `#`;
+- a property's `unit` is one it can take, a `json` path has no empty key, and a `template`
+  contains `{value}`;
+- a monitor has at least one property;
 - quantities are finite and non-negative (or positive where zero makes no sense);
   `min_setpoint` ≤ `max_setpoint`; `learn_rate` ≤ 1;
 - a heat pump: `min_setpoint` ≤ `setpoint` ≤ `max_setpoint`, `repeat_after_secs` ≥ 1 and
