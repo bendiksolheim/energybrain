@@ -19,6 +19,7 @@ house: House (LAN) {
   ir: "Heat pump: Mitsubishi MSZ-FD35VA\nvia Tasmota IR blaster\n(mapped properties)" {class: external}
   homekit: "HomeKit\nHomebridge Easy MQTT" {class: external}
   easee_charger: "EV charger: Easee Charge Lite\n(WiFi, cloud only; driver easee)" {class: external}
+  chargers: "EV chargers on MQTT\n(a bridge or the charger itself;\nmapped properties)" {class: external}
 }
 
 easee_cloud: "Easee cloud API\napi.easee.com" {class: external}
@@ -47,10 +48,10 @@ eb: energybrain process {
 
   mqtt.translate -> han: HAN frame
   mqtt.translate -> loop: Input
-  loop -> mqtt.translate: "WriteSetpoint\nWriteHeatPump\nPublishStatus"
+  loop -> mqtt.translate: "WriteSetpoint\nWriteHeatPump\nWriteCharger (mapped)\nPublishStatus"
   loop <-> core: "Input → Outputs"
   easee -> loop: "Input::Charger { device }\n(channel)"
-  loop -> easee: "WriteCharger\n(channel)"
+  loop -> easee: "WriteCharger (Easee)\n(channel)"
   config -> loop: startup {style.stroke-dash: 3}
   config -> plan: "device room / position\n→ Placement"
   view -> plan: "House → PlanView"
@@ -74,6 +75,7 @@ house.pulse -> broker: "tibber\nHDLC frames"
 house.ztrm <-> broker: "setpoint · power · kWh\n…/set writes"
 house.monitors -> broker: "power · kWh"
 house.ir <-> broker: "IrReceived (remote seen)\nIRhvac commands"
+house.chargers <-> broker: "reading · availability\nlimit until a time"
 house.homekit <-> broker: "energybrain/…\nset · retained status\n(device/<id>/shed · shed_allowed)"
 broker <-> eb.mqtt.transport
 eb.store -> db

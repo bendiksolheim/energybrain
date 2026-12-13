@@ -179,6 +179,7 @@ impl World {
         let (client, mut eventloop) = AsyncClient::new(opts, 64);
         client.subscribe("zwave/#", QoS::AtLeastOnce).await.unwrap();
         client.subscribe("cmnd/#", QoS::AtLeastOnce).await.unwrap();
+        client.subscribe("ev/#", QoS::AtLeastOnce).await.unwrap();
         client
             .subscribe("energybrain/#", QoS::AtLeastOnce)
             .await
@@ -802,6 +803,88 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
     let car = &state.devices[&energybrain_core::ids::DeviceId::new("car").unwrap()];
     assert_eq!(car.shed_allowed, Some(false));
     assert_eq!(car.charger_write, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mapped_charger_is_read_and_limited_over_mqtt() {
+    let mqtt_port = broker();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("eb.db");
+    let cfg = config(mqtt_port, &db);
+    let text = r#"
+[[device]]
+id = "car"
+kind = "ev_charger"
+priority = 0
+[device.reading]
+get = "ev/car"
+state = { json = "s", map = { "3" = "charging", "1" = "no_car" } }
+power = { json = "p", unit = "W" }
+limit = { json = "l", unit = "A" }
+ceiling = { json = "c", unit = "A" }
+[device.limit]
+set = "ev/car/limit/set"
+template = '{"current":{value},"until":"{until}"}'
+[device.availability]
+get = "ev/car/availability"
+online = "online"
+offline = "offline"
+"#;
+    let ev = energybrain_config::parse(
+        &format!(
+            "[mqtt]\nhost = \"h\"\n[meter]\ntopic = \"tibber\"\n[tariff]\ntiers = [{{ to_kw = 5, price = 233 }}, {{ price = 397 }}]\ntarget_kw = 5\n{text}"
+        ),
+        &|_| None,
+    )
+    .unwrap();
+    // The charger alone, so only it can be shed.
+    let mut cfg = cfg;
+    cfg.engine.devices = ev.engine.devices;
+    cfg.topics.chargers = ev.topics.chargers;
+    cfg.topics.sheddable = ev.topics.sheddable;
+    let store = Box::new(SqliteStore::open(&db).unwrap());
+    let (rt, _) = runtime(cfg, store, sqlite_events(db.clone())).await;
+    let (stop, stopped) = oneshot::channel::<()>();
+    let service = tokio::spawn(run(rt, async {
+        let _ = stopped.await;
+    }));
+
+    let mut world = World::connect(mqtt_port).await;
+    world.expect("energybrain/mode", "observe").await;
+    world.send("energybrain/mode/set", "active").await;
+    world.expect("energybrain/mode", "active").await;
+    // The car draws 3.4 kW at 16 A, and the meter shows 6.4 kW: the car is limited to 6 A.
+    world
+        .send("ev/car", r#"{"s":3,"p":3400,"l":null,"c":16}"#)
+        .await;
+    world.send("tibber", fixture("kaifa_ma304h3e_list1")).await;
+    let until = |mins| (ts(NOW) + jiff::SignedDuration::from_mins(mins)).to_string();
+    world
+        .expect(
+            "ev/car/limit/set",
+            &format!(r#"{{"current":6,"until":"{}"}}"#, until(10)),
+        )
+        .await;
+    world.expect("energybrain/device/car/shed", "1").await;
+    // Its bridge going away makes it unavailable at once: the guard lets go of it.
+    world.send("ev/car/availability", "offline").await;
+    world.expect("energybrain/device/car/shed", "0").await;
+    world.send("ev/car/availability", "online").await;
+    world.expect("energybrain/device/car/shed", "1").await;
+
+    // Stopping releases it with the charger's maximum, for a minute.
+    stop.send(()).unwrap();
+    world
+        .expect(
+            "ev/car/limit/set",
+            &format!(r#"{{"current":32,"until":"{}"}}"#, until(1)),
+        )
+        .await;
+    timeout(Duration::from_secs(15), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
 }
 
 #[test]

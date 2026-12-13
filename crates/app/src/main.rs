@@ -27,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut store =
         SqliteStore::open(&config.store_path)?.with_sample_retention(config.sample_retention);
     // The charger's data from before migration 4 had no device id.
-    let adopted = store.adopt_charger(config.easee.as_ref().map(|e| &e.device))?;
+    let adopted = store.adopt_charger(config.only_charger())?;
     tracing::info!(?adopted, "store opened");
     let house = stored_house(store.latest_plan());
     let events = sqlite_events(config.store_path.clone());

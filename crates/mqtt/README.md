@@ -26,6 +26,9 @@ tables), and our own topics sit under `mqtt.prefix` (default `energybrain`).
 | a floor's or monitor's `power.get` / `energy.get` | in | Power / cumulative energy |
 | a heat pump's `remote.get` | in | What its own remote set, when seen |
 | a heat pump's `command.set` | **out** | Command we send: QoS 1, not retained, `Active` only, plus the final restore's repeat |
+| a charger's `reading.get` | in | Its whole reading, one JSON object (below) |
+| a charger's `availability.get` | in | Its `online` or `offline` payload |
+| a charger's `limit.set` | **out** | The limit we write, with its end time: QoS 1, not retained, `Active` only |
 | `<prefix>/mode` · `/set` | out · in | `off` \| `observe` \| `active` |
 | `<prefix>/active` · `/set` | out · in | `1` = active, `0` = observe (for a HomeKit switch) |
 | `<prefix>/peakguard/active` | out | `1` while the guard is shedding or the limit is unreachable |
@@ -41,8 +44,10 @@ tables), and our own topics sit under `mqtt.prefix` (default `energybrain`).
   all are published again after every reconnect. QoS is 1 for all publishes and
   subscriptions.
 - **Timestamps.** Meter power and every device value are stamped with the app clock's
-  receive time, so staleness is measured on the same clock as ticks. The hourly register
-  uses the meter's own capture time (see the han crate).
+  receive time, so staleness is measured on the same clock as ticks. A charger reading with
+  a `time` uses its own time, but never one later than the receive time, so a clock ahead
+  of ours can't keep a charger fresh. The hourly register uses the meter's own capture time
+  (see the han crate).
 
 ## Mapped properties
 
@@ -65,6 +70,25 @@ A device's properties are read and written as its config maps them
   message still go to the engine.
 - **Writing.** The value is written as Rust prints an `f64` (`18`, `20.5`), alone or in
   place of `{value}` in the `template`.
+
+## Chargers
+
+A charger's reading is one JSON object per message, read through `[device.reading]`:
+
+- **Each field** is read at its `json` path and scaled by its `unit`. `state` goes through
+  `map`: a JSON string is looked up as it is, a whole number by its digits.
+- **Required values.** The state and the power must be there. A `limit`, `ceiling`,
+  `offered` or `session_energy` that is missing or `null` is none: no limit in force, no
+  known ceiling. `reachable`, when mapped, must be a JSON boolean; `time` an RFC 3339 string.
+- **A reading is used whole or not at all.** A state `map` doesn't cover, or a value that
+  can't be read, drops the reading and is logged as `<device>.<property>: <reason>`. If that
+  persists, the charger goes stale.
+- **Availability.** The `online` payload gives `Input::ChargerAvailability { online: true }`,
+  `offline` gives `false`, and anything else is logged.
+- **The limit** is published to `limit.set` with `{value}` as whole amps and `{until}` as
+  the RFC 3339 UTC time the limit ends, e.g. `{"current":9,"until":"2026-12-13T18:10:00Z"}`.
+  The receiver drops a command whose `until` has passed. A charger on the Easee driver gets
+  its writes from the app instead.
 
 ## Heatit Z-TRM3 through Z-Wave JS UI
 

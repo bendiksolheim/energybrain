@@ -1,10 +1,12 @@
 //! Mapped properties ([`energybrain_config::mapping`]): a number read from a payload, a heat
-//! pump's remote, and the payload of a write.
+//! pump's remote, a charger's reading, and the payload of a write.
 
-use energybrain_config::mapping::VALUE;
-use energybrain_config::{Condition, Get, JsonPath, Read, Scalar, Set};
+use energybrain_config::mapping::{UNTIL, VALUE};
+use energybrain_config::{ChargerRead, Condition, Field, Get, JsonPath, Read, Scalar, Set};
+use energybrain_core::charger::{ChargerReading, ChargerWrite};
 use energybrain_core::heat_pump::HeatPumpState;
-use energybrain_core::units::Celsius;
+use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
+use jiff::Timestamp;
 use serde_json::Value;
 
 fn json(payload: &[u8]) -> Result<Value, String> {
@@ -67,6 +69,86 @@ pub(crate) fn remote(remote: &Read, payload: &[u8]) -> Result<Option<HeatPumpSta
     Ok(setpoint.map(|t| HeatPumpState::Heating(Celsius::new(t))))
 }
 
+/// A charger's reading from `payload`, received at `now`; `None` when the payload fails the
+/// reading's `match`. An error names the property it is about (`state: …`), and drops the
+/// whole reading.
+pub(crate) fn charger(
+    read: &ChargerRead,
+    payload: &[u8],
+    now: Timestamp,
+) -> Result<Option<ChargerReading>, String> {
+    let json = json(payload)?;
+    if !holds(&read.matches, &json) {
+        return Ok(None);
+    }
+    // A value that is missing or null is none.
+    let present = |path: &JsonPath| at(&json, path).filter(|v| !v.is_null());
+    let number = |name: &str, f: &Field| -> Result<Option<f64>, String> {
+        present(&f.json)
+            .map(|v| {
+                v.as_f64()
+                    .map(|n| n * f.unit.to_core())
+                    .ok_or_else(|| format!("{name}: not a number at \"{}\": {v}", f.json))
+            })
+            .transpose()
+    };
+    let optional = |name: &str, f: Option<&Field>| f.map_or(Ok(None), |f| number(name, f));
+    let required = |name: &str, path: &JsonPath| {
+        present(path).ok_or_else(|| format!("{name}: nothing at \"{path}\""))
+    };
+    let at_time = match &read.time {
+        None => now,
+        Some(path) => {
+            let v = required("time", path)?;
+            let t: Timestamp = v
+                .as_str()
+                .and_then(|t| t.parse().ok())
+                .ok_or_else(|| format!("time: not an RFC 3339 time at \"{path}\": {v}"))?;
+            // A clock ahead of ours must not keep the charger fresh.
+            t.min(now)
+        }
+    };
+    let state = required("state", &read.state)?;
+    let key = match state {
+        Value::String(s) => s.clone(),
+        Value::Number(n) if n.is_i64() || n.is_u64() => n.to_string(),
+        other => return Err(format!("state: not a string or whole number: {other}")),
+    };
+    let state = *read
+        .states
+        .get(&key)
+        .ok_or_else(|| format!("state: {key:?} is not in its map"))?;
+    let power = number("power", &read.power)?
+        .ok_or_else(|| format!("power: nothing at \"{}\"", read.power.json))?;
+    let reachable = match &read.reachable {
+        None => true,
+        Some(path) => {
+            let v = required("reachable", path)?;
+            v.as_bool()
+                .ok_or_else(|| format!("reachable: not a boolean at \"{path}\": {v}"))?
+        }
+    };
+    Ok(Some(ChargerReading {
+        at: at_time,
+        state,
+        power: Kw::new(power),
+        session_energy: optional("session_energy", read.session_energy.as_ref())?.map(Kwh::new),
+        limit: number("limit", &read.limit)?.map(Ampere::new),
+        ceiling: optional("ceiling", read.ceiling.as_ref())?.map(Ampere::new),
+        offered: optional("offered", read.offered.as_ref())?.map(Ampere::new),
+        reachable,
+    }))
+}
+
+/// The payload of a charger limit through `set`: whole amps for [`VALUE`], and the RFC 3339
+/// UTC end time for [`UNTIL`].
+pub(crate) fn limit(set: &Set, w: &ChargerWrite) -> String {
+    let amps = w.current.value().round().to_string();
+    let until = w.until.to_string();
+    let template = set.template.as_deref().unwrap_or(VALUE);
+    template.replace(VALUE, &amps).replace(UNTIL, &until)
+}
+
 /// The payload that writes `value` through `set`.
 pub(crate) fn write(set: &Set, value: f64) -> String {
     let number = value.to_string();
@@ -78,7 +160,7 @@ pub(crate) fn write(set: &Set, value: f64) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use energybrain_config::{JsonPath, Unit};
+    use energybrain_config::{ChargerTopics, JsonPath, Unit};
 
     use super::*;
 
@@ -192,6 +274,26 @@ pub(crate) mod tests {
         (remote, command)
     }
 
+    /// This house's charger, from the example configuration's commented-out block.
+    pub(crate) fn example_charger() -> ChargerTopics {
+        let text = include_str!("../../../docs/config.example.toml");
+        let block = &text[text.find("# [[device]]").unwrap()..text.find("# Or, instead").unwrap()];
+        let live: Vec<&str> = block
+            .lines()
+            .map(|l| {
+                let key = l.strip_prefix("# ").unwrap_or(l);
+                if key.starts_with('[') || key.contains(" = ") {
+                    key
+                } else {
+                    l
+                }
+            })
+            .collect();
+        let c =
+            energybrain_config::parse(&format!("{text}\n{}", live.join("\n")), &|_| None).unwrap();
+        c.topics.chargers.into_iter().next().unwrap()
+    }
+
     fn fixture(name: &str) -> Vec<u8> {
         let path = format!(
             "{}/../../tests/fixtures/tasmota/{name}.json",
@@ -294,5 +396,118 @@ pub(crate) mod tests {
             ..plain
         };
         assert_eq!(write(&json, 17.5), r#"{"current_heating_setpoint": 17.5}"#);
+    }
+
+    #[test]
+    fn a_charger_reading_is_taken_whole() {
+        use energybrain_core::charger::ChargerState;
+        use energybrain_core::units::{Ampere, Kw, Kwh};
+        let read = example_charger().reading;
+        let now: Timestamp = "2026-11-15T17:20:00Z".parse().unwrap();
+        let full = br#"{"observed_at":"2026-11-15T17:19:30Z","op_mode":"3","power":2.3,
+            "dynamic_current":10,"session_energy":4.5,"max_current":16,"offered_current":10,
+            "cloud_connected":false}"#;
+        assert_eq!(
+            charger(&read, full, now),
+            Ok(Some(ChargerReading {
+                at: "2026-11-15T17:19:30Z".parse().unwrap(),
+                state: ChargerState::Charging,
+                power: Kw::new(2.3),
+                session_energy: Some(Kwh::new(4.5)),
+                limit: Some(Ampere::new(10.0)),
+                ceiling: Some(Ampere::new(16.0)),
+                offered: Some(Ampere::new(10.0)),
+                reachable: false,
+            }))
+        );
+        // Missing or null optional values are none; a time ahead of ours is capped.
+        let r = charger(
+            &read,
+            br#"{"observed_at":"2026-11-15T18:00:00Z","op_mode":1,"power":0,
+                "dynamic_current":null,"cloud_connected":true}"#,
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(r.at, now);
+        assert_eq!(r.state, ChargerState::NoCar);
+        assert_eq!(
+            (r.limit, r.ceiling, r.offered, r.session_energy),
+            (None, None, None, None)
+        );
+        // Without a time path or a reachable path: the receive time, and reachable.
+        let plain = ChargerRead {
+            time: None,
+            reachable: None,
+            ..read.clone()
+        };
+        let r = charger(&plain, br#"{"op_mode":0,"power":0}"#, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (r.at, r.state, r.reachable),
+            (now, ChargerState::Offline, true)
+        );
+        // A payload that fails `match` is someone else's.
+        let matching = ChargerRead {
+            matches: vec![condition("device", Scalar::Text("car".to_owned()))],
+            ..plain.clone()
+        };
+        assert_eq!(charger(&matching, br#"{"device":"van"}"#, now), Ok(None));
+
+        let err = |payload: &[u8]| charger(&read, payload, now).unwrap_err();
+        let ok = r#""observed_at":"2026-11-15T17:19:30Z","cloud_connected":true"#;
+        let with = |rest: &str| format!("{{{ok},{rest}}}");
+        assert!(err(b"{").starts_with("not JSON: "));
+        for (payload, expected) in [
+            (with(r#""power":1"#), r#"state: nothing at "op_mode""#),
+            (with(r#""op_mode":true,"power":1"#), "state: not a string or whole number: true"),
+            (with(r#""op_mode":3.5,"power":1"#), "state: not a string or whole number: 3.5"),
+            (with(r#""op_mode":"x","power":1"#), r#"state: "x" is not in its map"#),
+            (with(r#""op_mode":3"#), r#"power: nothing at "power""#),
+            (with(r#""op_mode":3,"power":"1""#), r#"power: not a number at "power": "1""#),
+            (
+                with(r#""op_mode":3,"power":1,"max_current":"16""#),
+                r#"ceiling: not a number at "max_current": "16""#,
+            ),
+            (
+                r#"{"op_mode":3,"power":1,"cloud_connected":true}"#.to_owned(),
+                r#"time: nothing at "observed_at""#,
+            ),
+            (
+                r#"{"observed_at":"soon","op_mode":3,"power":1}"#.to_owned(),
+                r#"time: not an RFC 3339 time at "observed_at": "soon""#,
+            ),
+            (
+                r#"{"observed_at":"2026-11-15T17:19:30Z","op_mode":3,"power":1,"cloud_connected":1}"#
+                    .to_owned(),
+                r#"reachable: not a boolean at "cloud_connected": 1"#,
+            ),
+        ] {
+            assert_eq!(err(payload.as_bytes()), expected);
+        }
+    }
+
+    #[test]
+    fn a_charger_limit_is_whole_amps_until_a_time() {
+        let set = example_charger().limit;
+        let w = |amps: f64| ChargerWrite {
+            current: energybrain_core::units::Ampere::new(amps),
+            until: "2026-11-15T17:30:00Z".parse().unwrap(),
+        };
+        assert_eq!(
+            limit(&set, &w(8.6)),
+            r#"{"current":9,"until":"2026-11-15T17:30:00Z"}"#
+        );
+        assert_eq!(
+            limit(
+                &Set {
+                    template: None,
+                    ..set
+                },
+                &w(0.0)
+            ),
+            "0"
+        );
     }
 }

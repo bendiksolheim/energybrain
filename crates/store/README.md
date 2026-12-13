@@ -45,6 +45,7 @@ event and house-plan queries the web app, `/api/events` and MCP need.
 
 The EV charger's data used to have no device id: its samples, its last write and shed
 permission in `settings`, and its events. `SqliteStore::adopt_charger(Some(id))` (called by
-`main.rs` after opening) moves that data to the configured charger. Without a charger it
-waits; once moved, a later call finds nothing to do.
+`main.rs` after opening) moves that data to the configured charger, when exactly one is
+configured (`Config::only_charger`). With none, or several, it waits; once moved, a later call
+finds nothing to do.
 

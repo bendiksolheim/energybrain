@@ -1,17 +1,17 @@
 //! Pure translation between MQTT messages and engine inputs/outputs.
 //!
-//! Inbound: HAN frames on the meter topic, the mapped properties of floors, heat pumps and
-//! monitors (a topic may carry several), and our own Easy MQTT control topics
-//! (`<prefix>/…/set`). Outbound: floor setpoints and heat pump commands to their properties'
-//! `set` topics, and retained
+//! Inbound: HAN frames on the meter topic, the mapped properties of every kind (a topic may
+//! carry several), chargers' availability topics, and our own Easy MQTT control topics
+//! (`<prefix>/…/set`). Outbound: floor setpoints, heat pump commands and charger limits to
+//! their properties' `set` topics, and retained
 //! status topics for HomeKit: every sheddable device has `<prefix>/device/<id>/shed` and
 //! `<prefix>/device/<id>/shed_allowed` (+ `/set`), whatever its kind (a charger is "shed"
 //! while limited). Retained topics are only re-published when their payload changes, and all
 //! of them again after a reconnect.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use energybrain_config::{Read, Reading, Set, TopicConfig};
+use energybrain_config::{Availability, ChargerRead, Read, Reading, Set, TopicConfig};
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::ids::DeviceId;
 use energybrain_core::io::{Input, Output, Status};
@@ -75,6 +75,9 @@ pub struct Translator {
     device_topics: HashMap<String, Vec<Read>>,
     setpoint_topics: HashMap<DeviceId, Set>,
     commands: HashMap<DeviceId, Set>,
+    charger_topics: HashMap<String, Vec<(DeviceId, ChargerRead)>>,
+    availability_topics: HashMap<String, Vec<(DeviceId, Availability)>>,
+    limits: HashMap<DeviceId, Set>,
     sheddable: Vec<DeviceId>,
     retained: BTreeMap<String, String>,
 }
@@ -89,6 +92,25 @@ impl Translator {
                 .or_default()
                 .push(r.clone());
         }
+        let mut charger_topics: HashMap<String, Vec<(DeviceId, ChargerRead)>> = HashMap::new();
+        let mut availability_topics: HashMap<String, Vec<(DeviceId, Availability)>> =
+            HashMap::new();
+        for c in &topics.chargers {
+            charger_topics
+                .entry(c.reading.topic.clone())
+                .or_default()
+                .push((c.device.clone(), c.reading.clone()));
+        }
+        let availability = topics
+            .chargers
+            .iter()
+            .filter_map(|c| c.availability.as_ref().map(|a| (&c.device, a)));
+        for (device, a) in availability {
+            availability_topics
+                .entry(a.topic.clone())
+                .or_default()
+                .push((device.clone(), a.clone()));
+        }
         Self {
             meter: topics.meter.clone(),
             prefix: topics.prefix.clone(),
@@ -96,6 +118,13 @@ impl Translator {
             device_topics,
             setpoint_topics: topics.setpoints.iter().cloned().collect(),
             commands: topics.commands.iter().cloned().collect(),
+            charger_topics,
+            availability_topics,
+            limits: topics
+                .chargers
+                .iter()
+                .map(|c| (c.device.clone(), c.limit.clone()))
+                .collect(),
             sheddable: topics.sheddable.clone(),
             retained: BTreeMap::new(),
         }
@@ -104,9 +133,13 @@ impl Translator {
     /// Topic filters to subscribe to.
     pub fn subscriptions(&self) -> Vec<String> {
         let mut subs = vec![self.meter.clone()];
-        let mut zone_topics: Vec<String> = self.device_topics.keys().cloned().collect();
-        zone_topics.sort();
-        subs.extend(zone_topics);
+        let devices: BTreeSet<&String> = self
+            .device_topics
+            .keys()
+            .chain(self.charger_topics.keys())
+            .chain(self.availability_topics.keys())
+            .collect();
+        subs.extend(devices.into_iter().cloned());
         let p = &self.prefix;
         subs.push(format!("{p}/mode/set"));
         subs.push(format!("{p}/active/set"));
@@ -121,9 +154,12 @@ impl Translator {
                 .decode_meter(payload, now)
                 .unwrap_or_else(Decoded::invalid);
         }
-        if let Some(reads) = self.device_topics.get(topic) {
+        let reads = self.device_topics.get(topic);
+        let chargers = self.charger_topics.get(topic);
+        let availability = self.availability_topics.get(topic);
+        if reads.is_some() || chargers.is_some() || availability.is_some() {
             let mut decoded = Decoded::ignored();
-            for r in reads {
+            for r in reads.into_iter().flatten() {
                 match input(r, payload, now) {
                     Ok(i) => decoded.inputs.extend(i),
                     Err(reason) => decoded.invalid.push(format!(
@@ -132,6 +168,33 @@ impl Translator {
                         r.reading.property()
                     )),
                 }
+            }
+            for (device, read) in chargers.into_iter().flatten() {
+                match crate::mapping::charger(read, payload, now) {
+                    Ok(reading) => decoded.inputs.extend(reading.map(|reading| Input::Charger {
+                        device: device.clone(),
+                        reading,
+                    })),
+                    Err(reason) => decoded.invalid.push(format!("{device}.{reason}")),
+                }
+            }
+            let text = String::from_utf8_lossy(payload);
+            for (device, a) in availability.into_iter().flatten() {
+                let online = if text == a.online.as_str() {
+                    true
+                } else if text == a.offline.as_str() {
+                    false
+                } else {
+                    decoded.invalid.push(format!(
+                        "{device}.availability: expected {:?} or {:?}, got {text:?}",
+                        a.online, a.offline
+                    ));
+                    continue;
+                };
+                decoded.inputs.push(Input::ChargerAvailability {
+                    device: device.clone(),
+                    online,
+                });
             }
             return decoded;
         }
@@ -195,12 +258,21 @@ impl Translator {
             Output::WriteHeatPump {
                 device, setpoint, ..
             } => write(self.commands.get(device), *setpoint),
+            // A charger on the Easee driver has no limit topic: the app sends its writes.
+            Output::WriteCharger { device, write, .. } => self
+                .limits
+                .get(device)
+                .map(|set| Publish {
+                    topic: set.topic.clone(),
+                    payload: crate::mapping::limit(set, write),
+                    retain: false,
+                })
+                .into_iter()
+                .collect(),
             Output::PublishStatus(status) => self.status(status),
-            // Charger writes go to Easee, not MQTT.
             Output::WouldWriteSetpoint { .. }
             | Output::WouldWriteHeatPump { .. }
             | Output::PersistHeatPumpBase { .. }
-            | Output::WriteCharger { .. }
             | Output::WouldWriteCharger { .. }
             | Output::PersistChargerWrite { .. }
             | Output::PersistHour(_)
@@ -457,6 +529,7 @@ pub(crate) mod tests {
                 DeviceId::new("heat_pump").unwrap(),
                 crate::mapping::tests::example_heat_pump().1,
             )],
+            chargers: vec![crate::mapping::tests::example_charger()],
             sheddable: vec![
                 DeviceId::new("bathroom").unwrap(),
                 DeviceId::new("hallway").unwrap(),
@@ -1059,6 +1132,97 @@ pub(crate) mod tests {
                 ("energybrain/device/car/shed", "1"),
                 ("energybrain/device/car/shed_allowed", "1")
             ]
+        );
+    }
+
+    #[test]
+    fn a_charger_is_read_and_limited_through_its_properties() {
+        use energybrain_core::charger::{ChargerReading, ChargerState, ChargerWrite};
+        use energybrain_core::units::Ampere;
+        let car = || DeviceId::new("car").unwrap();
+        let mut t = translator();
+        let subs = t.subscriptions();
+        assert!(subs.contains(&"easee/car/reading".to_owned()));
+        assert!(subs.contains(&"easee/car/availability".to_owned()));
+
+        assert_eq!(
+            t.decode(
+                "easee/car/reading",
+                br#"{"op_mode":3,"power":2.3,"dynamic_current":10,"observed_at":"2026-11-15T17:19:00Z","cloud_connected":true}"#,
+                ts(NOW),
+            ),
+            Decoded::inputs(vec![Input::Charger {
+                device: car(),
+                reading: ChargerReading {
+                    at: ts("2026-11-15T17:19:00Z"),
+                    state: ChargerState::Charging,
+                    power: Kw::new(2.3),
+                    session_energy: None,
+                    limit: Some(Ampere::new(10.0)),
+                    ceiling: None,
+                    offered: None,
+                    reachable: true,
+                },
+            }])
+        );
+        // A state the map doesn't cover drops the reading, named by device and property.
+        assert_eq!(
+            t.decode(
+                "easee/car/reading",
+                br#"{"op_mode":9,"power":0,"observed_at":"2026-11-15T17:19:00Z"}"#,
+                ts(NOW)
+            ),
+            Decoded::invalid(r#"car.state: "9" is not in its map"#)
+        );
+
+        let availability = |payload: &[u8]| t.decode("easee/car/availability", payload, ts(NOW));
+        assert_eq!(
+            availability(b"offline"),
+            Decoded::inputs(vec![Input::ChargerAvailability {
+                device: car(),
+                online: false
+            }])
+        );
+        assert_eq!(
+            availability(b"online"),
+            Decoded::inputs(vec![Input::ChargerAvailability {
+                device: car(),
+                online: true
+            }])
+        );
+        assert_eq!(
+            availability(b"gone"),
+            Decoded::invalid(r#"car.availability: expected "online" or "offline", got "gone""#)
+        );
+
+        let write = |device: DeviceId| Output::WriteCharger {
+            device,
+            write: ChargerWrite {
+                current: Ampere::new(9.0),
+                until: ts("2026-11-15T17:30:00Z"),
+            },
+            reason: String::new(),
+        };
+        assert_eq!(
+            t.encode(&write(car())),
+            [Publish {
+                topic: "easee/car/limit/set".to_owned(),
+                payload: r#"{"current":9,"until":"2026-11-15T17:30:00Z"}"#.to_owned(),
+                retain: false,
+            }]
+        );
+        // A charger without a limit topic (on the Easee driver) gets nothing here.
+        assert_eq!(t.encode(&write(DeviceId::new("van").unwrap())), []);
+        assert_eq!(
+            t.encode(&Output::WouldWriteCharger {
+                device: car(),
+                write: ChargerWrite {
+                    current: Ampere::new(9.0),
+                    until: ts("2026-11-15T17:30:00Z"),
+                },
+                reason: String::new(),
+            }),
+            []
         );
     }
 }

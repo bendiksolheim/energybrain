@@ -66,6 +66,11 @@ impl Link {
         })
     }
 
+    /// The charger's device id.
+    pub fn device(&self) -> &DeviceId {
+        &self.device
+    }
+
     /// Runs until the engine side goes away: `writes` is closed (the app's stop signal) or
     /// `inputs` has no receiver. Polls at once, then every `poll_interval`.
     pub async fn run(

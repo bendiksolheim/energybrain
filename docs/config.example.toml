@@ -117,9 +117,9 @@ restore_stagger_minutes = 2
 #             icon goes instead of the room's centre.
 # Settings of the kind sit on the device itself. How energybrain reaches the device sits in
 # sub-tables:
-#   - a floor's, a heat pump's and a monitor's properties are mapped to MQTT topics, one
-#     sub-table per property, e.g. [device.power] (the keys are below);
-#   - a charger is reached through a driver, in a sub-table named after it, [device.easee].
+#   - every kind's properties are mapped to MQTT topics, one sub-table per property, e.g.
+#     [device.power] (the keys are below; a charger's are with its kind);
+#   - a charger may instead be reached through the Easee driver, in [device.easee].
 # A property or driver that does not fit the kind, or a key in the wrong place, is rejected at
 # startup.
 #
@@ -339,12 +339,13 @@ json = "IrReceived.IRHVAC.Temp"
 match = { "IrReceived.IRHVAC.Vendor" = "MITSUBISHI_AC", "IrReceived.IRHVAC.Celsius" = "On" }
 heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" }
 
-# kind = "ev_charger": the EV charger (Easee Charge Lite), controlled only through a dynamic
-# current with a time to live. One charger for now. Uncomment to enable it; without
-# it the charger still shows in the meter reading, but only floors are shed. Priority 0 lowers
-# the car's current before any floor is shed. The "Charger limit" set in the Easee app stays the
-# ceiling, and a "Temporary charging limit" set in the app keeps energybrain away from the
-# charger for `override_minutes` (or until the car is unplugged). Optional keys show defaults.
+# kind = "ev_charger": an EV charger, controlled only through a current limit that holds until
+# a set time. Uncomment to enable one; without it the charger still shows in the meter reading,
+# but only floors are shed. Priority 0 lowers the car's current before any floor is shed. The
+# user's own persistent maximum (`ceiling`) stays the ceiling, and a temporary limit the user
+# sets keeps energybrain away from the charger for `override_minutes` (or until the car is
+# unplugged). There may be several chargers, each with its own id and topics. Optional keys
+# show defaults.
 # [[device]]
 # id = "car"
 # name = "Car"
@@ -373,8 +374,8 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 # A pause lasts at least this long, and at most this many pauses happen per hour.
 # min_pause_minutes = 15
 # max_pauses_per_hour = 2
-# With no reading for this long the charger is left alone and only floors are shed. Must be
-# longer than the driver's poll_interval_secs.
+# With no reading for this long the charger is left alone and only floors are shed. With the
+# Easee driver, must be longer than its poll_interval_secs.
 # stale_after_secs = 180
 # How long the app's temporary limit keeps energybrain away from the charger.
 # override_minutes = 120
@@ -382,17 +383,47 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 # settle_secs = 120
 # Power above this counts as charging.
 # charging_threshold_kw = 0.5
-# Driver [device.easee]: Easee's cloud API.
-# [device.easee]
+# Properties: one JSON reading, a limit to write, and optionally an availability topic. This
+# example reads a bridge in front of Easee's cloud that publishes the raw observations.
+# [device.reading]
+# get = "easee/car/reading"
+# Optional: a path to the reading's own RFC 3339 time (else the receive time).
+# time = "observed_at"
+# The device's values (as strings) mapped to offline, no_car, connected or charging; a value
+# not in the map drops the reading. These are Easee's op modes.
+# state = { json = "op_mode", map = { "0" = "offline", "1" = "no_car", "2" = "connected", "3" = "charging", "4" = "connected", "5" = "offline", "6" = "connected", "7" = "connected", "8" = "no_car" } }
+# power = { json = "power", unit = "kW" }
+# The volatile limit in force (ours or the user's temporary one); a missing or null value
+# means none.
+# limit = { json = "dynamic_current", unit = "A" }
+# Optional: session energy (hourly energy), the user's persistent maximum, what the car is
+# offered, and whether a write can reach the charger (a JSON boolean).
+# session_energy = { json = "session_energy", unit = "kWh" }
+# ceiling = { json = "max_current", unit = "A" }
+# offered = { json = "offered_current", unit = "A" }
+# reachable = { json = "cloud_connected" }
+# The limit, never retained: {value} is the current in whole amps, {until} the RFC 3339 UTC
+# time the limit ends. The receiver drops a command whose {until} has passed.
+# [device.limit]
+# set = "easee/car/limit/set"
+# template = '{"current":{value},"until":"{until}"}'
+# Optional: a Last Will topic; offline makes the charger unavailable at once.
+# [device.availability]
+# get = "easee/car/availability"
+# online = "online"
+# offline = "offline"
+# Or, instead of the three tables above, the Easee driver (Easee's cloud API, at most one
+# charger):
+## [device.easee]
 # The charger's serial number (the `id` Easee's GET /api/chargers lists).
-# serial = "EH000000"
+## serial = "EH000000"
 # Easee account. Prefer the environment variables ENERGYBRAIN_EASEE_USERNAME and
 # ENERGYBRAIN_EASEE_PASSWORD, which win over these keys, so the file holds no secrets.
-# username = "<easee user>"
-# password = "<easee password>"
-# api_url = "https://api.easee.com"
+## username = "<easee user>"
+## password = "<easee password>"
+## api_url = "https://api.easee.com"
 # How often the charger is polled. Easee allows 100 reads per 5 minutes; at least 10.
-# poll_interval_secs = 30
+## poll_interval_secs = 30
 
 # The "monitor" kind: a load that is only measured (a sauna or a water heater on a metering
 # plug or its own meter). It is never written and never shed, but its power and hourly

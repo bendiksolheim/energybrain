@@ -7,8 +7,8 @@ HTTP (the API, the web app and MCP).
 - **`main.rs`** is process plumbing only and is excluded from coverage, so it must stay
   free of branches worth testing. It:
   - reads the environment and sets up logging;
-  - loads the config and opens the store, adopting the old charger data
-    ([store](../store/README.md));
+  - loads the config and opens the store, adopting the old charger data when exactly one
+    charger is configured ([store](../store/README.md));
   - builds the Easee `Link` (creating its HTTP client can fail);
   - binds the listener, installs the SIGTERM/Ctrl-C handler and calls `run`.
 
@@ -28,12 +28,14 @@ HTTP (the API, the web app and MCP).
 - **MQTT events** from a forwarding task, which keeps the `select!` cancel-safe. The
   translator decodes messages into inputs; a connect republishes every retained topic, and
   the connection state feeds `/healthz`;
-- **charger readings** from the Easee link's task;
+- **charger readings** from the Easee link's task, for a charger on the Easee driver (a
+  mapped charger's readings come over MQTT like any device's);
 - **shutdown**.
 
 Every `Output` batch fans out:
 
-- writes go to MQTT or the Easee link;
+- writes go to MQTT, except a `WriteCharger` for the charger on the Easee driver, which goes
+  to the Easee link;
 - `Persist*` outputs go to the store, which runs on its own thread fed by a channel;
 - `PublishStatus` goes to the HTTP `watch`, the SSE stream and retained MQTT;
 - events and writes go to the log.
@@ -72,4 +74,6 @@ On SIGTERM or Ctrl-C:
 - a temporary SQLite file;
 - the real HTTP listener;
 - a fake Easee;
+- a charger mapped to MQTT topics, limited, made unavailable by its availability topic and
+  released on shutdown;
 - a heat pump on a short `repeat_after_secs`, so the shutdown repeat is seen.

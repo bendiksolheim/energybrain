@@ -5,9 +5,9 @@ when it is picked up, and its documentation then goes where the code lands.
 
 ## Devices
 
-New loads are new device **kinds** (each with one interface in core). A floor, heat pump or
-monitor of any product is config only (mapped properties); a charger of a new product is a
-new **driver** (one adapter each). See [energybrain-config](crates/config/README.md).
+New loads are new device **kinds** (each with one interface in core). A device of any kind
+and product is config only (mapped properties); logic a mapping can't express runs outside
+energybrain as a bridge on MQTT. See [energybrain-config](crates/config/README.md).
 
 | Idea | Fits as |
 |---|---|
@@ -18,8 +18,8 @@ new **driver** (one adapter each). See [energybrain-config](crates/config/README
 | Heat pump: a readable state | A unit that reports its setpoint or power (its own Wi-Fi, or Modbus through a bridge) could map them as properties, confirming commands instead of repeating them |
 | Water heater | A `water_heater` kind: on/off, deferrable, with a daily energy need |
 | A floor on a plain relay | A new kind, rather than a driver that changes what `floor` means |
-| Generic devices | Chargers as mapped properties too, as floors, heat pumps and monitors are; logic a mapping can't express (Easee's cloud) runs as a separate bridge on MQTT |
-| More than one charger | Core has no limit; the app runs one Easee link. Follows from generic devices |
+| Easee bridge | Easee's cloud (tokens, backoff, `Retry-After`) as a separate bridge publishing a mapped charger's topics, checked against the Easee driver in observe mode; then the driver goes |
+| Command results | A bridge's accepted/rejected result for a charger limit, logged, and awaited (up to a timeout) for the release at shutdown |
 | Interleaved steps | E.g. car to 6 A → bathroom → pause the car, as steps with their own priorities. Today a device goes all the way down before the next one. |
 | EV departure target | "Full by 07:00", which limits how much the charger may be shed |
 

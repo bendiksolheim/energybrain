@@ -9,7 +9,7 @@ It reads the house over MQTT and talks to the devices it controls:
 - whole-house power from the smart meter's HAN port, through a Tibber Pulse;
 - floor heating through Heatit Z-TRM3 thermostats in Z-Wave JS UI;
 - an air-to-air heat pump through a Tasmota IR blaster;
-- the EV charger through Easee's cloud API;
+- EV chargers over MQTT (mapped properties), or through Easee's cloud API;
 - HomeKit through Homebridge's Easy MQTT plugin.
 
 A web app shows the house live and its history, and an MCP endpoint lets Claude explore

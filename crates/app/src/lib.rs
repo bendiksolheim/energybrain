@@ -272,8 +272,9 @@ async fn serve(
     let (charger_tx, charger_task) = charger
         .map(|link| {
             let (tx, rx) = mpsc::channel(16);
+            let device = link.device().clone();
             let task = tokio::spawn(link.run(clock.clone(), charger_in_tx.clone(), rx));
-            (tx, task)
+            ((device, tx), task)
         })
         .unzip();
 
@@ -429,7 +430,8 @@ fn spawn_store(
 struct Sink {
     translator: Translator,
     publisher: Publisher,
-    charger: Option<mpsc::Sender<ChargerWrite>>,
+    /// The charger on the Easee link, and where its writes go.
+    charger: Option<(DeviceId, mpsc::Sender<ChargerWrite>)>,
     store_tx: std::sync::mpsc::Sender<Vec<Output>>,
     status_tx: watch::Sender<Option<Arc<Status>>>,
 }
@@ -442,7 +444,10 @@ impl Sink {
                 self.status_tx
                     .send_replace(Some(Arc::new(s.as_ref().clone())));
             }
-            if let (Output::WriteCharger { write, .. }, Some(tx)) = (o, &self.charger) {
+            if let (Output::WriteCharger { device, write, .. }, Some((easee, tx))) =
+                (o, &self.charger)
+                && device == easee
+            {
                 // Full only while Easee hangs; the engine retries an unconfirmed write.
                 let _ = tx.try_send(*write);
             }
