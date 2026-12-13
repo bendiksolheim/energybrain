@@ -173,6 +173,7 @@ impl World {
         opts.set_credentials("user", "pass");
         let (client, mut eventloop) = AsyncClient::new(opts, 64);
         client.subscribe("zwave/#", QoS::AtLeastOnce).await.unwrap();
+        client.subscribe("cmnd/#", QoS::AtLeastOnce).await.unwrap();
         client
             .subscribe("energybrain/#", QoS::AtLeastOnce)
             .await
@@ -416,6 +417,89 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
     );
 }
 
+#[tokio::test]
+async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() {
+    let mqtt_port = broker();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("eb.db");
+    let mut cfg = config(mqtt_port, &db);
+    let hp = energybrain_config::parse(
+        r#"
+        [mqtt]
+        host = "x"
+        [meter]
+        topic = "tibber"
+        [tariff]
+        tiers = [{ to_kw = 5, price = 233 }, { price = 397 }]
+        target_kw = 5
+        [[device]]
+        id = "hp"
+        kind = "heat_pump"
+        priority = 1
+        setpoint = 24
+        repeat_after_secs = 1
+        resend_minutes = 1
+        [device.tasmota_ir]
+        command_topic = "cmnd/hp/IRhvac"
+        received_topic = "tele/hp/RESULT"
+        vendor = "MITSUBISHI_AC"
+        "#,
+        &|_| None,
+    )
+    .unwrap();
+    cfg.engine.devices = hp.engine.devices;
+    cfg.topics.thermostats = Vec::new();
+    cfg.topics.heat_pumps = hp.topics.heat_pumps;
+    cfg.topics.sheddable = hp.topics.sheddable;
+    let store = Box::new(SqliteStore::open(&db).unwrap());
+    let (rt, _) = runtime(cfg, store, sqlite_events(db.clone())).await;
+    let (stop, stopped) = oneshot::channel::<()>();
+    let service = tokio::spawn(run(rt, async {
+        let _ = stopped.await;
+    }));
+
+    let mut world = World::connect(mqtt_port).await;
+    world.expect("energybrain/mode", "observe").await;
+    // The blaster saw the remote set 23 °C: the new base.
+    let remote = std::fs::read(
+        env!("CARGO_MANIFEST_DIR").to_owned()
+            + "/../../tests/fixtures/tasmota/mitsubishi_heat_23.json",
+    )
+    .unwrap();
+    world.send("tele/hp/RESULT", remote).await;
+    world.send("tibber", fixture("kaifa_ma304h3e_list1")).await;
+    world.expect("energybrain/device/hp/shed", "1").await;
+    world.send("energybrain/mode/set", "active").await;
+    let command = |t: u8| {
+        format!(
+            r#"{{"Beep":"Off","Celsius":"On","Mode":"Heat","Power":"On","Temp":{t},"Vendor":"MITSUBISHI_AC"}}"#
+        )
+    };
+    world.expect("cmnd/hp/IRhvac", &command(19)).await;
+
+    // Stopping restores the base, and sends it again a second later.
+    stop.send(()).unwrap();
+    world.expect("cmnd/hp/IRhvac", &command(23)).await;
+    world.expect("cmnd/hp/IRhvac", &command(23)).await;
+    timeout(Duration::from_secs(10), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let state = SqliteStore::open(&db)
+        .unwrap()
+        .load(ts("2026-11-01T00:00:00Z"))
+        .unwrap();
+    let hp = &state.devices[&energybrain_core::ids::DeviceId::new("hp").unwrap()];
+    assert_eq!(
+        hp.heat_pump_base,
+        Some((
+            energybrain_core::heat_pump::HeatPumpState::Heating(Celsius::new(23.0)),
+            Celsius::new(24.0)
+        ))
+    );
+}
+
 /// A store that can fail on demand.
 struct FailingStore {
     load_fails: bool,
@@ -630,8 +714,15 @@ async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
         &|_| None,
     )
     .unwrap();
-    cfg.engine.devices = ev.engine.devices.clone();
-    cfg.topics.sheddable = ev.topics.sheddable.clone();
+    // The charger alone: the example's other devices are not on this broker.
+    cfg.engine.devices = ev
+        .engine
+        .devices
+        .iter()
+        .filter(|d| d.as_charger().is_some())
+        .cloned()
+        .collect();
+    cfg.topics.sheddable = vec![energybrain_core::ids::DeviceId::new("car").unwrap()];
     let link = energybrain_easee::Link::with_timing(
         ev.easee.unwrap(),
         energybrain_easee::Timing {

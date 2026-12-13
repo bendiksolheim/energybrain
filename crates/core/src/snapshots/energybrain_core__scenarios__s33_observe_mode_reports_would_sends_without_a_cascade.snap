@@ -1,0 +1,13 @@
+---
+source: crates/core/src/scenarios.rs
+assertion_line: 1492
+expression: sim.snapshot()
+---
+11-15 17:15:30Z [observe] shed heat_pump (1.00 kW; projected 4.88 kWh > 4.70 kWh)
+11-15 17:15:30Z would send heat_pump 20 °C
+11-15 17:16:10Z [observe] shed bathroom (1.50 kW; projected 4.71 kWh > 4.70 kWh)
+11-15 17:16:10Z would write bathroom 22.5 °C
+11-15 17:28:50Z [observe] release bathroom (BelowLimit)
+11-15 17:28:50Z would write bathroom 26.5 °C
+11-15 17:40:40Z [observe] release heat_pump (BelowLimit)
+11-15 17:40:40Z would send heat_pump 24 °C

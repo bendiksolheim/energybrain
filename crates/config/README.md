@@ -27,6 +27,7 @@ after it:
 | `kind` | Driver table | Driver keys |
 |---|---|---|
 | `floor` | `[device.zwave_thermostat]` | `setpoint_topic` (required), `power_topic`, `energy_topic` |
+| `heat_pump` | `[device.tasmota_ir]` | `command_topic`, `received_topic`, `vendor` (required), `model`, `beep`, `extra` |
 | `ev_charger` | `[device.easee]` | `serial`, `username`, `password`, `api_url`, `poll_interval_secs` |
 | `monitor` | `[device.mqtt]` | `power_topic` (W) and/or `energy_topic` (kWh), at least one |
 
@@ -35,8 +36,7 @@ after it:
   `restore_stagger_minutes`) is hour-wide.
 - **Ids** are one namespace across kinds and must be unique. They key the store, topics,
   status and events.
-- **`priority`** (floors and chargers, lower sheds first) gives one order across kinds.
-  Monitors have none.
+- **`priority`** (lower sheds first) gives one order across kinds. Monitors have none.
 - **`room` and `position`** place the device in the house plan. They are presentation only.
 - **At most one `ev_charger`.** The app runs a single Easee link; core itself has no limit.
 - **Kinds and drivers are separate.** Each kind has one interface in core, and each driver
@@ -60,6 +60,10 @@ Other checks:
 - topics are non-empty and have no `+` or `#`;
 - quantities are finite and non-negative (or positive where zero makes no sense);
   `min_setpoint` ≤ `max_setpoint`; `learn_rate` ≤ 1;
+- a heat pump: `min_setpoint` ≤ `setpoint` ≤ `max_setpoint`, `repeat_after_secs` ≥ 1 and
+  shorter than `resend_minutes`; `vendor` is non-empty; `extra` sets none of the fields the
+  driver sets itself (`MANAGED_IR_FIELDS`, in any letter case), and its values are strings
+  or whole numbers;
 - the charger: `phases` 1–3, `min_current` ≥ 6 A, `ttl_minutes` ≥ 2,
   `poll_interval_secs` ≥ 10, `api_url` is http(s);
 - `position` needs a `room`;

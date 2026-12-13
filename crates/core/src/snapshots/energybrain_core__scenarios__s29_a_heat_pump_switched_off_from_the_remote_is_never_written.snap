@@ -1,0 +1,11 @@
+---
+source: crates/core/src/scenarios.rs
+assertion_line: 1427
+expression: sim.snapshot()
+---
+11-15 17:00:00Z remote sets heat_pump to off (seen)
+11-15 17:00:00Z [active] remote seen heat_pump: off
+11-15 17:15:50Z [active] shed bathroom (1.50 kW; projected 4.87 kWh > 4.70 kWh)
+11-15 17:15:50Z write bathroom 22.5 °C
+11-15 17:40:20Z [active] release bathroom (BelowLimit)
+11-15 17:40:20Z write bathroom 26.5 °C

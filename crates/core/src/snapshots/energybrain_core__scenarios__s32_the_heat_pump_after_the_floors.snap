@@ -1,0 +1,25 @@
+---
+source: crates/core/src/scenarios.rs
+assertion_line: 1480
+expression: sim.snapshot()
+---
+11-15 17:15:10Z [active] shed bathroom (1.50 kW; projected 4.79 kWh > 4.70 kWh)
+11-15 17:15:10Z write bathroom 22.5 °C
+11-15 17:15:50Z [active] shed hallway (1.00 kW; projected 4.96 kWh > 4.70 kWh)
+11-15 17:15:50Z write hallway 18 °C
+11-15 17:16:40Z [active] shed basement (0.80 kW; projected 4.90 kWh > 4.70 kWh)
+11-15 17:16:40Z write basement 11 °C
+11-15 17:18:10Z [active] shed heat_pump (1.00 kW; projected 4.92 kWh > 4.70 kWh)
+11-15 17:18:10Z send heat_pump 20 °C
+11-15 17:19:10Z send heat_pump 20 °C
+11-15 17:29:10Z send heat_pump 20 °C
+11-15 17:39:10Z send heat_pump 20 °C
+11-15 17:40:20Z [active] release heat_pump (BelowLimit)
+11-15 17:40:20Z send heat_pump 24 °C
+11-15 17:41:20Z send heat_pump 24 °C
+11-15 17:42:20Z [active] release basement (BelowLimit)
+11-15 17:42:20Z write basement 15 °C
+11-15 17:44:20Z [active] release hallway (BelowLimit)
+11-15 17:44:20Z write hallway 22 °C
+11-15 17:46:20Z [active] release bathroom (BelowLimit)
+11-15 17:46:20Z write bathroom 26.5 °C

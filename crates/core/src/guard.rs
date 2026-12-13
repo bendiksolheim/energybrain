@@ -179,6 +179,8 @@ pub struct GuardInput<'a> {
     pub devices: &'a BTreeMap<DeviceId, Device>,
     /// False when the mode is `Off`.
     pub enabled: bool,
+    /// True when commands reach the devices (`Active`).
+    pub writes: bool,
 }
 
 impl<'a> GuardInput<'a> {
@@ -213,7 +215,7 @@ pub struct GuardState {
 impl GuardState {
     /// Whether `device` is currently held as a floor (at its shed cap).
     pub fn is_shed(&self, device: &DeviceId) -> bool {
-        self.hold(device).is_some_and(|h| h.floor().is_some())
+        self.hold(device).is_some_and(|h| h.setpoint().is_some())
     }
 
     /// How `device` is held, if it is.
@@ -255,6 +257,7 @@ impl GuardState {
             hour,
             projected,
             limit,
+            writes: input.writes,
         };
 
         let raw = input.meter.projected.unwrap_or(Kwh::ZERO);
@@ -563,6 +566,7 @@ mod tests {
                 limit: &self.limit,
                 devices: &self.zones,
                 enabled,
+                writes: true,
             };
             self.state.update(&self.cfg, &input)
         }
@@ -571,7 +575,7 @@ mod tests {
             self.state
                 .shed
                 .iter()
-                .filter(|s| s.hold.floor().is_some())
+                .filter(|s| s.hold.setpoint().is_some())
                 .map(|s| s.device.as_str())
                 .collect()
         }
@@ -819,7 +823,7 @@ mod tests {
             device: DeviceId::new("removed").unwrap(),
             since: at(0, 0),
             changed: at(0, 0),
-            hold: Hold::Floor { load: Kw::new(1.0) },
+            hold: Hold::Setpoint { load: Kw::new(1.0) },
             reason: String::new(),
         });
         assert_eq!(

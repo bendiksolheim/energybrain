@@ -106,6 +106,8 @@ pub struct DeviceSamples {
 pub enum KindSamples {
     /// A floor.
     Floor(FloorSamples),
+    /// A heat pump.
+    HeatPump(HeatPumpSamples),
     /// An EV charger.
     EvCharger(EvSamples),
     /// A monitor.
@@ -122,7 +124,7 @@ impl KindSamples {
     pub fn as_floor(&self) -> Option<&FloorSamples> {
         match self {
             Self::Floor(f) => Some(f),
-            Self::EvCharger(_) | Self::Monitor { .. } => None,
+            Self::HeatPump(_) | Self::EvCharger(_) | Self::Monitor { .. } => None,
         }
     }
 
@@ -130,7 +132,7 @@ impl KindSamples {
     pub fn as_ev_charger(&self) -> Option<&EvSamples> {
         match self {
             Self::EvCharger(e) => Some(e),
-            Self::Floor(_) | Self::Monitor { .. } => None,
+            Self::Floor(_) | Self::HeatPump(_) | Self::Monitor { .. } => None,
         }
     }
 }
@@ -150,6 +152,17 @@ pub struct FloorSamples {
     pub shed: Vec<bool>,
     /// Drawing power (above the same threshold the status bar uses).
     pub heating: Vec<bool>,
+}
+
+/// A heat pump's samples: setpoints only, since it reports nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeatPumpSamples {
+    /// What the engine wanted, °C.
+    pub decision: Vec<Option<f64>>,
+    /// The user's setpoint, °C.
+    pub base: Vec<Option<f64>>,
+    /// Shed by the guard.
+    pub shed: Vec<bool>,
 }
 
 /// One stored event, described.
@@ -376,6 +389,11 @@ pub fn day_page(site: &Site, view: &DayView) -> DayPage {
                     shed: flags(&z.shed),
                     heating: drawing(&z.power),
                 }),
+                DeviceSeries::HeatPump(h) => KindSamples::HeatPump(HeatPumpSamples {
+                    decision: values(&h.decision),
+                    base: values(&h.base),
+                    shed: flags(&h.shed),
+                }),
                 DeviceSeries::EvCharger(e) => KindSamples::EvCharger(EvSamples {
                     power: values(&e.power),
                     stacked: values(&e.stacked),
@@ -550,6 +568,15 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
             name(&k["device"]),
             String::new(),
         ),
+        Some("remote_seen") => (
+            "Remote".to_owned(),
+            name(&k["device"]),
+            if k["setpoint"].is_null() {
+                "switched off, or out of heating".to_owned()
+            } else {
+                format!("set to {}", quantity(&k["setpoint"], 1))
+            },
+        ),
         Some("charger_override") => (
             "Temporary limit".to_owned(),
             name(&k["device"]),
@@ -584,7 +611,7 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
 mod tests {
     use energybrain_core::guard::{GuardEvent, ReleaseReason};
     use energybrain_core::ids::DeviceId;
-    use energybrain_core::io::{ChargerSample, FloorSample};
+    use energybrain_core::io::{ChargerSample, FloorSample, HeatPumpSample};
     use energybrain_core::io::{Event, EventKind};
     use energybrain_core::mode::Mode;
     use energybrain_core::units::{Ampere, Celsius, Kw};
@@ -698,6 +725,41 @@ mod tests {
         let ev = page.devices[2].detail.as_ev_charger().unwrap();
         assert_eq!(ev.offered[0], Some(10.0));
         assert_eq!(ev.overridden, [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn a_heat_pump_gets_its_samples() {
+        let mut site = site();
+        site.devices.push(fixtures::device(
+            "living_room",
+            "Living room",
+            crate::history::DeviceKind::HeatPump,
+        ));
+        let mut h = day_history();
+        h.samples[0]
+            .devices
+            .push(energybrain_core::io::DeviceSample {
+                id: DeviceId::new("living_room").unwrap(),
+                detail: energybrain_core::io::SampleDetail::HeatPump(HeatPumpSample {
+                    base: Some(Celsius::new(24.0)),
+                    decision: Some(Celsius::new(20.0)),
+                    shed: true,
+                    overridden: false,
+                }),
+            });
+        let d = date(2026, 11, 15);
+        let range = day_range(&site.calendar, d).unwrap();
+        let page = day_page(&site, &day_view(&site, d, range, d, h));
+        let pump = page.devices.last().unwrap();
+        assert_eq!(pump.name, "Living room");
+        assert_eq!(
+            pump.detail,
+            KindSamples::HeatPump(HeatPumpSamples {
+                decision: vec![Some(20.0), None, None, None, None],
+                base: vec![Some(24.0), None, None, None, None],
+                shed: vec![true, false, false, false, false],
+            })
+        );
     }
 
     #[test]
@@ -824,6 +886,20 @@ mod tests {
                 EventKind::ModeChanged {
                     from: Mode::Observe,
                     to: Mode::Active,
+                },
+            ),
+            row(
+                Mode::Active,
+                EventKind::RemoteSeen {
+                    device: DeviceId::new("heat_pump").unwrap(),
+                    setpoint: Some(Celsius::new(23.0)),
+                },
+            ),
+            row(
+                Mode::Observe,
+                EventKind::RemoteSeen {
+                    device: DeviceId::new("heat_pump").unwrap(),
+                    setpoint: None,
                 },
             ),
         ];

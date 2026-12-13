@@ -188,6 +188,10 @@ fn DeviceIcon(icon: Icon, devices: Arc<Vec<DeviceChip>>) -> AnyView {
     let state = state_class(device_state(&devices, &icon.device));
     let (kind, glyph) = match icon.kind {
         DeviceKind::Floor => ("floor", "M4 8q4-4 8 0t8 0M4 16q4-4 8 0t8 0"),
+        DeviceKind::HeatPump => (
+            "heat_pump",
+            "M3 5h18v8H3zM6 9h12M7 17l-2 3M12 17v3M17 17l2 3",
+        ),
         DeviceKind::EvCharger => ("ev_charger", "M13 2 5 14h6l-1 8 8-12h-6z"),
         DeviceKind::Monitor => ("monitor", "M3 12h4l3-7 4 14 3-7h4"),
     };

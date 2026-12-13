@@ -18,13 +18,13 @@ event and house-plan queries the web app, `/api/events` and MCP need.
   for HTTP, the web app or MCP opens its own connection on a blocking thread, so readers
   never wait for the writer's queue.
 
-## Schema (version 5)
+## Schema (version 6)
 
 | Table | Holds | Kept |
 |---|---|---|
 | `hourly_energy` | Meter energy per hour (`kwh`, `quality`) | forever |
 | `device_hourly_energy` | Energy per device and hour, from the device's own counter | forever |
-| `devices` | Per device: a floor's base, last write, learned `heating_kw` and override; any device's runtime `shed_allowed`; a charger's last write (`charger_current/at/until`). Columns that don't apply are `NULL`. | forever |
+| `devices` | Per device: a floor's base, last write, learned `heating_kw` and override; a heat pump's base (`base`, `heating`), the configured setpoint it was learned under (`configured_base`), last write and override; any device's runtime `shed_allowed`; a charger's last write (`charger_current/at/until`). Columns that don't apply are `NULL`. | forever |
 | `settings` | `mode` | forever |
 | `events` | Each event's JSON, plus `at`, `kind` and `device` columns for filtering | forever |
 | `samples` | The first status of each minute (app clock): mode, guard, power, used, projected, allowed and limit | `store.sample_retention_days` |
@@ -35,7 +35,7 @@ event and house-plan queries the web app, `/api/events` and MCP need.
 - **Migrations** (`MIGRATIONS`) run on open, in order, and the version is recorded in
   `schema_version`. A database newer than the code is refused.
 - **Pruning.** Samples are pruned on the first sample of each hour.
-- **`SqliteStore::shed_minutes`** counts per floor and hour the minutes it was shed **in
+- **`SqliteStore::shed_minutes`** counts per floor or heat pump and hour the minutes it was shed **in
   Active mode** (observe mode's would-be sheds denied nothing) out of the minutes sampled.
 - **`events_matching`** filters by kind and device in SQL. The kinds are passed as one
   `,a,b,` string and matched with `instr`, so a cap on the number of events can't hide a

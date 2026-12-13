@@ -117,7 +117,7 @@ restores every device energybrain lowered first.
 |---|---|
 | Logs | `docker compose logs -f` |
 | Upgrade | Change the tag in `compose.yml` (or keep `latest`), then `docker compose pull && docker compose up -d` |
-| Stop | `docker compose stop`. SIGTERM restores every lowered device first. |
+| Stop | `docker compose stop`. SIGTERM restores every lowered device first, and waits to repeat a heat pump's restore. |
 | Config change | Edit `energybrain.toml`, then `docker compose restart` |
 | Back up the database | `docker compose cp energybrain:/data/energybrain.db ./backup.db`, ideally while stopped |
 

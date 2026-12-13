@@ -8,6 +8,7 @@ use crate::charger::{
 use crate::energy::{Freshness, HourEnergy};
 use crate::floor::Override;
 use crate::guard::{GuardEvent, GuardStatus};
+use crate::heat_pump::HeatPumpState;
 use crate::ids::DeviceId;
 use crate::mode::Mode;
 use crate::monitor::MonitorStatus;
@@ -60,6 +61,15 @@ pub enum Input {
         at: Timestamp,
         /// Counter value.
         total: Kwh,
+    },
+    /// A command from a heat pump's own remote was seen.
+    HeatPumpRemote {
+        /// The heat pump.
+        device: DeviceId,
+        /// Receive time.
+        at: Timestamp,
+        /// What the remote set.
+        state: HeatPumpState,
     },
     /// A monitor reported its power.
     MonitorPower {
@@ -128,6 +138,25 @@ pub enum Output {
         /// Why.
         reasons: Vec<Reason>,
     },
+    /// Send a heat pump a command: on, heating at `setpoint` (active mode, and the one
+    /// repeat of the restore made when leaving it).
+    WriteHeatPump {
+        /// The heat pump.
+        device: DeviceId,
+        /// Setpoint.
+        setpoint: Celsius,
+        /// Why.
+        reasons: Vec<Reason>,
+    },
+    /// Observe mode: this heat pump command would have been sent.
+    WouldWriteHeatPump {
+        /// The heat pump.
+        device: DeviceId,
+        /// Setpoint.
+        setpoint: Celsius,
+        /// Why.
+        reasons: Vec<Reason>,
+    },
     /// Set a charger's dynamic current (active mode only).
     WriteCharger {
         /// The charger.
@@ -157,9 +186,9 @@ pub enum Output {
     PublishStatus(Box<Status>),
     /// Store an hour's energy (upsert).
     PersistHour(HourEnergy),
-    /// Store our last write to a floor.
-    PersistFloorWrite {
-        /// The floor.
+    /// Store our last write to a floor or a heat pump (a heat pump's repeats aren't stored).
+    PersistSetpointWrite {
+        /// The floor or heat pump.
         device: DeviceId,
         /// Setpoint written.
         value: Celsius,
@@ -173,9 +202,19 @@ pub enum Output {
         /// Base.
         value: Celsius,
     },
-    /// Store or clear a floor's override.
+    /// Store a heat pump's base, learned from its remote, with the configured setpoint it
+    /// was learned under.
+    PersistHeatPumpBase {
+        /// The heat pump.
+        device: DeviceId,
+        /// Base.
+        base: HeatPumpState,
+        /// The configured setpoint at the time.
+        configured: Celsius,
+    },
+    /// Store or clear a floor's or heat pump's override.
     PersistOverride {
-        /// The floor.
+        /// The floor or heat pump.
         device: DeviceId,
         /// The override, or `None` when it ended.
         manual: Option<Override>,
@@ -229,9 +268,9 @@ pub enum EventKind {
         /// What the guard did.
         event: GuardEvent,
     },
-    /// The user overrode a shed floor.
+    /// The user overrode a shed floor or heat pump.
     Override {
-        /// The floor.
+        /// The floor or heat pump.
         device: DeviceId,
         /// The user's setpoint (`setpoint` in JSON, which would otherwise read
         /// `"value": {"value": …}`).
@@ -251,8 +290,15 @@ pub enum EventKind {
     },
     /// An override ended.
     OverrideExpired {
-        /// The floor.
+        /// The floor or heat pump.
         device: DeviceId,
+    },
+    /// A command from a heat pump's remote was seen: its new base.
+    RemoteSeen {
+        /// The heat pump.
+        device: DeviceId,
+        /// The heating setpoint, or `None` for off or another mode.
+        setpoint: Option<Celsius>,
     },
     /// The mode changed.
     ModeChanged {
@@ -301,7 +347,15 @@ impl Status {
     pub fn floors(&self) -> impl Iterator<Item = (&DeviceStatus, &FloorStatus)> {
         self.devices.iter().filter_map(|d| match &d.detail {
             DeviceDetail::Floor(f) => Some((d, f)),
-            DeviceDetail::Charger(_) | DeviceDetail::Monitor(_) => None,
+            DeviceDetail::HeatPump(_) | DeviceDetail::Charger(_) | DeviceDetail::Monitor(_) => None,
+        })
+    }
+
+    /// The heat pumps, in configuration order.
+    pub fn heat_pumps(&self) -> impl Iterator<Item = (&DeviceStatus, &HeatPumpStatus)> {
+        self.devices.iter().filter_map(|d| match &d.detail {
+            DeviceDetail::HeatPump(h) => Some((d, h)),
+            DeviceDetail::Floor(_) | DeviceDetail::Charger(_) | DeviceDetail::Monitor(_) => None,
         })
     }
 
@@ -309,13 +363,13 @@ impl Status {
     pub fn chargers(&self) -> impl Iterator<Item = (&DeviceStatus, &ChargerStatus)> {
         self.devices.iter().filter_map(|d| match &d.detail {
             DeviceDetail::Charger(c) => Some((d, c)),
-            DeviceDetail::Floor(_) | DeviceDetail::Monitor(_) => None,
+            DeviceDetail::Floor(_) | DeviceDetail::HeatPump(_) | DeviceDetail::Monitor(_) => None,
         })
     }
 }
 
 /// A device's current load: measured, or the best estimate (a floor before its first power
-/// report, later an IR-controlled heat pump).
+/// report, a heat pump always).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Load {
     /// The power.
@@ -358,6 +412,10 @@ impl DeviceStatus {
                 shed: f.shed,
                 allowed: f.shed_allowed,
             }),
+            DeviceDetail::HeatPump(h) => Some(ShedState {
+                shed: h.shed,
+                allowed: h.shed_allowed,
+            }),
             DeviceDetail::Charger(c) => Some(ShedState {
                 shed: c.limit.is_some(),
                 allowed: c.shed_allowed,
@@ -373,6 +431,8 @@ impl DeviceStatus {
 pub enum DeviceDetail {
     /// A floor.
     Floor(FloorStatus),
+    /// A heat pump.
+    HeatPump(HeatPumpStatus),
     /// An EV charger.
     #[serde(rename = "ev_charger")]
     Charger(ChargerStatus),
@@ -402,6 +462,26 @@ pub struct FloorStatus {
     /// Learned heating power (`heating_power` in JSON, where the unit is part of the value).
     #[serde(rename = "heating_power")]
     pub heating_kw: Option<Kw>,
+}
+
+/// A heat pump's part of [`Status`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct HeatPumpStatus {
+    /// The heating setpoint the user wants; `None` while the remote has it off or in another
+    /// mode.
+    pub base: Option<Celsius>,
+    /// What the engine wants.
+    pub decision: Option<Celsius>,
+    /// Why.
+    pub reasons: Vec<Reason>,
+    /// Our last command (the unit can't report its setpoint).
+    pub sent: Option<Celsius>,
+    /// Whether the guard sheds it.
+    pub shed: bool,
+    /// Whether shedding is allowed.
+    pub shed_allowed: bool,
+    /// Active override end, if any.
+    pub override_until: Option<Timestamp>,
 }
 
 /// A snapshot of [`Status`] kept for the history graphs (taken about once a minute).
@@ -441,6 +521,8 @@ pub struct DeviceSample {
 pub enum SampleDetail {
     /// A floor.
     Floor(FloorSample),
+    /// A heat pump.
+    HeatPump(HeatPumpSample),
     /// An EV charger.
     Charger(ChargerSample),
     /// A monitor: its last power reading.
@@ -510,6 +592,31 @@ impl FloorSample {
     }
 }
 
+/// A heat pump's part of a [`Sample`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeatPumpSample {
+    /// The heating setpoint the user wants.
+    pub base: Option<Celsius>,
+    /// What the engine wants.
+    pub decision: Option<Celsius>,
+    /// Whether the guard sheds it.
+    pub shed: bool,
+    /// Whether an override is active.
+    pub overridden: bool,
+}
+
+impl HeatPumpSample {
+    /// The parts of `status` worth graphing.
+    pub fn of(h: &HeatPumpStatus) -> Self {
+        Self {
+            base: h.base,
+            decision: h.decision,
+            shed: h.shed,
+            overridden: h.override_until.is_some(),
+        }
+    }
+}
+
 impl DeviceSample {
     /// The parts of `status` worth graphing.
     pub fn of(status: &DeviceStatus) -> Self {
@@ -517,6 +624,7 @@ impl DeviceSample {
             id: status.id.clone(),
             detail: match &status.detail {
                 DeviceDetail::Floor(f) => SampleDetail::Floor(FloorSample::of(f)),
+                DeviceDetail::HeatPump(h) => SampleDetail::HeatPump(HeatPumpSample::of(h)),
                 DeviceDetail::Charger(c) => SampleDetail::Charger(ChargerSample::of(c)),
                 DeviceDetail::Monitor(m) => SampleDetail::Monitor(m.power),
             },
@@ -544,7 +652,15 @@ impl Sample {
     pub fn floors(&self) -> impl Iterator<Item = (&DeviceId, &FloorSample)> {
         self.devices.iter().filter_map(|d| match &d.detail {
             SampleDetail::Floor(f) => Some((&d.id, f)),
-            SampleDetail::Charger(_) | SampleDetail::Monitor(_) => None,
+            SampleDetail::HeatPump(_) | SampleDetail::Charger(_) | SampleDetail::Monitor(_) => None,
+        })
+    }
+
+    /// The heat pumps' parts, in status order.
+    pub fn heat_pumps(&self) -> impl Iterator<Item = (&DeviceId, &HeatPumpSample)> {
+        self.devices.iter().filter_map(|d| match &d.detail {
+            SampleDetail::HeatPump(h) => Some((&d.id, h)),
+            SampleDetail::Floor(_) | SampleDetail::Charger(_) | SampleDetail::Monitor(_) => None,
         })
     }
 
@@ -552,7 +668,7 @@ impl Sample {
     pub fn chargers(&self) -> impl Iterator<Item = (&DeviceId, &ChargerSample)> {
         self.devices.iter().filter_map(|d| match &d.detail {
             SampleDetail::Charger(c) => Some((&d.id, c)),
-            SampleDetail::Floor(_) | SampleDetail::Monitor(_) => None,
+            SampleDetail::Floor(_) | SampleDetail::HeatPump(_) | SampleDetail::Monitor(_) => None,
         })
     }
 
@@ -560,7 +676,7 @@ impl Sample {
     pub fn monitors(&self) -> impl Iterator<Item = (&DeviceId, Option<Kw>)> {
         self.devices.iter().filter_map(|d| match &d.detail {
             SampleDetail::Monitor(p) => Some((&d.id, *p)),
-            SampleDetail::Floor(_) | SampleDetail::Charger(_) => None,
+            SampleDetail::Floor(_) | SampleDetail::HeatPump(_) | SampleDetail::Charger(_) => None,
         })
     }
 }
@@ -569,7 +685,7 @@ impl Sample {
 #[cfg(feature = "test-support")]
 #[allow(clippy::unwrap_used, clippy::missing_panics_doc)]
 pub mod fixtures {
-    use super::{ChargerStatus, DeviceDetail, DeviceId, DeviceStatus, FloorStatus};
+    use super::{ChargerStatus, DeviceDetail, DeviceId, DeviceStatus, FloorStatus, HeatPumpStatus};
 
     /// A floor that has reported nothing yet, with shedding allowed.
     pub fn floor_status() -> FloorStatus {
@@ -594,6 +710,33 @@ pub mod fixtures {
             priority: Some(1),
             load: None,
             detail: DeviceDetail::Floor(status),
+        }
+    }
+
+    /// A heat pump at 24 °C, not shed, with shedding allowed.
+    pub fn heat_pump_status() -> HeatPumpStatus {
+        HeatPumpStatus {
+            base: Some(crate::units::Celsius::new(24.0)),
+            decision: Some(crate::units::Celsius::new(24.0)),
+            reasons: vec![],
+            sent: None,
+            shed: false,
+            shed_allowed: true,
+            override_until: None,
+        }
+    }
+
+    /// A heat pump's entry, named after its id, with a 1 kW estimated load.
+    pub fn heat_pump(id: &str, status: HeatPumpStatus) -> DeviceStatus {
+        DeviceStatus {
+            id: DeviceId::new(id).unwrap(),
+            name: id.to_owned(),
+            priority: Some(7),
+            load: Some(super::Load {
+                power: crate::units::Kw::new(1.0),
+                estimated: true,
+            }),
+            detail: DeviceDetail::HeatPump(status),
         }
     }
 
@@ -782,6 +925,24 @@ mod tests {
                         power: Some(Kw::new(0.9)),
                     }),
                 },
+                DeviceStatus {
+                    id: DeviceId::new("living_room").unwrap(),
+                    name: "Living room".to_owned(),
+                    priority: Some(7),
+                    load: Some(Load {
+                        power: Kw::new(1.0),
+                        estimated: true,
+                    }),
+                    detail: DeviceDetail::HeatPump(HeatPumpStatus {
+                        base: Some(Celsius::new(24.0)),
+                        decision: Some(Celsius::new(20.0)),
+                        reasons: vec![],
+                        sent: Some(Celsius::new(20.0)),
+                        shed: true,
+                        shed_allowed: true,
+                        override_until: None,
+                    }),
+                },
             ],
         }
     }
@@ -827,9 +988,20 @@ mod tests {
                     shed: true,
                     allowed: true
                 }),
-                None
+                None,
+                Some(ShedState {
+                    shed: true,
+                    allowed: true
+                }),
             ]
         );
+        let (d, h) = status.heat_pumps().next().unwrap();
+        assert_eq!(
+            (d.id.as_str(), h.sent),
+            ("living_room", Some(Celsius::new(20.0)))
+        );
+        assert_eq!(status.floors().count(), 1);
+        assert_eq!(status.chargers().count(), 1);
         let tier_bound = json(&LimitBasis::TierBound);
         assert_eq!(tier_bound, "{\n  \"type\": \"tier_bound\"\n}");
     }
@@ -846,6 +1018,8 @@ mod tests {
         assert_eq!(sample.chargers().next().unwrap().0.as_str(), "car");
         let monitors: Vec<_> = sample.monitors().map(|(id, p)| (id.as_str(), p)).collect();
         assert_eq!(monitors, [("heat_pump", Some(Kw::new(0.9)))]);
+        let pumps: Vec<_> = sample.heat_pumps().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(pumps, ["living_room"]);
         assert_eq!(
             sample,
             Sample {
@@ -883,9 +1057,31 @@ mod tests {
                         id: DeviceId::new("heat_pump").unwrap(),
                         detail: SampleDetail::Monitor(Some(Kw::new(0.9))),
                     },
+                    DeviceSample {
+                        id: DeviceId::new("living_room").unwrap(),
+                        detail: SampleDetail::HeatPump(HeatPumpSample {
+                            base: Some(Celsius::new(24.0)),
+                            decision: Some(Celsius::new(20.0)),
+                            shed: true,
+                            overridden: false,
+                        }),
+                    },
                 ],
             }
         );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn heat_pump_fixtures() {
+        let d = fixtures::heat_pump("heat_pump", fixtures::heat_pump_status());
+        let h = Status {
+            devices: vec![d.clone()],
+            ..status()
+        };
+        let h = h.heat_pumps().next().unwrap().1;
+        assert_eq!((h.base, h.shed), (Some(Celsius::new(24.0)), false));
+        assert_eq!(d.load.map(|l| l.estimated), Some(true));
     }
 
     #[test]
@@ -960,6 +1156,14 @@ mod tests {
             EventKind::ModeChanged {
                 from: Mode::Active,
                 to: Mode::Off,
+            },
+            EventKind::RemoteSeen {
+                device: DeviceId::new("living_room").unwrap(),
+                setpoint: Some(Celsius::new(22.0)),
+            },
+            EventKind::RemoteSeen {
+                device: DeviceId::new("living_room").unwrap(),
+                setpoint: None,
             },
         ];
         let events: Vec<_> = kinds

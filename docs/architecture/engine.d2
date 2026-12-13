@@ -16,6 +16,7 @@ inputs: Input {
   floor_in: "ThermostatSetpoint\nFloorPower · FloorEnergy" {class: msg}
   charger_in: "Charger { device, reading }\n(Easee poll)" {class: msg}
   monitor_in: "MonitorPower\nMonitorEnergy" {class: msg}
+  heat_pump_in: "HeatPumpRemote\n(the unit's remote, seen)" {class: msg}
   user_in: "SetMode\nSetShedAllowed { device }" {class: msg}
   tick: "Tick" {class: msg}
 }
@@ -29,6 +30,7 @@ engine: "Engine (single owner of all state)" {
     floors: "Floor\nbase setpoint, echo detection,\nlearned heating power" {class: pure}
     chargers: "Charger\nreading, override detection,\nTTL writes / refresh / retry,\nhourly energy" {class: pure}
     monitors: "Monitor\npower, hourly energy\n(never shed)" {class: pure}
+    heat_pumps: "HeatPump\nbase from config or remote,\nno readings: nominal load,\nrepeat · resend while shed" {class: pure}
   }
   mode: "Mode\nActive · Observe · Off" {class: pure}
 
@@ -37,11 +39,11 @@ engine: "Engine (single owner of all state)" {
     peaks: "Peaks + tariff\nhour limit" {class: pure}
     guard: "Guard over the ladder\none priority order across kinds:\neach device all the way down\nbefore the next; restore in reverse" {class: pure}
     policies: "Policies\nbase · guard caps\n· manual override" {class: pure}
-    arbiter: "Arbiter\none decision per floor" {class: pure}
-    actuator: "Actuator\ndeadband, min_interval,\nmode decides write" {class: pure}
+    arbiter: "Arbiter\none decision per floor\nor heat pump" {class: pure}
+    actuator: "Actuators\nfloor: deadband, min_interval\nheat pump: repeat, resend\nmode decides write" {class: pure}
 
     peaks -> guard: limit
-    guard -> policies: "floor holds"
+    guard -> policies: "setpoint holds"
     policies -> arbiter: proposals
     arbiter -> actuator: "decision + reasons"
   }
@@ -49,6 +51,7 @@ engine: "Engine (single owner of all state)" {
   meter -> pipeline.peaks: "hour energy\nprojection"
   devices -> pipeline.guard: "Lever: load, credit,\nnext step down / up"
   devices.floors -> pipeline.policies: "base, override"
+  devices.heat_pumps -> pipeline.policies: "base, override"
   mode -> pipeline.actuator
   pipeline.guard -> devices.chargers: "hold: target (A / pause)"
 }
@@ -56,6 +59,7 @@ engine: "Engine (single owner of all state)" {
 outputs: Output {
   class: msg
   write: "WriteSetpoint (Active)\nWouldWriteSetpoint (Observe)" {class: out}
+  heat_pump_write: "WriteHeatPump (Active,\nand the final restore's repeat)\nWouldWriteHeatPump (Observe)" {class: out}
   charger_write: "WriteCharger (Active)\nWouldWriteCharger (Observe)" {class: out}
   status: "PublishStatus\ndevices: kind · priority · load" {class: out}
   persist: "Persist*\nhour · device · mode · event" {class: out}
@@ -65,11 +69,13 @@ inputs.meter_in -> engine.meter
 inputs.floor_in -> engine.devices.floors
 inputs.charger_in -> engine.devices.chargers
 inputs.monitor_in -> engine.devices.monitors
+inputs.heat_pump_in -> engine.devices.heat_pumps
 inputs.user_in -> engine.mode
 inputs.user_in -> engine.devices: shed_allowed
 inputs.tick -> engine.pipeline.peaks
 
 engine.pipeline.actuator -> outputs.write
+engine.pipeline.actuator -> outputs.heat_pump_write
 engine.devices.chargers -> outputs.charger_write
 engine.pipeline -> outputs.status
 engine.pipeline.guard -> outputs.persist: events

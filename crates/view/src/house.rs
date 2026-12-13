@@ -139,8 +139,12 @@ pub fn plan_view(house: &House, site: &Site) -> PlanView {
         let room = contents.entry(placement.room.clone()).or_default();
         match (device.kind, placement.position) {
             (DeviceKind::Floor, _) => room.floors.push(icon.device),
-            (DeviceKind::EvCharger | DeviceKind::Monitor, None) => room.icons.push(icon),
-            (DeviceKind::EvCharger | DeviceKind::Monitor, Some(at)) => room.pins.push((icon, at)),
+            (DeviceKind::HeatPump | DeviceKind::EvCharger | DeviceKind::Monitor, None) => {
+                room.icons.push(icon);
+            }
+            (DeviceKind::HeatPump | DeviceKind::EvCharger | DeviceKind::Monitor, Some(at)) => {
+                room.pins.push((icon, at));
+            }
         }
     }
 

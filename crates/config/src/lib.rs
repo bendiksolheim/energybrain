@@ -9,7 +9,7 @@
 //! passed in as a lookup function so tests stay hermetic. Every validation error names the
 //! offending key.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ use energybrain_core::energy::MeterConfig;
 use energybrain_core::engine::EngineConfig;
 use energybrain_core::floor::{FloorConfig, FloorSettings};
 use energybrain_core::guard::GuardConfig;
+use energybrain_core::heat_pump::{HeatPumpConfig, HeatPumpSettings};
 use energybrain_core::ids::DeviceId;
 use energybrain_core::monitor::MonitorConfig;
 use energybrain_core::tariff::{CapacityTariff, Step, TariffError};
@@ -156,6 +157,40 @@ pub struct MonitorTopics {
     pub energy: Option<String>,
 }
 
+/// A value of a Tasmota `IRhvac` field: text (`"High"`) or a whole number (`-1`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum IrValue {
+    /// Text.
+    Text(String),
+    /// A whole number.
+    Integer(i64),
+}
+
+/// How one heat pump is reached through a Tasmota IR blaster (driver `tasmota_ir`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeatPumpIr {
+    /// The heat pump.
+    pub device: DeviceId,
+    /// Where `IRhvac` commands go (`cmnd/<topic>/IRhvac`).
+    pub command: String,
+    /// Where the blaster reports what it received (`tele/<topic>/RESULT`).
+    pub received: String,
+    /// Tasmota's name of the unit's protocol (`Vendor`), e.g. `MITSUBISHI_AC`.
+    pub vendor: String,
+    /// Tasmota's `Model`, if the protocol needs one.
+    pub model: Option<IrValue>,
+    /// Whether the unit beeps when a command arrives.
+    pub beep: bool,
+    /// Further `IRhvac` fields sent with every command, by name.
+    pub extra: BTreeMap<String, IrValue>,
+}
+
+/// The `IRhvac` fields the driver sets itself; `extra` may not.
+pub const MANAGED_IR_FIELDS: [&str; 7] = [
+    "Vendor", "Model", "Power", "Mode", "Celsius", "Temp", "Beep",
+];
+
 /// MQTT topics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicConfig {
@@ -167,6 +202,8 @@ pub struct TopicConfig {
     pub thermostats: Vec<ThermostatTopics>,
     /// The monitors' topics, in configuration order.
     pub monitors: Vec<MonitorTopics>,
+    /// The heat pumps' IR blasters, in configuration order.
+    pub heat_pumps: Vec<HeatPumpIr>,
     /// Every device that can be shed, in configuration order: each gets
     /// `<prefix>/device/<id>/shed` and `<prefix>/device/<id>/shed_allowed` (+ `/set`).
     pub sheddable: Vec<DeviceId>,
@@ -251,6 +288,7 @@ impl Default for RawGuard {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum RawDevice {
     Floor(RawFloor),
+    HeatPump(RawHeatPump),
     EvCharger(RawCharger),
     Monitor(RawMonitor),
 }
@@ -319,6 +357,51 @@ struct RawZwaveThermostat {
     setpoint_topic: String,
     power_topic: Option<String>,
     energy_topic: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHeatPump {
+    id: String,
+    name: Option<String>,
+    room: Option<String>,
+    position: Option<[f64; 2]>,
+    priority: u8,
+    setpoint: f64,
+    #[serde(default = "yes")]
+    shed_allowed: bool,
+    #[serde(default = "default_shed_delta")]
+    shed_delta: f64,
+    #[serde(default = "default_heat_pump_min_setpoint")]
+    min_setpoint: f64,
+    #[serde(default = "default_heat_pump_max_setpoint")]
+    max_setpoint: f64,
+    #[serde(default = "default_nominal")]
+    nominal_kw: f64,
+    #[serde(default = "default_override_minutes")]
+    override_minutes: u32,
+    #[serde(default = "default_heat_pump_min_shed")]
+    min_shed_minutes: u32,
+    #[serde(default = "default_heat_pump_settle")]
+    settle_secs: u32,
+    #[serde(default = "default_repeat_after")]
+    repeat_after_secs: u32,
+    #[serde(default = "default_resend")]
+    resend_minutes: u32,
+    tasmota_ir: RawTasmotaIr,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTasmotaIr {
+    command_topic: String,
+    received_topic: String,
+    vendor: String,
+    model: Option<IrValue>,
+    #[serde(default)]
+    beep: bool,
+    #[serde(default)]
+    extra: BTreeMap<String, IrValue>,
 }
 
 #[derive(Deserialize)]
@@ -407,6 +490,24 @@ fn default_deadband() -> f64 {
 }
 fn default_min_interval() -> u32 {
     60
+}
+fn default_heat_pump_min_setpoint() -> f64 {
+    18.0
+}
+fn default_heat_pump_max_setpoint() -> f64 {
+    30.0
+}
+fn default_heat_pump_min_shed() -> u32 {
+    10
+}
+fn default_heat_pump_settle() -> u32 {
+    120
+}
+fn default_repeat_after() -> u32 {
+    60
+}
+fn default_resend() -> u32 {
+    10
 }
 fn default_api_url() -> String {
     "https://api.easee.com".to_owned()
@@ -638,6 +739,7 @@ impl Raw {
             devices,
             thermostats,
             monitors,
+            heat_pumps,
             easee,
             placements,
         } = validate_devices(self.devices, env)?;
@@ -648,6 +750,7 @@ impl Raw {
                 prefix: mqtt.1,
                 thermostats,
                 monitors,
+                heat_pumps,
                 sheddable: devices
                     .iter()
                     .filter(|d| d.sheddable())
@@ -679,6 +782,7 @@ struct DeviceList {
     devices: Vec<DeviceConfig>,
     thermostats: Vec<ThermostatTopics>,
     monitors: Vec<MonitorTopics>,
+    heat_pumps: Vec<HeatPumpIr>,
     easee: Option<EaseeConfig>,
     placements: Vec<Placement>,
 }
@@ -688,6 +792,7 @@ impl RawDevice {
     fn place(&mut self) -> (Option<String>, Option<[f64; 2]>) {
         let (room, position) = match self {
             Self::Floor(f) => (&mut f.room, &mut f.position),
+            Self::HeatPump(h) => (&mut h.room, &mut h.position),
             Self::EvCharger(c) => (&mut c.room, &mut c.position),
             Self::Monitor(m) => (&mut m.room, &mut m.position),
         };
@@ -732,6 +837,7 @@ fn validate_devices(
     let mut devices = Vec::new();
     let mut thermostats = Vec::new();
     let mut monitors = Vec::new();
+    let mut heat_pumps = Vec::new();
     let mut easee: Option<EaseeConfig> = None;
     let mut placements = Vec::new();
     for (i, mut raw) in raw.into_iter().enumerate() {
@@ -742,6 +848,11 @@ fn validate_devices(
                 let (cfg, topics) = f.validate(&key)?;
                 thermostats.push(topics);
                 DeviceConfig::Floor(cfg)
+            }
+            RawDevice::HeatPump(h) => {
+                let (cfg, ir) = h.validate(&key)?;
+                heat_pumps.push(ir);
+                DeviceConfig::HeatPump(cfg)
             }
             RawDevice::EvCharger(c) => {
                 if easee.is_some() {
@@ -774,6 +885,7 @@ fn validate_devices(
         devices,
         thermostats,
         monitors,
+        heat_pumps,
         easee,
         placements,
     })
@@ -838,6 +950,88 @@ impl RawFloor {
             settings,
         };
         Ok((cfg, topics))
+    }
+}
+
+impl RawHeatPump {
+    fn validate(
+        self,
+        key: &dyn Fn(&str) -> String,
+    ) -> Result<(HeatPumpConfig, HeatPumpIr), ConfigError> {
+        let id = device_id(key, &self.id)?;
+        let ir = self
+            .tasmota_ir
+            .validate(&|k| key(&format!("tasmota_ir.{k}")), &id)?;
+        let min = non_negative(&key("min_setpoint"), self.min_setpoint)?;
+        let max = non_negative(&key("max_setpoint"), self.max_setpoint)?;
+        let setpoint = non_negative(&key("setpoint"), self.setpoint)?;
+        if !(min <= setpoint && setpoint <= max) {
+            return Err(invalid(
+                key("setpoint"),
+                format!("{setpoint} is outside min_setpoint {min} – max_setpoint {max}"),
+            ));
+        }
+        if self.repeat_after_secs == 0 {
+            return Err(invalid(key("repeat_after_secs"), "must be at least 1"));
+        }
+        if u64::from(self.repeat_after_secs) >= u64::from(self.resend_minutes) * 60 {
+            return Err(invalid(
+                key("repeat_after_secs"),
+                "must be shorter than resend_minutes",
+            ));
+        }
+        let settings = HeatPumpSettings {
+            override_duration: minutes(self.override_minutes),
+            min_shed_duration: minutes(self.min_shed_minutes),
+            settle: secs(self.settle_secs),
+            repeat_after: secs(self.repeat_after_secs),
+            resend_interval: minutes(self.resend_minutes),
+        };
+        let cfg = HeatPumpConfig {
+            name: self.name.unwrap_or_else(|| self.id.clone()),
+            id,
+            priority: self.priority,
+            setpoint: Celsius::new(setpoint),
+            shed_delta: CelsiusDelta::new(non_negative(&key("shed_delta"), self.shed_delta)?),
+            min_setpoint: Celsius::new(min),
+            max_setpoint: Celsius::new(max),
+            shed_allowed: self.shed_allowed,
+            nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
+            settings,
+        };
+        Ok((cfg, ir))
+    }
+}
+
+impl RawTasmotaIr {
+    fn validate(
+        self,
+        key: &dyn Fn(&str) -> String,
+        device: &DeviceId,
+    ) -> Result<HeatPumpIr, ConfigError> {
+        if self.vendor.is_empty() {
+            return Err(invalid(key("vendor"), "must not be empty"));
+        }
+        // In any letter case: a differently spelled duplicate must not reach the blaster.
+        if let Some(field) = self
+            .extra
+            .keys()
+            .find(|k| MANAGED_IR_FIELDS.iter().any(|m| m.eq_ignore_ascii_case(k)))
+        {
+            return Err(invalid(
+                key("extra"),
+                format!("{field} is set by energybrain itself"),
+            ));
+        }
+        Ok(HeatPumpIr {
+            device: device.clone(),
+            command: topic(&key("command_topic"), &self.command_topic)?,
+            received: topic(&key("received_topic"), &self.received_topic)?,
+            vendor: self.vendor,
+            model: self.model,
+            beep: self.beep,
+            extra: self.extra,
+        })
     }
 }
 
@@ -1158,7 +1352,7 @@ mod tests {
         );
         assert_eq!(charger(e), None);
         assert_eq!(c.easee, None);
-        assert_eq!(c.topics.sheddable.len(), 6);
+        assert_eq!(c.topics.sheddable.len(), 7);
     }
 
     #[test]
@@ -1639,6 +1833,188 @@ mod tests {
     }
 
     #[test]
+    fn the_example_heat_pump_is_reached_through_tasmota() {
+        let c = ok(EXAMPLE);
+        let h = c
+            .engine
+            .devices
+            .iter()
+            .find_map(DeviceConfig::as_heat_pump)
+            .unwrap();
+        assert_eq!(
+            *h,
+            HeatPumpConfig {
+                id: DeviceId::new("heat_pump").unwrap(),
+                name: "Heat pump".to_owned(),
+                priority: 7,
+                setpoint: Celsius::new(24.0),
+                shed_delta: CelsiusDelta::new(4.0),
+                min_setpoint: Celsius::new(18.0),
+                max_setpoint: Celsius::new(30.0),
+                shed_allowed: true,
+                nominal_kw: Kw::new(1.0),
+                settings: HeatPumpSettings::default(),
+            }
+        );
+        let text = |s: &str| IrValue::Text(s.to_owned());
+        assert_eq!(
+            c.topics.heat_pumps,
+            [HeatPumpIr {
+                device: DeviceId::new("heat_pump").unwrap(),
+                command: "cmnd/varmepumpe/IRhvac".to_owned(),
+                received: "tele/varmepumpe/RESULT".to_owned(),
+                vendor: "MITSUBISHI_AC".to_owned(),
+                model: None,
+                beep: true,
+                extra: [
+                    ("FanSpeed".to_owned(), text("High")),
+                    ("SwingH".to_owned(), text("Auto")),
+                    ("SwingV".to_owned(), text("Auto")),
+                ]
+                .into(),
+            }]
+        );
+        assert!(c.topics.sheddable.contains(&h.id));
+    }
+
+    const HEAT_PUMP: &str = r#"
+        [[device]]
+        id = "hp"
+        kind = "heat_pump"
+        priority = 1
+        setpoint = 22
+        [device.tasmota_ir]
+        command_topic = "cmnd/hp/IRhvac"
+        received_topic = "tele/hp/RESULT"
+        vendor = "DAIKIN"
+    "#;
+
+    #[test]
+    fn heat_pump_defaults_and_settings() {
+        let c = ok(&minimal(HEAT_PUMP));
+        let h = c.engine.devices[0].as_heat_pump().unwrap();
+        assert_eq!((h.name.as_str(), h.shed_allowed), ("hp", true));
+        assert_eq!(h.settings, HeatPumpSettings::default());
+        let ir = &c.topics.heat_pumps[0];
+        assert_eq!((ir.model.as_ref(), ir.beep), (None, false));
+        assert!(ir.extra.is_empty());
+        let c = ok(&minimal(
+            &HEAT_PUMP
+                .replace(
+                    "setpoint = 22",
+                    "setpoint = 22\nname = \"Stue\"\nshed_allowed = false\nroom = \"living\"\n\
+             override_minutes = 30\nmin_shed_minutes = 5\nsettle_secs = 60\n\
+             repeat_after_secs = 30\nresend_minutes = 5",
+                )
+                .replace(
+                    "vendor = \"DAIKIN\"",
+                    "vendor = \"DAIKIN\"\nmodel = 2\nextra = { Quiet = \"On\" }",
+                ),
+        ));
+        let h = c.engine.devices[0].as_heat_pump().unwrap();
+        assert_eq!((h.name.as_str(), h.shed_allowed), ("Stue", false));
+        assert_eq!(
+            h.settings,
+            HeatPumpSettings {
+                override_duration: SignedDuration::from_mins(30),
+                min_shed_duration: SignedDuration::from_mins(5),
+                settle: SignedDuration::from_secs(60),
+                repeat_after: SignedDuration::from_secs(30),
+                resend_interval: SignedDuration::from_mins(5),
+            }
+        );
+        let ir = &c.topics.heat_pumps[0];
+        assert_eq!(ir.model, Some(IrValue::Integer(2)));
+        assert_eq!(ir.extra["Quiet"], IrValue::Text("On".to_owned()));
+        assert_eq!(c.placements[0].room.as_str(), "living");
+    }
+
+    #[test]
+    fn invalid_heat_pump_settings_name_their_key() {
+        let with = |from: &str, to: &str| {
+            assert!(HEAT_PUMP.contains(from), "{from}");
+            err(&minimal(&HEAT_PUMP.replacen(from, to, 1)))
+        };
+        let cases = [
+            (
+                "setpoint = 22",
+                "setpoint = 31",
+                "device[0].setpoint: 31 is outside min_setpoint 18 – max_setpoint 30",
+            ),
+            (
+                "setpoint = 22",
+                "setpoint = 22\nmin_setpoint = 25",
+                "device[0].setpoint: 22 is outside min_setpoint 25 – max_setpoint 30",
+            ),
+            (
+                "setpoint = 22",
+                "setpoint = -1",
+                "device[0].setpoint: must be a finite number ≥ 0, got -1",
+            ),
+            (
+                "setpoint = 22",
+                "setpoint = 22\nmin_setpoint = -1",
+                "device[0].min_setpoint: ",
+            ),
+            (
+                "setpoint = 22",
+                "setpoint = 22\nmax_setpoint = -1",
+                "device[0].max_setpoint: ",
+            ),
+            (
+                "setpoint = 22",
+                "setpoint = 22\nshed_delta = -1",
+                "device[0].shed_delta: ",
+            ),
+            (
+                "setpoint = 22",
+                "setpoint = 22\nnominal_kw = 0",
+                "device[0].nominal_kw: ",
+            ),
+            (
+                "setpoint = 22",
+                "setpoint = 22\nrepeat_after_secs = 0",
+                "device[0].repeat_after_secs: must be at least 1",
+            ),
+            (
+                "setpoint = 22",
+                "setpoint = 22\nrepeat_after_secs = 600",
+                "device[0].repeat_after_secs: must be shorter than resend_minutes",
+            ),
+            ("id = \"hp\"", "id = \"HP\"", "device[0].id: "),
+            (
+                "vendor = \"DAIKIN\"",
+                "vendor = \"\"",
+                "device[0].tasmota_ir.vendor: must not be empty",
+            ),
+            (
+                "cmnd/hp/IRhvac",
+                "cmnd/+/IRhvac",
+                "device[0].tasmota_ir.command_topic: ",
+            ),
+            (
+                "tele/hp/RESULT",
+                "",
+                "device[0].tasmota_ir.received_topic: ",
+            ),
+            (
+                "vendor = \"DAIKIN\"",
+                "vendor = \"DAIKIN\"\nextra = { temp = 20 }",
+                "device[0].tasmota_ir.extra: temp is set by energybrain itself",
+            ),
+        ];
+        for (from, to, expected) in cases {
+            let e = with(from, to);
+            assert!(
+                e.starts_with(expected),
+                "{e} does not start with {expected}"
+            );
+        }
+        let floor_driver = with("[device.tasmota_ir]", "[device.zwave_thermostat]");
+        assert!(floor_driver.contains("unknown field"), "{floor_driver}");
+    }
+
+    #[test]
     fn monitors_are_read_over_mqtt() {
         let c = ok(&minimal(
             r#"
@@ -1704,7 +2080,7 @@ mod tests {
     #[test]
     fn ids_are_one_namespace_and_one_charger_is_supported() {
         let text = with_charger("", "").replace("id = \"car\"", "id = \"hallway\"");
-        assert_eq!(err(&text), "device[6].id: duplicate id \"hallway\"");
+        assert_eq!(err(&text), "device[7].id: duplicate id \"hallway\"");
         let two = format!(
             "{}{}",
             with_charger("", ""),
@@ -1712,28 +2088,28 @@ mod tests {
         );
         assert_eq!(
             err(&two),
-            "device[7].kind: only one ev_charger is supported for now"
+            "device[8].kind: only one ev_charger is supported for now"
         );
         assert!(
             err(&with_charger("", "").replace("id = \"car\"", "id = \"Car\""))
-                .starts_with("device[6].id: device id")
+                .starts_with("device[7].id: device id")
         );
     }
 
     #[test]
     fn invalid_charger_settings_name_their_key() {
         let device = [
-            ("phases = 0", "device[6].phases: "),
-            ("phases = 4", "device[6].phases: "),
-            ("min_current = 5", "device[6].min_current: "),
-            ("max_current = 6", "device[6].max_current: "),
-            ("max_current = 41", "device[6].max_current: "),
-            ("stale_after_secs = 30", "device[6].stale_after_secs: "),
-            ("ttl_minutes = 1", "device[6].ttl_minutes: "),
-            ("max_raise_step = 0", "device[6].max_raise_step: "),
+            ("phases = 0", "device[7].phases: "),
+            ("phases = 4", "device[7].phases: "),
+            ("min_current = 5", "device[7].min_current: "),
+            ("max_current = 6", "device[7].max_current: "),
+            ("max_current = 41", "device[7].max_current: "),
+            ("stale_after_secs = 30", "device[7].stale_after_secs: "),
+            ("ttl_minutes = 1", "device[7].ttl_minutes: "),
+            ("max_raise_step = 0", "device[7].max_raise_step: "),
             (
                 "charging_threshold_kw = -1",
-                "device[6].charging_threshold_kw: ",
+                "device[7].charging_threshold_kw: ",
             ),
         ];
         for (line, expected) in device {
@@ -1741,19 +2117,19 @@ mod tests {
             assert!(e.starts_with(expected), "{line}: got {e:?}");
         }
         let driver = [
-            ("serial = \"\"", "device[6].easee.serial: must not be empty"),
+            ("serial = \"\"", "device[7].easee.serial: must not be empty"),
             (
                 "username = \"\"",
-                "device[6].easee.username: required (or set ENERGYBRAIN_EASEE_USERNAME)",
+                "device[7].easee.username: required (or set ENERGYBRAIN_EASEE_USERNAME)",
             ),
             (
                 "password = \"\"",
-                "device[6].easee.password: required (or set ENERGYBRAIN_EASEE_PASSWORD)",
+                "device[7].easee.password: required (or set ENERGYBRAIN_EASEE_PASSWORD)",
             ),
-            ("api_url = \"ftp://x\"", "device[6].easee.api_url: "),
+            ("api_url = \"ftp://x\"", "device[7].easee.api_url: "),
             (
                 "poll_interval_secs = 9",
-                "device[6].easee.poll_interval_secs: ",
+                "device[7].easee.poll_interval_secs: ",
             ),
         ];
         for (line, expected) in driver {

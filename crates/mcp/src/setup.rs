@@ -5,6 +5,7 @@ use energybrain_config::Config;
 use energybrain_core::charger::ChargerConfig;
 use energybrain_core::device::DeviceConfig;
 use energybrain_core::floor::FloorConfig;
+use energybrain_core::heat_pump::HeatPumpConfig;
 use energybrain_core::peaks::TOP_DAYS;
 use jiff::SignedDuration;
 use serde::Serialize;
@@ -93,6 +94,31 @@ pub enum Kind {
         /// How long a user's change while shed keeps it out of shedding.
         override_duration_min: f64,
     },
+    /// A heat pump, set back through its setpoint, with no readings.
+    HeatPump {
+        /// Shed order across all devices.
+        priority: u8,
+        /// Whether the guard may shed it (at startup; HomeKit can change it).
+        shed_allowed: bool,
+        /// The normal heating setpoint, until its remote is seen setting another.
+        setpoint_c: f64,
+        /// How far below its base it's set while shed.
+        shed_delta_c: f64,
+        /// Lowest setpoint ever written.
+        min_setpoint_c: f64,
+        /// Highest setpoint ever written.
+        max_setpoint_c: f64,
+        /// Assumed draw while heating, and the saving of a shed.
+        nominal_kw: f64,
+        /// Stays shed at least this long.
+        min_shed_duration_min: f64,
+        /// How long its remote, seen while shed, keeps it out of shedding.
+        override_duration_min: f64,
+        /// Every command is sent again after this long.
+        repeat_after_s: f64,
+        /// While shed, the held setpoint is sent again this often.
+        resend_interval_min: f64,
+    },
     /// An EV charger, limited through its dynamic current.
     EvCharger {
         /// Shed order across all devices.
@@ -170,6 +196,7 @@ pub fn setup(config: &Config) -> Setup {
 fn kind(device: &DeviceConfig) -> Kind {
     match device {
         DeviceConfig::Floor(f) => floor(f),
+        DeviceConfig::HeatPump(h) => heat_pump(h),
         DeviceConfig::Charger(c) => charger(c),
         DeviceConfig::Monitor(_) => Kind::Monitor,
     }
@@ -185,6 +212,22 @@ fn floor(f: &FloorConfig) -> Kind {
         nominal_kw: f.nominal_kw.value(),
         min_shed_duration_min: minutes(f.settings.min_shed_duration),
         override_duration_min: minutes(f.settings.override_duration),
+    }
+}
+
+fn heat_pump(h: &HeatPumpConfig) -> Kind {
+    Kind::HeatPump {
+        priority: h.priority,
+        shed_allowed: h.shed_allowed,
+        setpoint_c: h.setpoint.value(),
+        shed_delta_c: h.shed_delta.value(),
+        min_setpoint_c: h.min_setpoint.value(),
+        max_setpoint_c: h.max_setpoint.value(),
+        nominal_kw: h.nominal_kw.value(),
+        min_shed_duration_min: minutes(h.settings.min_shed_duration),
+        override_duration_min: minutes(h.settings.override_duration),
+        repeat_after_s: h.settings.repeat_after.as_secs_f64(),
+        resend_interval_min: minutes(h.settings.resend_interval),
     }
 }
 
@@ -213,8 +256,8 @@ mod tests {
 
     fn example() -> Config {
         let monitor = format!(
-            "{EXAMPLE}\n[[device]]\nid = \"heat_pump\"\nkind = \"monitor\"\n\
-             [device.mqtt]\npower_topic = \"shellies/heat_pump/power\"\n\
+            "{EXAMPLE}\n[[device]]\nid = \"sauna\"\nkind = \"monitor\"\n\
+             [device.mqtt]\npower_topic = \"shellies/sauna/power\"\n\
              [[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\nroom = \"garage\"\n\
              [device.easee]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\n"
         );

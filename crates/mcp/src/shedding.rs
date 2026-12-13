@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use energybrain_core::time::HourStart;
-use energybrain_view::history::{DeviceKind, ShedHour, Site, SiteDevice};
+use energybrain_view::history::{ShedHour, Site, SiteDevice};
 use jiff::civil::Date;
 use rmcp::schemars;
 use serde::Deserialize;
@@ -37,7 +37,7 @@ pub fn table(site: &Site, from: Date, to: Date, group: Group, rows: &[ShedHour])
     let floors: Vec<_> = site
         .devices
         .iter()
-        .filter(|d| d.kind == DeviceKind::Floor)
+        .filter(|d| d.kind.thermostat())
         .collect();
     let mut hours: BTreeMap<HourStart, Hour> = BTreeMap::new();
     // Each floor's (shed, sampled) minutes over the range.

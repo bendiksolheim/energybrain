@@ -4,7 +4,7 @@
 use energybrain_core::charger::{ChargerMode, ChargerTarget};
 use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::io::{DeviceDetail, DeviceStatus, Status};
+use energybrain_core::io::{DeviceDetail, DeviceStatus, HeatPumpStatus, Status};
 use energybrain_core::tariff::Tier;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
 use jiff::tz::TimeZone;
@@ -261,6 +261,40 @@ fn charger_mode(m: ChargerMode) -> String {
     }
 }
 
+/// A heat pump's chip parts. Nothing reports whether it runs: heating is what it is set to
+/// do, and its setpoint is our last command (or its base).
+fn heat_pump_chip(
+    h: &HeatPumpStatus,
+) -> (
+    &'static str,
+    DeviceState,
+    String,
+    Option<String>,
+    Option<String>,
+) {
+    let celsius = |c: Celsius| qty(Some(c.value()), 1, Celsius::UNIT);
+    let (state, label) = if h.shed {
+        (DeviceState::Shed, "set back")
+    } else if h.override_until.is_some() {
+        (DeviceState::Overridden, "override")
+    } else if h.base.is_some() {
+        (DeviceState::Drawing, "heating")
+    } else {
+        (DeviceState::Idle, "off")
+    };
+    let base = h
+        .base
+        .filter(|_| h.shed)
+        .map(|b| format!("base {}", celsius(b)));
+    (
+        "heat_pump",
+        state,
+        label.to_owned(),
+        h.sent.or(h.base).map(celsius),
+        base,
+    )
+}
+
 fn device_chip(d: &DeviceStatus) -> DeviceChip {
     let celsius = |c: Option<Celsius>| qty(c.map(Celsius::value), 1, Celsius::UNIT);
     let drawing = d
@@ -298,6 +332,7 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
                 base,
             )
         }
+        DeviceDetail::HeatPump(h) => heat_pump_chip(h),
         DeviceDetail::Charger(c) => {
             let (state, label) = if c.override_until.is_some() {
                 (DeviceState::Overridden, "app limit".to_owned())
@@ -525,6 +560,62 @@ pub(crate) mod tests {
     fn chip(d: &DeviceStatus) -> (String, DeviceState, String, String, bool) {
         let c = device_chip(d);
         (c.kind, c.state, c.label, c.power, c.excluded)
+    }
+
+    #[test]
+    fn heat_pump_chips() {
+        // Set back, overridden, heating, switched off from the remote.
+        let pump = |h: HeatPumpStatus| device_chip(&fixtures::heat_pump("heat_pump", h));
+        let set_back = pump(HeatPumpStatus {
+            shed: true,
+            decision: Some(Celsius::new(20.0)),
+            sent: Some(Celsius::new(20.0)),
+            ..fixtures::heat_pump_status()
+        });
+        assert_eq!(
+            (
+                set_back.kind.as_str(),
+                set_back.state,
+                set_back.label.as_str(),
+                set_back.setpoint.as_deref(),
+                set_back.base.as_deref(),
+                set_back.power.as_str(),
+            ),
+            (
+                "heat_pump",
+                DeviceState::Shed,
+                "set back",
+                Some("20.0 °C"),
+                Some("base 24.0 °C"),
+                "1.00 kW (est.)"
+            )
+        );
+        let overridden = pump(HeatPumpStatus {
+            override_until: Some(ts("2026-11-15T19:00:00Z")),
+            ..fixtures::heat_pump_status()
+        });
+        assert_eq!(
+            (overridden.state, overridden.label.as_str()),
+            (DeviceState::Overridden, "override")
+        );
+        let heating = pump(fixtures::heat_pump_status());
+        assert_eq!(
+            (
+                heating.label.as_str(),
+                heating.setpoint.as_deref(),
+                heating.base
+            ),
+            ("heating", Some("24.0 °C"), None)
+        );
+        let off = pump(HeatPumpStatus {
+            base: None,
+            decision: None,
+            ..fixtures::heat_pump_status()
+        });
+        assert_eq!(
+            (off.state, off.label.as_str(), off.setpoint),
+            (DeviceState::Idle, "off", None)
+        );
     }
 
     #[test]

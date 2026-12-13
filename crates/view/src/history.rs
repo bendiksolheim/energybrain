@@ -13,7 +13,7 @@ use energybrain_core::device::DeviceConfig;
 use energybrain_core::energy::{HourEnergy, Quality};
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::ids::DeviceId;
-use energybrain_core::io::{ChargerSample, FloorSample, Sample};
+use energybrain_core::io::{ChargerSample, FloorSample, HeatPumpSample, Sample};
 use energybrain_core::mode::Mode;
 use energybrain_core::peaks::{DayPeak, MonthLedger};
 use energybrain_core::tariff::{CapacityTariff, Tier};
@@ -133,6 +133,8 @@ pub struct SiteDevice {
 pub enum DeviceKind {
     /// A floor.
     Floor,
+    /// A heat pump.
+    HeatPump,
     /// An EV charger.
     EvCharger,
     /// A monitor.
@@ -140,10 +142,19 @@ pub enum DeviceKind {
 }
 
 impl DeviceKind {
+    /// Whether the guard sheds it by its setpoint (floors and heat pumps).
+    pub fn thermostat(self) -> bool {
+        match self {
+            Self::Floor | Self::HeatPump => true,
+            Self::EvCharger | Self::Monitor => false,
+        }
+    }
+
     /// A configured device's kind.
     pub fn of(config: &DeviceConfig) -> Self {
         match config {
             DeviceConfig::Floor(_) => Self::Floor,
+            DeviceConfig::HeatPump(_) => Self::HeatPump,
             DeviceConfig::Charger(_) => Self::EvCharger,
             DeviceConfig::Monitor(_) => Self::Monitor,
         }
@@ -310,6 +321,8 @@ pub struct DeviceColumns {
 pub enum DeviceSeries {
     /// A floor.
     Floor(FloorColumns),
+    /// A heat pump.
+    HeatPump(HeatPumpColumns),
     /// An EV charger.
     EvCharger(EvColumns),
     /// A monitor: its power.
@@ -324,9 +337,22 @@ impl DeviceSeries {
     pub fn as_ev_charger(&self) -> Option<&EvColumns> {
         match self {
             Self::EvCharger(e) => Some(e),
-            Self::Floor(_) | Self::Monitor { .. } => None,
+            Self::Floor(_) | Self::HeatPump(_) | Self::Monitor { .. } => None,
         }
     }
+}
+
+/// A heat pump's part of the sample log. It reports nothing, so there is no power.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HeatPumpColumns {
+    /// The heating setpoint the user wants.
+    pub base: Series,
+    /// What the engine wanted.
+    pub decision: Series,
+    /// Whether the guard shed it.
+    pub shed: Vec<Option<bool>>,
+    /// Whether an override was active.
+    pub overridden: Vec<Option<bool>>,
 }
 
 /// An EV charger's part of the sample log.
@@ -544,10 +570,11 @@ fn hour_columns(site: &Site, hours: &[HourStart], history: &History) -> HourColu
     let per_hour = |f: &dyn Fn(HourStart) -> Option<f64>| -> Vec<Option<f64>> {
         hours.iter().map(|&h| f(h)).collect()
     };
+    // Devices with their own energy counter, but the charger: it is stacked on its own.
     let devices = site
         .devices
         .iter()
-        .filter(|d| d.kind != DeviceKind::EvCharger)
+        .filter(|d| matches!(d.kind, DeviceKind::Floor | DeviceKind::Monitor))
         .map(|d| {
             let kwh: BTreeMap<HourStart, Kwh> = history
                 .device_hours
@@ -609,6 +636,7 @@ fn sample_columns(site: &Site, samples: &[Sample]) -> SampleColumns {
         .filter_map(|d| {
             let series = match d.kind {
                 DeviceKind::Floor => DeviceSeries::Floor(floor_columns(&d.id, &rows)),
+                DeviceKind::HeatPump => DeviceSeries::HeatPump(heat_pump_columns(&d.id, &rows)),
                 DeviceKind::EvCharger => DeviceSeries::EvCharger(ev_columns(site, &d.id, &rows)?),
                 DeviceKind::Monitor => DeviceSeries::Monitor {
                     power: monitor_columns(&d.id, &rows)?,
@@ -654,6 +682,25 @@ fn floor_columns(id: &DeviceId, rows: &Rows<'_>) -> FloorColumns {
         power: col(Kw::UNIT, &|z| z.power.map(Kw::value)),
         shed: parts.iter().map(|z| z.map(|z| z.shed)).collect(),
         overridden: parts.iter().map(|z| z.map(|z| z.overridden)).collect(),
+    }
+}
+
+fn heat_pump_columns(id: &DeviceId, rows: &Rows<'_>) -> HeatPumpColumns {
+    let parts: Vec<Option<&HeatPumpSample>> = rows
+        .iter()
+        .map(|(_, s)| s.and_then(|s| s.heat_pumps().find(|(h, _)| *h == id).map(|(_, h)| h)))
+        .collect();
+    let col = |f: &dyn Fn(&HeatPumpSample) -> Option<Celsius>| {
+        Series::new(
+            Celsius::UNIT,
+            parts.iter().map(|h| h.and_then(f).map(Celsius::value)),
+        )
+    };
+    HeatPumpColumns {
+        base: col(&|h| h.base),
+        decision: col(&|h| h.decision),
+        shed: parts.iter().map(|h| h.map(|h| h.shed)).collect(),
+        overridden: parts.iter().map(|h| h.map(|h| h.overridden)).collect(),
     }
 }
 
@@ -1267,13 +1314,31 @@ mod tests {
             nominal_kw: Kw::new(1.0),
             settings: energybrain_core::floor::FloorSettings::default(),
         });
+        let heat_pump = DeviceConfig::HeatPump(energybrain_core::heat_pump::HeatPumpConfig {
+            id: id("h"),
+            name: "h".to_owned(),
+            priority: 7,
+            setpoint: Celsius::new(24.0),
+            shed_delta: energybrain_core::units::CelsiusDelta::new(4.0),
+            min_setpoint: Celsius::new(18.0),
+            max_setpoint: Celsius::new(30.0),
+            shed_allowed: true,
+            nominal_kw: Kw::new(1.0),
+            settings: energybrain_core::heat_pump::HeatPumpSettings::default(),
+        });
+        let kinds = [&monitor, &charger, &floor, &heat_pump].map(DeviceKind::of);
         assert_eq!(
-            [&monitor, &charger, &floor].map(DeviceKind::of),
+            kinds,
             [
                 DeviceKind::Monitor,
                 DeviceKind::EvCharger,
-                DeviceKind::Floor
+                DeviceKind::Floor,
+                DeviceKind::HeatPump
             ]
+        );
+        assert_eq!(
+            kinds.map(DeviceKind::thermostat),
+            [false, false, true, true]
         );
     }
 

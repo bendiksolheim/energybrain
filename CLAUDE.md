@@ -40,7 +40,8 @@ Read the READMEs of the crates a task touches before changing them.
 - **No `_ =>` catch-all arms** on `Input`, `Output`, `ProposalKind` or `Device`.
 - **Never write in `Observe` or `Off` mode.** One exception, agreed with the user: leaving
   `Active` (and shutting down) first restores every device we changed, as the last act of
-  `Active`. Every setpoint decision carries reasons.
+  `Active`; a heat pump's restore is then sent once more, as every heat pump command is.
+  Every setpoint decision carries reasons.
 - **Code rules:** `unsafe_code = "forbid"`, and library crates use `thiserror`. No
   `unwrap()`/`expect()` in non-test code unless the invariant is documented in a comment
   right next to it.

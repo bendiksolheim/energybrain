@@ -9,7 +9,7 @@ use jiff::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::fmt::{num, short_date};
-use crate::history::{DeviceKind, RangeError, ShedHour, Site, range};
+use crate::history::{RangeError, ShedHour, Site, range};
 
 /// Days shown per floor, today included.
 pub const DAYS: i64 = 14;
@@ -96,7 +96,7 @@ pub fn shed_time(site: &Site, today: Date, rows: &[ShedHour]) -> ShedTime {
     let floors = site
         .devices
         .iter()
-        .filter(|d| d.kind == DeviceKind::Floor)
+        .filter(|d| d.kind.thermostat())
         .map(|d| {
             let minutes = |date: &Date| {
                 by_day

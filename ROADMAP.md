@@ -10,7 +10,11 @@ an existing kind (one adapter each); see [energybrain-config](crates/config/READ
 
 | Idea | Fits as |
 |---|---|
-| Heat pump | A `heat_pump` kind with an IR-blaster driver (model unknown). It is write-only: no readings, no echo, no override detection, so power is estimated per state or learned from the meter's step after a command. The full state is resent periodically, like the Easee TTL refresh. Shedding it may cost more than it saves if the floors make up for it, so it likely sits late in the order or steps down a few degrees. The ladder must allow an estimated load and steps that can't be confirmed. |
+| Heat pump: switching off | An opt-in last rung below the setback, for the worst peak hours |
+| Heat pump: cooling | Setbacks are heating only; cooling would shed by raising the setpoint |
+| Heat pump: learned saving | Learn what a setback saves from the meter's step after a command, instead of `nominal_kw` |
+| Heat pump: the remote's own fan and vanes | Adopt the fan and swing settings from a seen remote command, instead of the configured `extra` |
+| Heat pump: more drivers | E.g. a unit's own Wi-Fi or a Modbus/serial interface, which could also read its state |
 | Water heater | A `water_heater` kind: on/off, deferrable, with a daily energy need |
 | A floor on a plain relay | A new kind, rather than a driver that changes what `floor` means |
 | Easee through MQTT | A second `ev_charger` driver; core is unchanged |
@@ -20,7 +24,7 @@ an existing kind (one adapter each); see [energybrain-config](crates/config/READ
 
 ## Policies
 
-Floor setpoints come from policies combined by the arbiter
+Floor and heat pump setpoints come from policies combined by the arbiter
 ([energybrain-core](crates/core/README.md)), so these are new policies:
 
 | Idea | Fits as |

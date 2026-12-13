@@ -3,7 +3,9 @@
 //! The simulation stands in for the real world: a house with background load plus floor
 //! heaters, a meter publishing power every 2 s and the hourly register at each boundary,
 //! and thermostats that echo every write and switch their heater off when the setpoint drops
-//! below what the floor needs. Snapshots record what the engine did, one line per action.
+//! below what the floor needs. It can add an EV on its charger, and a heat pump that follows
+//! the IR commands it receives and reports nothing. Snapshots record what the engine did, one
+//! line per action.
 
 use std::collections::BTreeMap;
 
@@ -14,6 +16,7 @@ use crate::energy::{MeterConfig, Quality};
 use crate::engine::{Engine, EngineConfig, PersistedState};
 use crate::floor::{FloorConfig, FloorSettings};
 use crate::guard::{GuardConfig, GuardEvent};
+use crate::heat_pump::{HeatPumpConfig, HeatPumpSettings, HeatPumpState};
 use crate::ids::DeviceId;
 use crate::io::{EventKind, Input, Output, Status};
 use crate::mode::Mode;
@@ -100,6 +103,56 @@ fn floors() -> Vec<Floor> {
         .collect()
 }
 
+/// A heat pump behind an IR blaster: it follows every command that reaches it (it misses
+/// the next `drop` ones), draws `load` at the setpoint it is meant to hold and 0.2 kW set
+/// back, and reports nothing.
+struct Unit {
+    id: DeviceId,
+    priority: u8,
+    load: f64,
+    wanted: f64,
+    setpoint: f64,
+    on: bool,
+    drop: usize,
+}
+
+impl Unit {
+    fn new(priority: u8) -> Self {
+        Self {
+            id: DeviceId::new("heat_pump").unwrap(),
+            priority,
+            load: 1.0,
+            wanted: 24.0,
+            setpoint: 24.0,
+            on: true,
+            drop: 0,
+        }
+    }
+
+    fn power(&self) -> f64 {
+        match (self.on, self.setpoint >= self.wanted - 0.1) {
+            (false, _) => 0.0,
+            (true, true) => self.load,
+            (true, false) => 0.2,
+        }
+    }
+
+    fn config(&self) -> HeatPumpConfig {
+        HeatPumpConfig {
+            id: self.id.clone(),
+            name: self.id.as_str().to_owned(),
+            priority: self.priority,
+            setpoint: Celsius::new(24.0),
+            shed_delta: CelsiusDelta::new(4.0),
+            min_setpoint: Celsius::new(18.0),
+            max_setpoint: Celsius::new(30.0),
+            shed_allowed: true,
+            nominal_kw: Kw::new(1.0),
+            settings: HeatPumpSettings::default(),
+        }
+    }
+}
+
 /// A car on the Easee: draws `min(demand, offered) × 230 V` (nothing below 6 A), following
 /// a new offer 20 s later. The charger is polled every 30 s.
 struct Ev {
@@ -181,7 +234,7 @@ impl Ev {
     }
 }
 
-fn config(floors: &[Floor], charger: Option<ChargerConfig>) -> EngineConfig {
+fn config(floors: &[Floor], charger: Option<ChargerConfig>, unit: Option<&Unit>) -> EngineConfig {
     EngineConfig {
         calendar: calendar(),
         tariff: tensio(),
@@ -204,6 +257,7 @@ fn config(floors: &[Floor], charger: Option<ChargerConfig>) -> EngineConfig {
                     settings: FloorSettings::default(),
                 })
             })
+            .chain(unit.map(|u| DeviceConfig::HeatPump(u.config())))
             .chain(charger.map(DeviceConfig::Charger))
             .collect(),
     }
@@ -214,6 +268,7 @@ struct Sim {
     floors: Vec<Floor>,
     ev: Ev,
     charger: Option<ChargerConfig>,
+    unit: Option<Unit>,
     now: Timestamp,
     background: f64,
     register: f64,
@@ -230,12 +285,25 @@ impl Sim {
     }
 
     fn with_state(start: &str, mode: Mode, persisted: PersistedState) -> Self {
-        Self::build(start, mode, persisted, None)
+        Self::build(start, mode, persisted, None, None)
     }
 
     /// A house with the EV charger (nothing plugged in yet).
     fn with_charger(start: &str, mode: Mode, charger: ChargerConfig) -> Self {
-        Self::build(start, mode, PersistedState::default(), Some(charger))
+        Self::build(start, mode, PersistedState::default(), Some(charger), None)
+    }
+
+    /// A house heated by a heat pump as well (1 kW at its 24 °C), with 1 kW less background.
+    fn with_heat_pump(start: &str, mode: Mode, priority: u8) -> Self {
+        let mut sim = Self::build(
+            start,
+            mode,
+            PersistedState::default(),
+            None,
+            Some(Unit::new(priority)),
+        );
+        sim.background = 0.0;
+        sim
     }
 
     fn build(
@@ -243,16 +311,22 @@ impl Sim {
         mode: Mode,
         mut persisted: PersistedState,
         charger: Option<ChargerConfig>,
+        unit: Option<Unit>,
     ) -> Self {
         persisted.mode = Some(mode);
         let now = ts(start);
         let floors = floors();
-        let engine = Engine::new(config(&floors, charger.clone()), persisted.clone(), now);
+        let engine = Engine::new(
+            config(&floors, charger.clone(), unit.as_ref()),
+            persisted.clone(),
+            now,
+        );
         let mut sim = Self {
             engine,
             floors,
             ev: Ev::new(),
             charger,
+            unit,
             now,
             background: 1.0,
             register: 10_000.0,
@@ -287,7 +361,37 @@ impl Sim {
     }
 
     fn house_power(&self) -> f64 {
-        self.background + self.floors.iter().map(Floor::power).sum::<f64>() + self.ev.power
+        self.background
+            + self.floors.iter().map(Floor::power).sum::<f64>()
+            + self.ev.power
+            + self.unit.as_ref().map_or(0.0, Unit::power)
+    }
+
+    fn unit(&mut self) -> &mut Unit {
+        self.unit.as_mut().unwrap()
+    }
+
+    /// Someone uses the heat pump's remote, and the blaster sees it: `None` switches it off.
+    fn remote(&mut self, setpoint: Option<f64>) {
+        let what = setpoint.map_or_else(|| "off".to_owned(), |v| v.to_string());
+        self.log.push(format!(
+            "{} remote sets heat_pump to {what} (seen)",
+            hm(self.now)
+        ));
+        let u = self.unit();
+        u.on = setpoint.is_some();
+        if let Some(v) = setpoint {
+            u.wanted = v;
+            u.setpoint = v;
+        }
+        let device = u.id.clone();
+        self.feed(Input::HeatPumpRemote {
+            device,
+            at: self.now,
+            state: setpoint.map_or(HeatPumpState::NotHeating, |v| {
+                HeatPumpState::Heating(Celsius::new(v))
+            }),
+        });
     }
 
     fn plug_in(&mut self) {
@@ -319,6 +423,15 @@ impl Sim {
             }
             if let Output::WriteSetpoint { device, value, .. } = &o {
                 self.thermostat_write(device, value.value());
+            }
+            if let Output::WriteHeatPump { setpoint, .. } = &o {
+                let u = self.unit();
+                if u.drop > 0 {
+                    u.drop -= 1;
+                    self.log.push(format!("{} (lost)", hm(self.now)));
+                } else {
+                    u.setpoint = setpoint.value();
+                }
             }
             if let Output::WriteCharger { write, .. } = &o {
                 self.ev.dynamic = Some((write.current.value(), self.now + write.ttl));
@@ -411,7 +524,7 @@ impl Sim {
     fn restart(&mut self) {
         self.log.push(format!("{} restart", hm(self.now)));
         self.engine = Engine::new(
-            config(&self.floors, self.charger.clone()),
+            config(&self.floors, self.charger.clone(), self.unit.as_ref()),
             self.persisted.clone(),
             self.now,
         );
@@ -424,6 +537,10 @@ impl Sim {
 
     fn writes(&self) -> usize {
         self.count(|o| matches!(o, Output::WriteSetpoint { .. }))
+    }
+
+    fn sends(&self) -> usize {
+        self.count(|o| matches!(o, Output::WriteHeatPump { .. }))
     }
 
     fn would_writes(&self) -> usize {
@@ -468,6 +585,12 @@ fn describe(now: Timestamp, o: &Output) -> Option<String> {
         Output::WouldWriteSetpoint { device, value, .. } => {
             Some(format!("{t} would write {device} {value}"))
         }
+        Output::WriteHeatPump {
+            device, setpoint, ..
+        } => Some(format!("{t} send {device} {setpoint}")),
+        Output::WouldWriteHeatPump {
+            device, setpoint, ..
+        } => Some(format!("{t} would send {device} {setpoint}")),
         Output::WriteCharger { write, .. } => Some(format!(
             "{t} write charger {} for {} min",
             write.current,
@@ -478,63 +601,7 @@ fn describe(now: Timestamp, o: &Output) -> Option<String> {
             write.current,
             write.ttl.as_mins()
         )),
-        Output::PersistEvent(e) => Some(format!(
-            "{t} [{}] {}",
-            e.mode,
-            match &e.kind {
-                EventKind::Guard {
-                    event:
-                        GuardEvent::Shed {
-                            device,
-                            load,
-                            projected,
-                            limit,
-                        },
-                } => format!("shed {device} ({load:.2}; projected {projected:.2} > {limit:.2})"),
-                EventKind::Guard {
-                    event: GuardEvent::Release { device, reason },
-                } => {
-                    format!("release {device} ({reason:?})")
-                }
-                EventKind::Guard {
-                    event:
-                        GuardEvent::ChargerLimit {
-                            current,
-                            saving,
-                            projected,
-                            limit,
-                            ..
-                        },
-                } => format!(
-                    "limit charger to {current} (saves {saving:.2}; projected {projected:.2}, limit {limit:.2})"
-                ),
-                EventKind::Guard {
-                    event: GuardEvent::ChargerRelease { reason, .. },
-                } => format!("release charger ({reason:?})"),
-                EventKind::ChargerOverride { current, until, .. } => {
-                    format!("charger override at {current} until {}", hm(*until))
-                }
-                EventKind::Guard {
-                    event:
-                        GuardEvent::LimitUnreachable {
-                            projected,
-                            limit,
-                            available,
-                        },
-                } => format!(
-                    "limit unreachable (projected {projected:.2}, limit {limit:.2}, sheddable {available:.2})"
-                ),
-                EventKind::Override {
-                    device,
-                    value,
-                    until,
-                } => {
-                    format!("override {device} at {value} until {}", hm(*until))
-                }
-                EventKind::OverrideExpired { device } => format!("override expired {device}"),
-                EventKind::ModeChanged { from, to } => format!("mode {from} -> {to}"),
-            }
-        )),
+        Output::PersistEvent(e) => Some(format!("{t} [{}] {}", e.mode, describe_event(&e.kind))),
         Output::PersistHour(e) if e.quality != Quality::Estimated => Some(format!(
             "{t} hour {} = {:.2} ({:?})",
             hm(e.hour.start()),
@@ -543,14 +610,76 @@ fn describe(now: Timestamp, o: &Output) -> Option<String> {
         )),
         Output::PersistHour(_)
         | Output::PublishStatus(_)
-        | Output::PersistFloorWrite { .. }
+        | Output::PersistSetpointWrite { .. }
         | Output::PersistFloorBase { .. }
+        | Output::PersistHeatPumpBase { .. }
         | Output::PersistOverride { .. }
         | Output::PersistDeviceHour { .. }
         | Output::PersistFloorStats { .. }
         | Output::PersistMode(_)
         | Output::PersistShedAllowed { .. }
         | Output::PersistChargerWrite { .. } => None,
+    }
+}
+
+/// One event, as a log line.
+fn describe_event(kind: &EventKind) -> String {
+    match kind {
+        EventKind::Guard {
+            event:
+                GuardEvent::Shed {
+                    device,
+                    load,
+                    projected,
+                    limit,
+                },
+        } => format!("shed {device} ({load:.2}; projected {projected:.2} > {limit:.2})"),
+        EventKind::Guard {
+            event: GuardEvent::Release { device, reason },
+        } => {
+            format!("release {device} ({reason:?})")
+        }
+        EventKind::Guard {
+            event:
+                GuardEvent::ChargerLimit {
+                    current,
+                    saving,
+                    projected,
+                    limit,
+                    ..
+                },
+        } => format!(
+            "limit charger to {current} (saves {saving:.2}; projected {projected:.2}, limit {limit:.2})"
+        ),
+        EventKind::Guard {
+            event: GuardEvent::ChargerRelease { reason, .. },
+        } => format!("release charger ({reason:?})"),
+        EventKind::ChargerOverride { current, until, .. } => {
+            format!("charger override at {current} until {}", hm(*until))
+        }
+        EventKind::Guard {
+            event:
+                GuardEvent::LimitUnreachable {
+                    projected,
+                    limit,
+                    available,
+                },
+        } => format!(
+            "limit unreachable (projected {projected:.2}, limit {limit:.2}, sheddable {available:.2})"
+        ),
+        EventKind::Override {
+            device,
+            value,
+            until,
+        } => {
+            format!("override {device} at {value} until {}", hm(*until))
+        }
+        EventKind::OverrideExpired { device } => format!("override expired {device}"),
+        EventKind::RemoteSeen { device, setpoint } => format!(
+            "remote seen {device}: {}",
+            setpoint.map_or_else(|| "off".to_owned(), |v| v.to_string())
+        ),
+        EventKind::ModeChanged { from, to } => format!("mode {from} -> {to}"),
     }
 }
 
@@ -1215,5 +1344,155 @@ fn s25_a_partly_limited_car_is_restored_before_earlier_devices() {
     let released = first(&sim, charger_released).unwrap();
     let bathroom = last(&sim, release_of("bathroom")).unwrap();
     assert!(released < bathroom, "{}", sim.snapshot());
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+/// An evening with the heat pump first in the order: quiet, then `extra` kW from `from` for
+/// `dur`.
+fn heat_pump_spike(mode: Mode, priority: u8, extra: f64) -> Sim {
+    let mut sim = Sim::with_heat_pump("2026-11-15T17:00:00Z", mode, priority);
+    sim.run(mins(15));
+    sim.background += extra;
+    sim.run(mins(25));
+    sim.background -= extra;
+    sim.run(mins(20));
+    sim
+}
+
+fn heat_pump_status(sim: &Sim) -> crate::io::HeatPumpStatus {
+    sim.last_status().heat_pumps().next().unwrap().1.clone()
+}
+
+#[test]
+fn s26_a_heat_pump_is_set_back_resent_while_held_and_restored_with_repeats() {
+    let sim = heat_pump_spike(Mode::Active, 0, 1.5);
+    let first = sim.log.iter().find(|l| l.contains("] shed")).unwrap();
+    assert!(first.contains("shed heat_pump"), "{first}");
+    // Set back, its repeat, a resend while held, the restore and its repeat.
+    assert!(sim.sends() >= 5, "{}", sim.sends());
+    let h = heat_pump_status(&sim);
+    assert!(!h.shed);
+    assert_eq!(h.sent, Some(Celsius::new(24.0)));
+    assert_eq!(sim.unit.as_ref().unwrap().setpoint, 24.0);
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+#[test]
+fn s27_a_lost_restore_is_recovered_by_its_repeat() {
+    let mut sim = Sim::with_heat_pump("2026-11-15T17:00:00Z", Mode::Active, 0);
+    sim.run(mins(15));
+    sim.background += 1.5;
+    sim.run(mins(15));
+    assert!(heat_pump_status(&sim).shed);
+    sim.background -= 1.5;
+    // The restore is lost; its repeat a minute later gets through.
+    sim.unit().drop = 1;
+    sim.run(mins(30));
+    assert_eq!(sim.unit().drop, 0, "a command was dropped");
+    assert_eq!(sim.unit().setpoint, 24.0);
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+#[test]
+fn s28_the_remote_seen_while_shed_overrides_the_heat_pump() {
+    let mut sim = Sim::with_heat_pump("2026-11-15T17:00:00Z", Mode::Active, 0);
+    sim.run(mins(15));
+    sim.background += 1.5;
+    sim.run(mins(5));
+    assert!(heat_pump_status(&sim).shed);
+    sim.remote(Some(25.0));
+    let sends = sim.sends();
+    sim.run(mins(60));
+    assert_eq!(sim.sends(), sends, "the remote's setting is left alone");
+    let h = heat_pump_status(&sim);
+    assert!(!h.shed);
+    assert_eq!(h.base, Some(Celsius::new(25.0)));
+    assert_eq!(h.override_until, Some(ts("2026-11-15T19:20:00Z")));
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+#[test]
+fn s29_a_heat_pump_switched_off_from_the_remote_is_never_written() {
+    let mut sim = Sim::with_heat_pump("2026-11-15T17:00:00Z", Mode::Active, 0);
+    sim.remote(None);
+    sim.run(mins(15));
+    sim.background += 2.5;
+    sim.run(mins(25));
+    sim.background -= 2.5;
+    sim.run(mins(20));
+    assert_eq!(sim.sends(), 0);
+    assert!(sim.sheds() > 0, "the floors are shed instead");
+    let h = heat_pump_status(&sim);
+    assert_eq!((h.base, h.decision), (None, None));
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+#[test]
+fn s30_leaving_active_restores_the_heat_pump_and_repeats_once() {
+    let mut sim = Sim::with_heat_pump("2026-11-15T17:00:00Z", Mode::Active, 0);
+    sim.run(mins(15));
+    sim.background += 1.5;
+    sim.run(mins(5));
+    assert!(heat_pump_status(&sim).shed);
+    sim.set_mode(Mode::Observe);
+    assert_eq!(
+        sim.unit().setpoint,
+        24.0,
+        "restored as the last act of Active"
+    );
+    let sends = sim.sends();
+    sim.run(mins(20));
+    assert_eq!(sim.sends(), sends + 1, "exactly one repeat in observe mode");
+    assert!(sim.would_writes() + sim.count(|o| matches!(o, Output::WouldWriteHeatPump { .. })) > 0);
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+#[test]
+fn s31_restart_mid_shed_keeps_the_heat_pump_set_back() {
+    let mut sim = Sim::with_heat_pump("2026-11-15T17:00:00Z", Mode::Active, 0);
+    sim.run(mins(15));
+    sim.background += 1.5;
+    sim.run(mins(15));
+    assert!(heat_pump_status(&sim).shed);
+    sim.restart();
+    sim.run(mins(1));
+    assert!(
+        heat_pump_status(&sim).shed,
+        "no restore-then-reshed flapping"
+    );
+    assert_eq!(sim.unit().setpoint, 20.0);
+    sim.background -= 1.5;
+    sim.run(mins(30));
+    assert_eq!(sim.unit().setpoint, 24.0);
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+#[test]
+fn s32_the_heat_pump_after_the_floors() {
+    let sim = heat_pump_spike(Mode::Active, 7, 4.0);
+    let order: Vec<_> = sim
+        .log
+        .iter()
+        .filter_map(|l| l.split("] shed ").nth(1))
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    assert_eq!(order.last(), Some(&"heat_pump"), "{order:?}");
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+#[test]
+fn s33_observe_mode_reports_would_sends_without_a_cascade() {
+    let sim = heat_pump_spike(Mode::Observe, 0, 1.5);
+    assert_eq!(sim.sends(), 0);
+    let would = sim.count(|o| matches!(o, Output::WouldWriteHeatPump { .. }));
+    assert!(would >= 2, "{would}");
+    // The heat pump's unseen saving is credited, so observe mode sheds no more than active.
+    let active = heat_pump_spike(Mode::Active, 0, 1.5);
+    assert!(
+        sim.sheds() <= active.sheds(),
+        "{} > {}",
+        sim.sheds(),
+        active.sheds()
+    );
     insta::assert_snapshot!(sim.snapshot());
 }

@@ -14,9 +14,11 @@ use crate::device::{Device, DeviceConfig};
 use crate::energy::{HourEnergy, Meter, MeterConfig, MeterSnapshot};
 use crate::floor::{Floor, Override, SetpointReport};
 use crate::guard::{GuardConfig, GuardInput, GuardState, ReleaseReason};
+use crate::heat_pump::{HeatPump, HeatPumpActuation, HeatPumpState, RemoteReport, Sent};
 use crate::ids::DeviceId;
 use crate::io::{
-    DeviceDetail, DeviceStatus, Event, EventKind, FloorStatus, Input, Load, Output, Status,
+    DeviceDetail, DeviceStatus, Event, EventKind, FloorStatus, HeatPumpStatus, Input, Load, Output,
+    Status,
 };
 use crate::ladder::{Hold, Shed};
 use crate::mode::Mode;
@@ -53,11 +55,14 @@ pub struct PersistedDevice {
     pub shed_allowed: Option<bool>,
     /// A floor's learned base setpoint.
     pub base: Option<Celsius>,
-    /// Our last write to a floor.
+    /// A heat pump's base learned from its remote, and the configured setpoint it was
+    /// learned under.
+    pub heat_pump_base: Option<(HeatPumpState, Celsius)>,
+    /// Our last write to a floor or a heat pump.
     pub last_write: Option<(Celsius, Timestamp)>,
     /// A floor's learned heating power.
     pub heating_kw: Option<Kw>,
-    /// A floor's override.
+    /// A floor's or heat pump's override.
     pub manual: Option<Override>,
     /// Our last write to a charger, until released.
     pub charger_write: Option<ChargerWriteRecord>,
@@ -82,10 +87,15 @@ impl PersistedState {
             Output::PersistHour(e) => {
                 self.hours.insert(e.hour, *e);
             }
-            Output::PersistFloorWrite { device, value, at } => {
+            Output::PersistSetpointWrite { device, value, at } => {
                 self.device(device).last_write = Some((*value, *at));
             }
             Output::PersistFloorBase { device, value } => self.device(device).base = Some(*value),
+            Output::PersistHeatPumpBase {
+                device,
+                base,
+                configured,
+            } => self.device(device).heat_pump_base = Some((*base, *configured)),
             Output::PersistOverride { device, manual } => self.device(device).manual = *manual,
             Output::PersistFloorStats { device, heating_kw } => {
                 self.device(device).heating_kw = Some(*heating_kw);
@@ -99,6 +109,8 @@ impl PersistedState {
             }
             Output::WriteSetpoint { .. }
             | Output::WouldWriteSetpoint { .. }
+            | Output::WriteHeatPump { .. }
+            | Output::WouldWriteHeatPump { .. }
             | Output::WriteCharger { .. }
             | Output::WouldWriteCharger { .. }
             | Output::PublishStatus(_)
@@ -156,7 +168,44 @@ fn restore_floor(z: &mut Floor, p: &PersistedDevice, resume: bool, now: Timestam
         device: z.id().clone(),
         since,
         changed: since,
-        hold: Hold::Floor { load: z.load() },
+        hold: Hold::Setpoint { load: z.load() },
+        reason: "still shed when the service restarted".to_owned(),
+    })
+}
+
+/// Restores a heat pump's persisted state. A base learned from the remote holds only while
+/// the configured setpoint is the one it was learned under: a changed configuration wins.
+/// Startup safety, as for floors: in `Active` mode, a unit whose last command is its shed
+/// cap goes back into the shed set, and its command counts as repeated.
+fn restore_heat_pump(
+    h: &mut HeatPump,
+    p: &PersistedDevice,
+    resume: bool,
+    now: Timestamp,
+) -> Option<Shed> {
+    h.shed_allowed_override = p.shed_allowed;
+    h.manual = p.manual;
+    if let Some((base, configured)) = p.heat_pump_base
+        && configured == h.config.setpoint
+    {
+        h.base = base;
+    }
+    h.sent = p.last_write.map(|(value, at)| Sent {
+        value,
+        at,
+        last: at,
+        repeated: true,
+    });
+    let (cap, base, (w, since)) = (h.shed_cap()?, h.base.setpoint()?, p.last_write?);
+    let close = |a: Celsius, b: Celsius| (a - b).abs() <= crate::units::CelsiusDelta::new(0.25);
+    let left_shed = close(w, cap) && !close(w, base);
+    (resume && left_shed && h.sheddable(now)).then(|| Shed {
+        device: h.id().clone(),
+        since,
+        changed: since,
+        hold: Hold::Setpoint {
+            load: h.config.nominal_kw,
+        },
         reason: "still shed when the service restarted".to_owned(),
     })
 }
@@ -187,8 +236,8 @@ fn restore_charger(
 }
 
 impl Engine {
-    /// Builds the engine from configuration and persisted state (see [`restore_floor`] and
-    /// [`restore_charger`] for what survives a restart).
+    /// Builds the engine from configuration and persisted state (see [`restore_floor`],
+    /// [`restore_heat_pump`] and [`restore_charger`] for what survives a restart).
     pub fn new(cfg: EngineConfig, persisted: PersistedState, now: Timestamp) -> Self {
         let mode = persisted.mode.unwrap_or_default();
         let mut ledger = MonthLedger::new(cfg.calendar.month_of(HourStart::containing(now)));
@@ -204,6 +253,7 @@ impl Engine {
             let p = persisted.devices.get(dc.id()).unwrap_or(&none);
             let held = match &mut d {
                 Device::Floor(z) => restore_floor(z, p, resume, now),
+                Device::HeatPump(h) => restore_heat_pump(h, p, resume, now),
                 Device::Charger(c) => restore_charger(c, p, resume, now),
                 Device::Monitor(_) => None,
             };
@@ -259,6 +309,7 @@ impl Engine {
                 .map(|(hour, kwh)| Output::PersistDeviceHour { device, hour, kwh })
                 .into_iter()
                 .collect(),
+            Input::HeatPumpRemote { device, at, state } => self.on_remote(&device, at, state),
             Input::MonitorPower { device, at, power } => {
                 if let Some(m) = self
                     .devices
@@ -363,6 +414,73 @@ impl Engine {
         }
     }
 
+    fn on_remote(&mut self, id: &DeviceId, at: Timestamp, state: HeatPumpState) -> Vec<Output> {
+        let shed = self.guard.is_shed(id);
+        let Some(h) = self.devices.get_mut(id).and_then(Device::as_heat_pump_mut) else {
+            return Vec::new();
+        };
+        let cap = if shed { h.shed_cap() } else { None };
+        let report = h.on_remote(at, state, cap);
+        let mut out = vec![
+            Output::PersistHeatPumpBase {
+                device: id.clone(),
+                base: state,
+                configured: h.config.setpoint,
+            },
+            self.event(
+                at,
+                EventKind::RemoteSeen {
+                    device: id.clone(),
+                    setpoint: state.setpoint(),
+                },
+            ),
+        ];
+        if let RemoteReport::Override(o) = report {
+            out.push(Output::PersistOverride {
+                device: id.clone(),
+                manual: Some(o),
+            });
+            out.push(self.event(
+                at,
+                EventKind::Override {
+                    device: id.clone(),
+                    value: o.value,
+                    until: o.until,
+                },
+            ));
+        }
+        out
+    }
+
+    /// When the earliest pending repeat of a heat pump command is due, if any. After
+    /// [`Engine::shutdown`], the service waits for it and sends [`Engine::final_repeat`].
+    pub fn pending_repeat(&self) -> Option<Timestamp> {
+        self.devices
+            .values()
+            .filter_map(Device::as_heat_pump)
+            .filter_map(HeatPump::pending_repeat)
+            .min()
+    }
+
+    /// The pending repeats of heat pump commands, due or not: the last thing sent before the
+    /// service stops.
+    pub fn final_repeat(&mut self, at: Timestamp) -> Vec<Output> {
+        self.devices
+            .values_mut()
+            .filter_map(Device::as_heat_pump_mut)
+            .filter_map(|h| {
+                let s = h.sent.as_mut().filter(|s| !s.repeated)?;
+                s.repeated = true;
+                s.last = at;
+                Some(Output::WriteHeatPump {
+                    device: h.config.id.clone(),
+                    setpoint: s.value,
+                    reasons: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
     /// Restores every shed device before the service stops (Active mode only; otherwise
     /// nothing was written). The persisted mode is unchanged, and the guard sheds again after
     /// a restart if it still needs to.
@@ -392,6 +510,7 @@ impl Engine {
             for d in self.devices.values_mut() {
                 match d {
                     Device::Floor(z) => z.last_would_write = None,
+                    Device::HeatPump(h) => h.last_would_write = None,
                     Device::Charger(c) => c.last_would_write = None,
                     Device::Monitor(_) => {}
                 }
@@ -413,12 +532,10 @@ impl Engine {
 
         let expired: Vec<DeviceId> = self
             .devices
-            .values_mut()
-            .filter_map(Device::as_floor_mut)
-            .filter(|z| z.manual.is_some_and(|o| o.until <= now))
-            .map(|z| {
-                z.manual = None;
-                z.id().clone()
+            .iter_mut()
+            .filter_map(|(id, d)| {
+                let manual = d.manual_mut()?;
+                manual.take_if(|o| o.until <= now).map(|_| id.clone())
             })
             .collect();
         for device in expired {
@@ -443,6 +560,7 @@ impl Engine {
             limit: &limit,
             devices: &self.devices,
             enabled: self.mode != Mode::Off,
+            writes: self.mode == Mode::Active,
         };
         let events = self.guard.update(&self.cfg.guard, &input);
         for g in events {
@@ -472,8 +590,8 @@ impl Engine {
             .collect()
     }
 
-    /// Actuates every device: floors towards their decisions, chargers towards the guard's
-    /// target.
+    /// Actuates every device: floors and heat pumps towards their decisions, chargers towards
+    /// the guard's target.
     fn actuate_all(
         &mut self,
         now: Timestamp,
@@ -491,6 +609,10 @@ impl Engine {
                             .map(|d| actuate_floor(z, d, now, mode, restore))
                             .unwrap_or_default(),
                     );
+                }
+                Device::HeatPump(h) => {
+                    let shed = self.guard.is_shed(h.id());
+                    out.extend(actuate_heat_pump(h, decisions.get(h.id()), shed, now, mode));
                 }
                 Device::Charger(c) => out.extend(actuate_charger(c, &self.guard, now, mode)),
                 Device::Monitor(_) => {}
@@ -558,6 +680,23 @@ impl Engine {
                 };
                 (Some(load), DeviceDetail::Floor(status))
             }
+            Device::HeatPump(h) => {
+                let decision = decisions.get(h.id());
+                let load = h.load().map(|power| Load {
+                    power,
+                    estimated: true,
+                });
+                let status = HeatPumpStatus {
+                    base: h.base.setpoint(),
+                    decision: decision.map(|d| d.value),
+                    reasons: decision.map(|d| d.reasons.clone()).unwrap_or_default(),
+                    sent: h.sent.map(|s| s.value),
+                    shed: self.guard.is_shed(h.id()),
+                    shed_allowed: h.shed_allowed(),
+                    override_until: h.active_override(now).map(|o| o.until),
+                };
+                (load, DeviceDetail::HeatPump(status))
+            }
             Device::Charger(c) => {
                 let status = c.status(now, self.guard.charger_target(c.id()));
                 let load = status.reading.filter(|_| status.available).map(|r| Load {
@@ -604,7 +743,7 @@ fn actuate_floor(
                     value,
                     reasons: d.reasons.clone(),
                 },
-                Output::PersistFloorWrite {
+                Output::PersistSetpointWrite {
                     device: z.id().clone(),
                     value,
                     at: now,
@@ -619,6 +758,43 @@ fn actuate_floor(
                 reasons: d.reasons.clone(),
             }]
         }
+    }
+}
+
+/// Sends (or would send) a heat pump its decided setpoint, a repeat, or a resend.
+fn actuate_heat_pump(
+    h: &mut HeatPump,
+    d: Option<&Decision>,
+    shed: bool,
+    now: Timestamp,
+    mode: Mode,
+) -> Vec<Output> {
+    let device = h.id().clone();
+    let reasons = d.map(|d| d.reasons.clone()).unwrap_or_default();
+    match h.actuate(mode, d.map(|d| d.value), shed, now) {
+        HeatPumpActuation::None => Vec::new(),
+        HeatPumpActuation::Write(setpoint) => vec![
+            Output::WriteHeatPump {
+                device: device.clone(),
+                setpoint,
+                reasons,
+            },
+            Output::PersistSetpointWrite {
+                device,
+                value: setpoint,
+                at: now,
+            },
+        ],
+        HeatPumpActuation::Repeat(setpoint) => vec![Output::WriteHeatPump {
+            device,
+            setpoint,
+            reasons,
+        }],
+        HeatPumpActuation::WouldWrite(setpoint) => vec![Output::WouldWriteHeatPump {
+            device,
+            setpoint,
+            reasons,
+        }],
     }
 }
 
@@ -662,6 +838,7 @@ mod tests {
     use super::*;
     use crate::energy::Quality;
     use crate::floor::tests::{config, ts};
+    use crate::heat_pump::HeatPumpConfig;
     use crate::tariff::Step;
     use crate::units::Kr;
 
@@ -697,6 +874,16 @@ mod tests {
         c
     }
 
+    fn with_heat_pump() -> EngineConfig {
+        let mut c = cfg();
+        c.devices
+            .push(DeviceConfig::HeatPump(crate::heat_pump::tests::config(
+                "heat_pump",
+                7,
+            )));
+        c
+    }
+
     fn id(s: &str) -> DeviceId {
         DeviceId::new(s).unwrap()
     }
@@ -707,6 +894,108 @@ mod tests {
 
     fn c(v: f64) -> Celsius {
         Celsius::new(v)
+    }
+
+    #[test]
+    fn a_heat_pump_base_from_the_remote_holds_until_the_configured_setpoint_changes() {
+        let hp = id("heat_pump");
+        let mut p = PersistedState::default();
+        let remote =
+            Engine::new(with_heat_pump(), p.clone(), ts(T0)).handle(Input::HeatPumpRemote {
+                device: hp.clone(),
+                at: ts(T0),
+                state: HeatPumpState::Heating(c(22.0)),
+            });
+        for o in &remote {
+            p.apply(o);
+        }
+        assert_eq!(
+            p.devices[&hp].heat_pump_base,
+            Some((HeatPumpState::Heating(c(22.0)), c(24.0)))
+        );
+        let base = |e: &Engine| e.devices[&hp].as_heat_pump().unwrap().base;
+        let e = Engine::new(with_heat_pump(), p.clone(), ts(T0));
+        assert_eq!(base(&e), HeatPumpState::Heating(c(22.0)));
+        let mut changed = cfg();
+        changed.devices.push(DeviceConfig::HeatPump(HeatPumpConfig {
+            setpoint: c(23.0),
+            ..crate::heat_pump::tests::config("heat_pump", 7)
+        }));
+        let mut e = Engine::new(changed, p, ts(T0));
+        assert_eq!(base(&e), HeatPumpState::Heating(c(23.0)));
+        // A remote on a device that isn't a heat pump is ignored.
+        for device in [id("bathroom"), id("nope")] {
+            let out = e.handle(Input::HeatPumpRemote {
+                device,
+                at: ts(T0),
+                state: HeatPumpState::NotHeating,
+            });
+            assert_eq!(out, Vec::new());
+        }
+    }
+
+    #[test]
+    fn a_restart_resumes_a_heat_pump_shed_and_shutdown_leaves_its_repeat_pending() {
+        let hp = id("heat_pump");
+        let mut p = PersistedState {
+            mode: Some(Mode::Active),
+            ..PersistedState::default()
+        };
+        p.devices.insert(
+            hp.clone(),
+            PersistedDevice {
+                last_write: Some((c(20.0), ts(T0))),
+                ..PersistedDevice::default()
+            },
+        );
+        let start = ts(T0) + SignedDuration::from_mins(5);
+        let mut e = Engine::new(with_heat_pump(), p.clone(), start);
+        assert!(e.guard.is_shed(&hp));
+        assert_eq!(
+            e.pending_repeat(),
+            None,
+            "a stored command counts as repeated"
+        );
+        let out = e.shutdown(start);
+        assert!(out.iter().any(|o| matches!(o, Output::WriteHeatPump { device, setpoint, .. } if *device == hp && *setpoint == c(24.0))));
+        let due = start + SignedDuration::from_secs(60);
+        assert_eq!(e.pending_repeat(), Some(due));
+        assert_eq!(
+            e.final_repeat(due),
+            vec![Output::WriteHeatPump {
+                device: hp.clone(),
+                setpoint: c(24.0),
+                reasons: Vec::new(),
+            }]
+        );
+        assert_eq!(e.pending_repeat(), None);
+        assert_eq!(e.final_repeat(due), Vec::new());
+        // Not resumed outside active mode, or when the last command was the base.
+        p.mode = Some(Mode::Observe);
+        assert!(
+            !Engine::new(with_heat_pump(), p.clone(), start)
+                .guard
+                .is_shed(&hp)
+        );
+        p.mode = Some(Mode::Active);
+        p.devices.get_mut(&hp).unwrap().last_write = Some((c(24.0), ts(T0)));
+        assert!(!Engine::new(with_heat_pump(), p, start).guard.is_shed(&hp));
+    }
+
+    #[test]
+    fn entering_active_forgets_a_heat_pumps_would_sends() {
+        let hp = id("heat_pump");
+        let mut e = Engine::new(with_heat_pump(), PersistedState::default(), ts(T0));
+        let h = e.devices.get_mut(&hp).and_then(Device::as_heat_pump_mut);
+        h.unwrap().last_would_write = Some((c(20.0), ts(T0)));
+        e.handle(Input::SetMode {
+            at: ts(T0),
+            mode: Mode::Active,
+        });
+        assert_eq!(
+            e.devices[&hp].as_heat_pump().unwrap().last_would_write,
+            None
+        );
     }
 
     #[test]
@@ -735,7 +1024,7 @@ mod tests {
         };
         for out in [
             Output::PersistHour(e),
-            Output::PersistFloorWrite {
+            Output::PersistSetpointWrite {
                 device: id("bathroom"),
                 value: c(22.5),
                 at: ts(T0),
@@ -789,6 +1078,7 @@ mod tests {
             p.devices[&id("bathroom")],
             PersistedDevice {
                 base: Some(c(26.5)),
+                heat_pump_base: None,
                 last_write: Some((c(22.5), ts(T0))),
                 heating_kw: Some(Kw::new(1.4)),
                 shed_allowed: Some(false),

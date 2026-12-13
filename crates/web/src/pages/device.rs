@@ -3,9 +3,8 @@
 
 use std::sync::Arc;
 
-use energybrain_view::day::{EvSamples, FloorSamples, KindSamples};
+use energybrain_view::day::{EvSamples, FloorSamples, HeatPumpSamples, KindSamples};
 use energybrain_view::device::DevicePage as Device;
-use energybrain_view::history::DeviceKind;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
@@ -80,6 +79,7 @@ fn DeviceView(page: Device) -> impl IntoView {
     let chart = match page.samples.clone() {
         Some(_) if page.at.is_empty() => None,
         Some(KindSamples::Floor(f)) => Some(view! { <FloorChart m f/> }.into_any()),
+        Some(KindSamples::HeatPump(h)) => Some(view! { <HeatPumpChart m h/> }.into_any()),
         Some(KindSamples::EvCharger(ev)) => Some(view! { <EvChart m ev/> }.into_any()),
         Some(KindSamples::Monitor { power, drawing }) => {
             let lines = vec![Series::of("Power", "s1", Kind::Line, &power, "kW", 2)];
@@ -94,8 +94,8 @@ fn DeviceView(page: Device) -> impl IntoView {
         None => None,
     }
     .unwrap_or_else(|| view! { <p class="empty">"No samples this day."</p> }.into_any());
-    // Floors also show how long they were shed lately.
-    let shed = (page.kind == DeviceKind::Floor).then(|| {
+    // Floors and heat pumps also show how long they were shed lately.
+    let shed = page.kind.thermostat().then(|| {
         let id = page.id.clone();
         let shed = Resource::new(move || live.resumed(), |_| load_shed_time());
         view! {
@@ -156,6 +156,21 @@ fn FloorChart(m: Minutes, f: FloorSamples) -> impl IntoView {
             <span><i class="sw shed"></i>"Shed"</span>
             <span><i class="sw heating"></i>"Heating"</span>
         </div>
+    }
+}
+
+#[component]
+fn HeatPumpChart(m: Minutes, h: HeatPumpSamples) -> impl IntoView {
+    let lines = vec![
+        Series::of("Decision", "s2", Kind::Step, &h.decision, "°C", 1),
+        Series::of("Base", "muted", Kind::Step, &h.base, "°C", 1),
+    ];
+    view! {
+        <h2>"Setpoint"</h2>
+        <p class="sub">"What energybrain sends the heat pump, and its normal setpoint. The unit reports nothing back. Shaded where the guard set it back (in observe mode: would have)."</p>
+        <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock series=lines
+            shades=vec![Shade::band("shed", h.shed)] unit="°C" min_top=10.0/>
+        <div class="bands"><span><i class="sw shed"></i>"Shed"</span></div>
     }
 }
 

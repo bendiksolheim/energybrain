@@ -101,13 +101,13 @@ restore_stagger_minutes = 2
 # Devices. One [[device]] per thing energybrain reads or controls. Every device has:
 #   id        Short name used in topics and the database: lower-case letters, digits, _ or -.
 #             Unique across all devices.
-#   kind      What it is: "floor" (a floor-heating thermostat), "ev_charger", or "monitor"
-#             (a load that is only measured, never shed).
+#   kind      What it is: "floor" (a floor-heating thermostat), "heat_pump", "ev_charger", or
+#             "monitor" (a load that is only measured, never shed).
 #   priority  Shed order across ALL kinds (not on monitors): LOWER numbers are shed first and
 #             restored last;
 #             equal numbers go in id order. A device goes all the way down its own ladder
-#             (a floor to its shed setpoint; a charger amp by amp to min_current, then a pause
-#             if allowed) before the next priority is touched, and is fully restored before
+#             (a floor or heat pump to its shed setpoint; a charger amp by amp to min_current,
+#             then a pause if allowed) before the next priority is touched, and is fully restored before
 #             anything with a lower number comes back.
 #   name      Optional display name (default: the id).
 #   room      Optional: the id of the room the device is drawn in on the house plan (the plan
@@ -224,6 +224,64 @@ setpoint_topic = "zwave/Basement/Floor_basement/67/1/setpoint/1"
 power_topic = "zwave/Basement/Floor_basement/50/1/value/66049"
 energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 
+# kind = "heat_pump": an air-to-air heat pump that energybrain can send commands to but not
+# read: no power, no setpoint report, no confirmation that a command arrived. It is shed by
+# setting it back shed_delta °C while heating; it is never switched off. Its base is
+# `setpoint` until a command from the unit's own remote is seen, which then becomes the base
+# (as a floor's own setpoint does) until the next one; changing `setpoint` here wins again.
+# Changes made with the remote and not seen are overwritten by the next shed or restore.
+# A remote seen switching the unit off or out of heating leaves it alone until the remote
+# is seen setting heat again.
+#   setpoint                     Required. The normal heating setpoint, °C.
+# Optional keys, with their defaults:
+#   shed_allowed = true          Whether the guard may shed it (HomeKit can switch it at runtime).
+#   shed_delta = 4.0             How many °C below the base it is set while shed.
+#   min_setpoint = 18.0          Lowest setpoint ever sent: a shed never goes below this.
+#   max_setpoint = 30.0          Highest setpoint ever sent.
+#   nominal_kw = 1.0             What it is assumed to draw while heating, and to save when shed.
+#                                Nothing measures it: the meter shows the real saving once
+#                                settle_secs have passed, and the guard sheds more if it fell
+#                                short, so err low.
+#   override_minutes = 120       Raising it from the remote while shed (when seen) keeps it out
+#                                of shedding this long.
+#   min_shed_minutes = 10        Minimum minutes it stays shed before it may come back.
+#   settle_secs = 120            Seconds a fresh shed's saving is credited before the meter's
+#                                moving average is trusted to show it.
+#   repeat_after_secs = 60       Every command is sent once more after this long, in case the
+#                                first was missed. The restore made when leaving active mode is
+#                                repeated too, and the service waits for that repeat on stop.
+#   resend_minutes = 10          While shed, the held setpoint is sent again this often. Longer
+#                                than repeat_after_secs.
+# Driver [device.tasmota_ir]: an IR blaster running Tasmota's IR firmware (tasmota-ir).
+#   command_topic   Required. Where IRhvac commands go: cmnd/<Tasmota topic>/IRhvac.
+#   received_topic  Required. Where the blaster reports what it receives: tele/<topic>/RESULT.
+#   vendor          Required. Tasmota's protocol name for the unit (the "Vendor" the blaster
+#                   reports when it sees the remote), e.g. "MITSUBISHI_AC".
+#   model           Optional. Tasmota's "Model", for protocols that need one.
+#   beep = false    Whether the unit beeps when a command arrives.
+#   extra = {}      Further IRhvac fields sent with every command, e.g. the fan and vanes.
+#                   Every command carries the unit's whole state, so these are what it gets.
+#                   Vendor, Model, Power, Mode, Celsius, Temp and Beep are set by energybrain.
+# ---------------------------------------------------------------------------------------------
+
+# Mitsubishi MSZ-FD35VA, the main heat source: last in the order, set back only once the floors
+# are. Its datasheet input is 0.84 kW at nominal heating; switching it off on a cold evening
+# dropped the meter by about 1.3 kW, and a 4 °C setback saves less than off, so 1.0 kW.
+[[device]]
+id = "heat_pump"
+name = "Heat pump"
+kind = "heat_pump"
+priority = 7
+setpoint = 24
+nominal_kw = 1.0
+[device.tasmota_ir]
+command_topic = "cmnd/varmepumpe/IRhvac"
+received_topic = "tele/varmepumpe/RESULT"
+vendor = "MITSUBISHI_AC"
+# On while getting to know it, to hear each command arrive.
+beep = true
+extra = { FanSpeed = "High", SwingV = "Auto", SwingH = "Auto" }
+
 # kind = "ev_charger": the EV charger (Easee Charge Lite), controlled only through a dynamic
 # current with a time to live. One charger for now. Uncomment to enable it; without
 # it the charger still shows in the meter reading, but only floors are shed. Priority 0 lowers
@@ -279,17 +337,17 @@ energy_topic = "zwave/Basement/Floor_basement/50/1/value/65537"
 # How often the charger is polled. Easee allows 100 reads per 5 minutes; at least 10.
 # poll_interval_secs = 30
 
-# The "monitor" kind: a load that is only measured (a heat pump on a metering plug, a sauna, a
-# water heater on its own meter). It is never written and never shed, but its power and hourly
+# The "monitor" kind: a load that is only measured (a sauna or a water heater on a metering
+# plug or its own meter). It is never written and never shed, but its power and hourly
 # energy show up in the status and the history, next to the floors and the charger. It has no
 # priority and no settings of its own (room and position work as for every device).
 # Driver [device.mqtt]: plain numbers on MQTT topics; at least one of the two.
 #   power_topic   Power now, in watts.
 #   energy_topic  A cumulative energy counter, in kWh, for the device's hourly energy.
 # [[device]]
-# id = "heat_pump"
-# name = "Heat pump"
+# id = "sauna"
+# name = "Sauna"
 # kind = "monitor"
 # [device.mqtt]
-# power_topic = "shellies/heat_pump/relay/0/power"
-# energy_topic = "shellies/heat_pump/relay/0/energy_kwh"
+# power_topic = "shellies/sauna/relay/0/power"
+# energy_topic = "shellies/sauna/relay/0/energy_kwh"

@@ -1,6 +1,5 @@
 ---
 source: crates/view/src/day.rs
-assertion_line: 797
 expression: "rows.iter().map(text).collect::<Vec<_>>().join(\"\\n\")"
 ---
 18:05 | shed | Would shed | bathroom | projected 5.20 kWh, limit 4.70 kWh, load 1.40 kW
@@ -19,3 +18,5 @@ expression: "rows.iter().map(text).collect::<Vec<_>>().join(\"\\n\")"
 18:05 | override | Override ended | bathroom | 
 18:05 | override | Temporary limit | car | 8 A from the app, guard leaves the charger alone until 20:05
 18:05 | mode | Mode changed | – | observe → active
+18:05 | other | Remote | heat_pump | set to 23.0 °C
+18:05 | other | Remote | heat_pump | switched off, or out of heating

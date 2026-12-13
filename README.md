@@ -8,6 +8,7 @@ It reads the house over MQTT and talks to the devices it controls:
 
 - whole-house power from the smart meter's HAN port, through a Tibber Pulse;
 - floor heating through Heatit Z-TRM3 thermostats in Z-Wave JS UI;
+- an air-to-air heat pump through a Tasmota IR blaster;
 - the EV charger through Easee's cloud API;
 - HomeKit through Homebridge's Easy MQTT plugin.
 
@@ -27,19 +28,22 @@ the data.
 - **Shedding.** When the projection goes over the limit, devices are turned down in one
   priority order (**lower number first**) until the expected saving covers the excess:
   - a floor that is heating is lowered by its `shed_delta`;
+  - a heat pump is set back by its `shed_delta` (never switched off);
   - the car's charging current is stepped down to 6 A, then paused if that is allowed.
 
   A device goes all the way down before the next one is touched.
 - **Restoring.** When there is room again, devices come back one step at a time, the last
   in the priority order first, at least `restore_stagger_minutes` apart. A step is
   taken only when the projection with that load back stays under the limit by a margin.
-- **You win.** Raise a lowered floor, or set a temporary charging limit in the Easee app,
-  and energybrain leaves that device alone for a while. Any other setpoint you set becomes
-  the floor's new normal.
+- **You win.** Raise a lowered floor, raise a set-back heat pump with its remote where the
+  IR blaster sees it, or set a temporary charging limit in the Easee app, and energybrain
+  leaves that device alone for a while. Any other setpoint you set becomes the device's new
+  normal.
 - **Safety.**
   - A stale meter restores everything.
   - Leaving active mode, or stopping the service, restores everything first.
   - Every charger limit expires by itself unless renewed.
+  - Every heat pump command is sent twice, a minute apart, since IR can't confirm it.
   - After a restart, a lowered device is picked up again rather than flapped.
 - **Unreachable hours.** If even shedding everything can't save the hour, everything stays
   shed and a `limit_unreachable` event is logged.

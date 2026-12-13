@@ -267,7 +267,7 @@ impl Floor {
         }
         let load = self.load();
         let step = (excess > Kwh::ZERO).then(|| Step {
-            hold: Hold::Floor { load },
+            hold: Hold::Setpoint { load },
             event: GuardEvent::Shed {
                 device: self.id().clone(),
                 load,

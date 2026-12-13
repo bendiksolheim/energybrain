@@ -16,6 +16,7 @@ house: House (LAN) {
   pulse: "Tibber Pulse\non Kaifa HAN meter" {class: external}
   ztrm: "Floors: Heatit Z-TRM3 ×6\nvia Z-Wave JS UI\n(driver zwave_thermostat)" {class: external}
   monitors: "Monitors: metering plugs …\n(driver mqtt, plain W / kWh)" {class: external}
+  ir: "Heat pump: Mitsubishi MSZ-FD35VA\nvia Tasmota IR blaster\n(driver tasmota_ir)" {class: external}
   homekit: "HomeKit\nHomebridge Easy MQTT" {class: external}
   easee_charger: "EV charger: Easee Charge Lite\n(WiFi, cloud only; driver easee)" {class: external}
 }
@@ -34,8 +35,8 @@ eb: energybrain process {
   han: "energybrain-han\nHDLC + DLMS parser" {class: pure}
   easee: "energybrain-easee\nreqwest: poll observations,\nset dynamic current" {class: io}
 
-  loop: "energybrain (app)\nrun loop: select! over\nMQTT · charger · tick · shutdown\nSystemClock → now" {class: io}
-  core: "energybrain-core\nEngine::handle(Input) → Outputs\none device list: floor · ev_charger · monitor\npure: no I/O, no clock\n(see engine view)" {class: pure}
+  loop: "energybrain (app)\nrun loop: select! over\nMQTT · charger · tick · shutdown\n(then the heat pump's final repeat)\nSystemClock → now" {class: io}
+  core: "energybrain-core\nEngine::handle(Input) → Outputs\none device list: floor · heat_pump ·\nev_charger · monitor\npure: no I/O, no clock\n(see engine view)" {class: pure}
   config: "energybrain-config\nTOML [[device]] kind + driver → Config" {class: io}
   plan: "energybrain-house\nhouse.toml: storeys, rooms\n(polygons in m), warnings\npure" {class: pure}
   store: "energybrain-store\nSQLite, own thread" {class: io}
@@ -46,7 +47,7 @@ eb: energybrain process {
 
   mqtt.translate -> han: HAN frame
   mqtt.translate -> loop: Input
-  loop -> mqtt.translate: "WriteSetpoint\nPublishStatus"
+  loop -> mqtt.translate: "WriteSetpoint\nWriteHeatPump\nPublishStatus"
   loop <-> core: "Input → Outputs"
   easee -> loop: "Input::Charger { device }\n(channel)"
   loop -> easee: "WriteCharger\n(channel)"
@@ -72,6 +73,7 @@ skill: "house-plan skill\n(Claude app, skills/house-plan)\ndrawings → house.to
 house.pulse -> broker: "tibber\nHDLC frames"
 house.ztrm <-> broker: "setpoint · power · kWh\n…/set writes"
 house.monitors -> broker: "power · kWh"
+house.ir <-> broker: "IrReceived (remote seen)\nIRhvac commands"
 house.homekit <-> broker: "energybrain/…\nset · retained status\n(device/<id>/shed · shed_allowed)"
 broker <-> eb.mqtt.transport
 eb.store -> db

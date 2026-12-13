@@ -27,8 +27,9 @@ services:
     ports:
       # The web app, the API and /mcp. Must match [http] listen in the config.
       - "8080:8080"
-    # SIGTERM restores every lowered device before exiting; give it time.
-    stop_grace_period: 15s
+    # SIGTERM restores every lowered device before exiting; give it time. A heat pump's
+    # restore is sent again after repeat_after_secs (60 by default), so allow that plus margin.
+    stop_grace_period: 90s
 
 volumes:
   energybrain-data:

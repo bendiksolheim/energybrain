@@ -1,0 +1,18 @@
+---
+source: crates/core/src/scenarios.rs
+assertion_line: 1411
+expression: sim.snapshot()
+---
+11-15 17:15:30Z [active] shed heat_pump (1.00 kW; projected 4.88 kWh > 4.70 kWh)
+11-15 17:15:30Z send heat_pump 20 °C
+11-15 17:16:30Z send heat_pump 20 °C
+11-15 17:17:30Z [active] shed bathroom (1.50 kW; projected 4.86 kWh > 4.70 kWh)
+11-15 17:17:30Z write bathroom 22.5 °C
+11-15 17:20:00Z remote sets heat_pump to 25 (seen)
+11-15 17:20:00Z [active] remote seen heat_pump: 25 °C
+11-15 17:20:00Z [active] override heat_pump at 25 °C until 11-15 19:20:00Z
+11-15 17:20:10Z [active] release heat_pump (NotSheddable)
+11-15 17:57:40Z [active] release bathroom (BelowLimit)
+11-15 17:57:40Z write bathroom 26.5 °C
+11-15 18:00:00Z [active] shed bathroom (1.50 kW; projected 5.83 kWh > 4.70 kWh)
+11-15 18:00:00Z write bathroom 22.5 °C

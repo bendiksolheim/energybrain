@@ -1,8 +1,9 @@
 //! Pure translation between MQTT messages and engine inputs/outputs.
 //!
 //! Inbound: HAN frames on the meter topic, plain-number values from the `zwave_thermostat`
-//! driver's topics (Z-Wave JS UI "value only"), and our own Easy MQTT control topics
-//! (`<prefix>/…/set`). Outbound: setpoint writes to `<setpoint topic>/set`, and retained
+//! driver's topics (Z-Wave JS UI "value only"), what a `tasmota_ir` blaster received, and our
+//! own Easy MQTT control topics (`<prefix>/…/set`). Outbound: setpoint writes to
+//! `<setpoint topic>/set`, heat pump commands to the blaster's command topic, and retained
 //! status topics for HomeKit: every sheddable device has `<prefix>/device/<id>/shed` and
 //! `<prefix>/device/<id>/shed_allowed` (+ `/set`), whatever its kind (a charger is "shed"
 //! while limited). Retained topics are only re-published when their payload changes, and all
@@ -10,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use energybrain_config::TopicConfig;
+use energybrain_config::{HeatPumpIr, TopicConfig};
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::ids::DeviceId;
 use energybrain_core::io::{Input, Output, Status};
@@ -66,6 +67,7 @@ pub struct Translator {
     tz: TimeZone,
     device_topics: HashMap<String, (DeviceId, Reading)>,
     setpoint_topics: HashMap<DeviceId, String>,
+    heat_pumps: Vec<HeatPumpIr>,
     sheddable: Vec<DeviceId>,
     retained: BTreeMap<String, String>,
 }
@@ -99,6 +101,7 @@ impl Translator {
             tz,
             device_topics,
             setpoint_topics,
+            heat_pumps: topics.heat_pumps.clone(),
             sheddable: topics.sheddable.clone(),
             retained: BTreeMap::new(),
         }
@@ -107,7 +110,12 @@ impl Translator {
     /// Topic filters to subscribe to.
     pub fn subscriptions(&self) -> Vec<String> {
         let mut subs = vec![self.meter.clone()];
-        let mut zone_topics: Vec<String> = self.device_topics.keys().cloned().collect();
+        let mut zone_topics: Vec<String> = self
+            .device_topics
+            .keys()
+            .chain(self.heat_pumps.iter().map(|h| &h.received))
+            .cloned()
+            .collect();
         zone_topics.sort();
         subs.extend(zone_topics);
         let p = &self.prefix;
@@ -125,6 +133,17 @@ impl Translator {
         };
         if topic == self.meter {
             return self.decode_meter(payload, now).unwrap_or_else(invalid);
+        }
+        if let Some(ir) = self.heat_pumps.iter().find(|h| h.received == topic) {
+            return match crate::tasmota::decode(ir, payload) {
+                Ok(Some(state)) => Decoded::Inputs(vec![Input::HeatPumpRemote {
+                    device: ir.device.clone(),
+                    at: now,
+                    state,
+                }]),
+                Ok(None) => Decoded::Ignored,
+                Err(reason) => invalid(reason),
+            };
         }
         let text = String::from_utf8_lossy(payload);
         let text = text.trim();
@@ -224,14 +243,25 @@ impl Translator {
                 })
                 .into_iter()
                 .collect(),
+            Output::WriteHeatPump {
+                device, setpoint, ..
+            } => self
+                .heat_pumps
+                .iter()
+                .find(|h| &h.device == device)
+                .map(|ir| crate::tasmota::encode(ir, *setpoint))
+                .into_iter()
+                .collect(),
             Output::PublishStatus(status) => self.status(status),
             // Charger writes go to Easee, not MQTT.
             Output::WouldWriteSetpoint { .. }
+            | Output::WouldWriteHeatPump { .. }
+            | Output::PersistHeatPumpBase { .. }
             | Output::WriteCharger { .. }
             | Output::WouldWriteCharger { .. }
             | Output::PersistChargerWrite { .. }
             | Output::PersistHour(_)
-            | Output::PersistFloorWrite { .. }
+            | Output::PersistSetpointWrite { .. }
             | Output::PersistFloorBase { .. }
             | Output::PersistOverride { .. }
             | Output::PersistDeviceHour { .. }
@@ -349,6 +379,7 @@ pub(crate) mod tests {
                     energy: Some("sauna/energy".to_owned()),
                 },
             ],
+            heat_pumps: vec![crate::tasmota::tests::ir()],
             sheddable: vec![
                 DeviceId::new("bathroom").unwrap(),
                 DeviceId::new("hallway").unwrap(),
@@ -677,6 +708,47 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_heat_pump_is_commanded_and_its_remote_read_through_the_blaster() {
+        let mut t = translator();
+        let heat_pump = DeviceId::new("heat_pump").unwrap();
+        assert!(
+            t.subscriptions()
+                .contains(&"tele/varmepumpe/RESULT".to_owned())
+        );
+        let write = |device: DeviceId| Output::WriteHeatPump {
+            device,
+            setpoint: Celsius::new(20.0),
+            reasons: vec![],
+        };
+        let sent = t.encode(&write(heat_pump.clone()));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].topic, "cmnd/varmepumpe/IRhvac");
+        assert!(
+            sent[0].payload.contains(r#""Temp":20"#),
+            "{}",
+            sent[0].payload
+        );
+        assert_eq!(t.encode(&write(bathroom())), Vec::<Publish>::new());
+        let received = |payload: &str| decode("tele/varmepumpe/RESULT", payload.as_bytes());
+        assert_eq!(
+            received(
+                r#"{"IrReceived":{"IRHVAC":{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Temp":23}}}"#
+            ),
+            Decoded::Inputs(vec![Input::HeatPumpRemote {
+                device: heat_pump,
+                at: ts(NOW),
+                state: energybrain_core::heat_pump::HeatPumpState::Heating(Celsius::new(23.0)),
+            }])
+        );
+        assert_eq!(received(r#"{"IRSend":"Done"}"#), Decoded::Ignored);
+        assert!(matches!(
+            received("Done"),
+            Decoded::Invalid { topic, reason }
+                if topic == "tele/varmepumpe/RESULT" && reason.starts_with("not JSON")
+        ));
+    }
+
+    #[test]
     fn status_becomes_retained_homekit_topics_published_on_change() {
         let mut t = translator();
         let first = t.encode(&Output::PublishStatus(Box::new(status(
@@ -767,7 +839,7 @@ pub(crate) mod tests {
                 kwh: Kwh::ZERO,
                 quality: Quality::Measured,
             }),
-            Output::PersistFloorWrite {
+            Output::PersistSetpointWrite {
                 device: bathroom(),
                 value: Celsius::new(1.0),
                 at: ts(NOW),

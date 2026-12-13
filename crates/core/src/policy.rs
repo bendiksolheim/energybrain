@@ -15,6 +15,7 @@ use crate::arbiter::SetpointRange;
 use crate::device::Device;
 use crate::floor::{Floor, Override};
 use crate::guard::GuardState;
+use crate::heat_pump::HeatPump;
 use crate::ids::DeviceId;
 use crate::units::{Celsius, CelsiusDelta};
 
@@ -103,6 +104,8 @@ impl<'a> Context<'a> {
 pub enum Thermostat<'a> {
     /// A floor.
     Floor(&'a Floor),
+    /// A heat pump.
+    HeatPump(&'a HeatPump),
 }
 
 impl<'a> Thermostat<'a> {
@@ -110,6 +113,7 @@ impl<'a> Thermostat<'a> {
     pub fn of(device: &'a Device) -> Option<Self> {
         match device {
             Device::Floor(f) => Some(Self::Floor(f)),
+            Device::HeatPump(h) => Some(Self::HeatPump(h)),
             Device::Charger(_) | Device::Monitor(_) => None,
         }
     }
@@ -118,6 +122,7 @@ impl<'a> Thermostat<'a> {
     pub fn id(self) -> &'a DeviceId {
         match self {
             Self::Floor(f) => f.id(),
+            Self::HeatPump(h) => h.id(),
         }
     }
 
@@ -125,6 +130,7 @@ impl<'a> Thermostat<'a> {
     pub fn base(self) -> Option<Celsius> {
         match self {
             Self::Floor(f) => f.base,
+            Self::HeatPump(h) => h.base.setpoint(),
         }
     }
 
@@ -132,6 +138,7 @@ impl<'a> Thermostat<'a> {
     pub fn shed_cap(self) -> Option<Celsius> {
         match self {
             Self::Floor(f) => f.shed_cap(),
+            Self::HeatPump(h) => h.shed_cap(),
         }
     }
 
@@ -139,6 +146,7 @@ impl<'a> Thermostat<'a> {
     pub fn active_override(self, now: Timestamp) -> Option<Override> {
         match self {
             Self::Floor(f) => f.active_override(now),
+            Self::HeatPump(h) => h.active_override(now),
         }
     }
 
@@ -148,6 +156,10 @@ impl<'a> Thermostat<'a> {
             Self::Floor(f) => SetpointRange {
                 min: f.config.min_setpoint,
                 max: f.config.max_setpoint,
+            },
+            Self::HeatPump(h) => SetpointRange {
+                min: h.config.min_setpoint,
+                max: h.config.max_setpoint,
             },
         }
     }
@@ -275,7 +287,7 @@ mod tests {
             device: DeviceId::new(zone).unwrap(),
             since: ts("2026-11-15T17:00:00Z"),
             changed: ts("2026-11-15T17:00:00Z"),
-            hold: crate::ladder::Hold::Floor { load: Kw::new(1.0) },
+            hold: crate::ladder::Hold::Setpoint { load: Kw::new(1.0) },
             reason: "projected 6 kWh > limit 4.7 kWh".to_owned(),
         }
     }

@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/io.rs
-assertion_line: 753
+assertion_line: 1175
 expression: json(&events)
 ---
 [
@@ -141,6 +141,27 @@ expression: json(&events)
       "type": "mode_changed",
       "from": "active",
       "to": "off"
+    }
+  },
+  {
+    "at": "2026-11-15T17:20:00Z",
+    "mode": "active",
+    "kind": {
+      "type": "remote_seen",
+      "device": "living_room",
+      "setpoint": {
+        "value": 22.0,
+        "unit": "°C"
+      }
+    }
+  },
+  {
+    "at": "2026-11-15T17:20:00Z",
+    "mode": "active",
+    "kind": {
+      "type": "remote_seen",
+      "device": "living_room",
+      "setpoint": null
     }
   }
 ]

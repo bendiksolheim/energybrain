@@ -6,7 +6,7 @@
 use energybrain_core::charger::{ChargerMode, ChargerStatus, ChargerTarget};
 use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::io::{DeviceDetail, DeviceStatus, Status};
+use energybrain_core::io::{DeviceDetail, DeviceStatus, FloorStatus, HeatPumpStatus, Status};
 use energybrain_core::mode::Mode;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
 use jiff::Timestamp;
@@ -209,18 +209,37 @@ pub fn callouts(status: &Status, tz: &TimeZone) -> Vec<Callout> {
         .iter()
         .filter_map(|d| {
             let (text, tone) = match &d.detail {
-                DeviceDetail::Floor(f) if f.shed => (
-                    format!(
-                        "{verb} to {} · normally {}",
-                        celsius(f.decision),
-                        celsius(f.base)
-                    ),
-                    Tone::Normal,
-                ),
-                DeviceDetail::Floor(f) => (
-                    format!("Override until {}", until(f.override_until?)),
-                    Tone::Normal,
-                ),
+                // A floor and a heat pump read the same: a setpoint set back, or overridden.
+                DeviceDetail::Floor(FloorStatus {
+                    shed,
+                    decision,
+                    base,
+                    override_until,
+                    ..
+                })
+                | DeviceDetail::HeatPump(HeatPumpStatus {
+                    shed,
+                    decision,
+                    base,
+                    override_until,
+                    ..
+                }) => {
+                    if *shed {
+                        (
+                            format!(
+                                "{verb} to {} · normally {}",
+                                celsius(*decision),
+                                celsius(*base)
+                            ),
+                            Tone::Normal,
+                        )
+                    } else {
+                        (
+                            format!("Override until {}", until((*override_until)?)),
+                            Tone::Normal,
+                        )
+                    }
+                }
                 DeviceDetail::Charger(c) if offline(c.freshness, c.reading.map(|r| r.mode)) => {
                     ("Not responding".to_owned(), Tone::Alert)
                 }
@@ -294,7 +313,7 @@ impl PlanView {
 #[cfg(test)]
 mod tests {
     use energybrain_core::charger::ChargerReading;
-    use energybrain_core::io::{FloorStatus, fixtures};
+    use energybrain_core::io::fixtures;
     use energybrain_core::peaks::DayPeak;
     use energybrain_core::tariff::Tier;
     use energybrain_core::tariff::TierIndex;
@@ -528,6 +547,15 @@ mod tests {
                     ..fixtures::floor_status()
                 },
             ),
+            fixtures::heat_pump(
+                "heat_pump",
+                HeatPumpStatus {
+                    shed: true,
+                    decision: Some(Celsius::new(20.0)),
+                    ..fixtures::heat_pump_status()
+                },
+            ),
+            fixtures::heat_pump("idle_pump", fixtures::heat_pump_status()),
             charger(|c| c.limit = Some(ChargerTarget::Limit(Ampere::new(6.0)))),
             charger(|c| c.limit = Some(ChargerTarget::Pause)),
             charger(|c| c.override_until = Some(ts("2026-11-15T19:30:00Z"))),
@@ -540,6 +568,11 @@ mod tests {
             texts(&s),
             [
                 row("bathroom", "Shed to – · normally –", Tone::Normal),
+                row(
+                    "heat_pump",
+                    "Shed to 20.0 °C · normally 24.0 °C",
+                    Tone::Normal
+                ),
                 row("car", "Limited to 6 A", Tone::Normal),
                 row("car", "Paused", Tone::Normal),
                 row("car", "App limit until 20:30", Tone::Normal),

@@ -15,6 +15,7 @@ pub mod energy;
 pub mod engine;
 pub mod floor;
 pub mod guard;
+pub mod heat_pump;
 pub mod ids;
 pub mod io;
 pub mod ladder;

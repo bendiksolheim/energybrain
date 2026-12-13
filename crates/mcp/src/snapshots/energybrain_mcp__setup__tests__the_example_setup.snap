@@ -177,7 +177,24 @@ expression: setup(&example())
     },
     {
       "id": "heat_pump",
-      "name": "heat_pump",
+      "name": "Heat pump",
+      "room": null,
+      "kind": "heat_pump",
+      "priority": 7,
+      "shed_allowed": true,
+      "setpoint_c": 24.0,
+      "shed_delta_c": 4.0,
+      "min_setpoint_c": 18.0,
+      "max_setpoint_c": 30.0,
+      "nominal_kw": 1.0,
+      "min_shed_duration_min": 10.0,
+      "override_duration_min": 120.0,
+      "repeat_after_s": 60.0,
+      "resend_interval_min": 10.0
+    },
+    {
+      "id": "sauna",
+      "name": "sauna",
       "room": null,
       "kind": "monitor"
     },

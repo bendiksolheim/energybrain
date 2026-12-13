@@ -306,8 +306,7 @@ async fn serve(
     }
 
     info!("shutting down");
-    let out = engine.shutdown(clock.now());
-    sink.emit(out).await;
+    restore(&mut engine, &mut sink, clock.as_ref()).await;
     // Closing the write channel lets the link send what is queued (the release) and stop.
     sink.charger = None;
     if let Some(task) = charger_task {
@@ -317,6 +316,21 @@ async fn serve(
     finish(sink, mqtt_events, link_task, store_thread, http_stop, http).await;
     info!("stopped");
     Ok(())
+}
+
+/// The last act of Active: restores every device we changed. A heat pump's restore is sent
+/// once more, as every heat pump command is, since IR may miss.
+async fn restore(engine: &mut Engine, sink: &mut Sink, clock: &dyn Clock) {
+    let out = engine.shutdown(clock.now());
+    sink.emit(out).await;
+    if let Some(due) = engine.pending_repeat() {
+        // Already due (a negative wait) means no wait.
+        let wait = Duration::try_from(due.duration_since(clock.now())).unwrap_or_default();
+        info!(?wait, "waiting to repeat the last heat pump command");
+        tokio::time::sleep(wait).await;
+        let out = engine.final_repeat(clock.now());
+        sink.emit(out).await;
+    }
 }
 
 /// Handles one MQTT transport event.
@@ -471,6 +485,22 @@ fn log(o: &Output) {
             let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
             info!(%device, %value, reasons = reasons.join("; "), "would write setpoint (observe)");
         }
+        Output::WriteHeatPump {
+            device,
+            setpoint,
+            reasons,
+        } => {
+            let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
+            info!(%device, %setpoint, reasons = reasons.join("; "), "write heat pump");
+        }
+        Output::WouldWriteHeatPump {
+            device,
+            setpoint,
+            reasons,
+        } => {
+            let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
+            info!(%device, %setpoint, reasons = reasons.join("; "), "would write heat pump (observe)");
+        }
         Output::WriteCharger {
             device,
             write,
@@ -494,8 +524,9 @@ fn log(o: &Output) {
         Output::PersistChargerWrite { .. }
         | Output::PublishStatus(_)
         | Output::PersistHour(_)
-        | Output::PersistFloorWrite { .. }
+        | Output::PersistSetpointWrite { .. }
         | Output::PersistFloorBase { .. }
+        | Output::PersistHeatPumpBase { .. }
         | Output::PersistOverride { .. }
         | Output::PersistDeviceHour { .. }
         | Output::PersistFloorStats { .. }
