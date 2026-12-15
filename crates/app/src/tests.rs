@@ -88,6 +88,11 @@ fn config(mqtt_port: u16, store: &Path) -> Config {
         name = "Bathroom"
         kind = "floor"
         priority = 1
+        min_setpoint = 5
+        max_setpoint = 35
+        nominal_kw = 1
+        min_shed_minutes = 5
+        settle_secs = 90
         [device.setpoint]
         get = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
         set = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set"
@@ -424,6 +429,11 @@ async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() 
         kind = "heat_pump"
         priority = 1
         setpoint = 24
+        min_setpoint = 18
+        max_setpoint = 30
+        nominal_kw = 1
+        min_shed_minutes = 10
+        settle_secs = 120
         repeat_after_secs = 1
         resend_minutes = 1
         [device.command]

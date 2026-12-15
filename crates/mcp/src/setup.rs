@@ -210,7 +210,7 @@ fn floor(f: &FloorConfig) -> Kind {
         min_setpoint_c: f.min_setpoint.value(),
         max_setpoint_c: f.max_setpoint.value(),
         nominal_kw: f.nominal_kw.value(),
-        min_shed_duration_min: minutes(f.settings.min_shed_duration),
+        min_shed_duration_min: minutes(f.min_shed_duration),
         override_duration_min: minutes(f.settings.override_duration),
     }
 }
@@ -224,7 +224,7 @@ fn heat_pump(h: &HeatPumpConfig) -> Kind {
         min_setpoint_c: h.min_setpoint.value(),
         max_setpoint_c: h.max_setpoint.value(),
         nominal_kw: h.nominal_kw.value(),
-        min_shed_duration_min: minutes(h.settings.min_shed_duration),
+        min_shed_duration_min: minutes(h.min_shed_duration),
         override_duration_min: minutes(h.settings.override_duration),
         repeat_after_s: h.settings.repeat_after.as_secs_f64(),
         resend_interval_min: minutes(h.settings.resend_interval),

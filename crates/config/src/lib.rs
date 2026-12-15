@@ -246,11 +246,8 @@ struct RawFloor {
     shed_allowed: bool,
     #[serde(default = "default_shed_delta")]
     shed_delta: f64,
-    #[serde(default = "default_min_setpoint")]
     min_setpoint: f64,
-    #[serde(default = "default_max_setpoint")]
     max_setpoint: f64,
-    #[serde(default = "default_nominal")]
     nominal_kw: f64,
     #[serde(default = "default_echo_tolerance")]
     echo_tolerance: f64,
@@ -260,9 +257,7 @@ struct RawFloor {
     heating_threshold_kw: f64,
     #[serde(default = "default_learn_rate")]
     learn_rate: f64,
-    #[serde(default = "default_min_shed")]
     min_shed_minutes: u32,
-    #[serde(default = "default_settle")]
     settle_secs: u32,
     #[serde(default = "default_deadband")]
     deadband: f64,
@@ -286,17 +281,12 @@ struct RawHeatPump {
     shed_allowed: bool,
     #[serde(default = "default_shed_delta")]
     shed_delta: f64,
-    #[serde(default = "default_heat_pump_min_setpoint")]
     min_setpoint: f64,
-    #[serde(default = "default_heat_pump_max_setpoint")]
     max_setpoint: f64,
-    #[serde(default = "default_nominal")]
     nominal_kw: f64,
     #[serde(default = "default_override_minutes")]
     override_minutes: u32,
-    #[serde(default = "default_heat_pump_min_shed")]
     min_shed_minutes: u32,
-    #[serde(default = "default_heat_pump_settle")]
     settle_secs: u32,
     #[serde(default = "default_repeat_after")]
     repeat_after_secs: u32,
@@ -353,15 +343,6 @@ fn yes() -> bool {
 fn default_shed_delta() -> f64 {
     4.0
 }
-fn default_min_setpoint() -> f64 {
-    5.0
-}
-fn default_max_setpoint() -> f64 {
-    35.0
-}
-fn default_nominal() -> f64 {
-    1.0
-}
 fn default_echo_tolerance() -> f64 {
     0.25
 }
@@ -371,29 +352,11 @@ fn default_heating_threshold() -> f64 {
 fn default_learn_rate() -> f64 {
     0.2
 }
-fn default_min_shed() -> u32 {
-    5
-}
-fn default_settle() -> u32 {
-    90
-}
 fn default_deadband() -> f64 {
     0.25
 }
 fn default_min_interval() -> u32 {
     60
-}
-fn default_heat_pump_min_setpoint() -> f64 {
-    18.0
-}
-fn default_heat_pump_max_setpoint() -> f64 {
-    30.0
-}
-fn default_heat_pump_min_shed() -> u32 {
-    10
-}
-fn default_heat_pump_settle() -> u32 {
-    120
 }
 fn default_repeat_after() -> u32 {
     60
@@ -817,8 +780,6 @@ impl RawFloor {
                 self.heating_threshold_kw,
             )?),
             learn_rate,
-            min_shed_duration: minutes(self.min_shed_minutes),
-            settle: secs(self.settle_secs),
             deadband: CelsiusDelta::new(non_negative(&key("deadband"), self.deadband)?),
             min_interval: secs(self.min_interval_secs),
         };
@@ -831,6 +792,8 @@ impl RawFloor {
             max_setpoint: Celsius::new(max),
             shed_allowed: self.shed_allowed,
             nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
+            min_shed_duration: minutes(self.min_shed_minutes),
+            settle: secs(self.settle_secs),
             settings,
         };
         Ok((cfg, reads, set))
@@ -887,8 +850,6 @@ impl RawHeatPump {
         }
         let settings = HeatPumpSettings {
             override_duration: minutes(self.override_minutes),
-            min_shed_duration: minutes(self.min_shed_minutes),
-            settle: secs(self.settle_secs),
             repeat_after: secs(self.repeat_after_secs),
             resend_interval: minutes(self.resend_minutes),
         };
@@ -902,6 +863,8 @@ impl RawHeatPump {
             max_setpoint: Celsius::new(max),
             shed_allowed: self.shed_allowed,
             nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
+            min_shed_duration: minutes(self.min_shed_minutes),
+            settle: secs(self.settle_secs),
             settings,
         };
         Ok((cfg, remote, command))
@@ -1126,6 +1089,11 @@ mod tests {
         id = "z"
         kind = "floor"
         priority = 1
+        min_setpoint = 5
+        max_setpoint = 35
+        nominal_kw = 1
+        min_shed_minutes = 5
+        settle_secs = 90
         [device.setpoint]
         get = "own/setpoint"
         set = "own/setpoint/set"
@@ -1380,12 +1348,15 @@ mod tests {
             id = "z"
             kind = "floor"
             priority = 1
+            min_setpoint = 5
+            max_setpoint = 35
+            nominal_kw = 1
+            min_shed_minutes = 10
+            settle_secs = 60
             echo_tolerance = 0.4
             override_minutes = 30
             heating_threshold_kw = 0.1
             learn_rate = 0.5
-            min_shed_minutes = 10
-            settle_secs = 60
             deadband = 0.5
             min_interval_secs = 120
             [device.setpoint]
@@ -1395,6 +1366,11 @@ mod tests {
             id = "y"
             kind = "floor"
             priority = 1
+            min_setpoint = 5
+            max_setpoint = 35
+            nominal_kw = 1
+            min_shed_minutes = 5
+            settle_secs = 90
             [device.setpoint]
             get = "t"
             set = "t/set"
@@ -1408,13 +1384,15 @@ mod tests {
                 override_duration: SignedDuration::from_mins(30),
                 heating_threshold: Kw::new(0.1),
                 learn_rate: 0.5,
-                min_shed_duration: SignedDuration::from_mins(10),
-                settle: SignedDuration::from_secs(60),
                 deadband: CelsiusDelta::new(0.5),
                 min_interval: SignedDuration::from_secs(120),
             }
         );
         assert_eq!(f[1].settings, FloorSettings::default());
+        assert_eq!(
+            (f[0].min_shed_duration, f[0].settle),
+            (SignedDuration::from_mins(10), SignedDuration::from_secs(60))
+        );
     }
 
     #[test]
@@ -1665,18 +1643,18 @@ mod tests {
             "device[0].energy.unit: must be Wh or kWh, got \"W\"",
         ),
         (
-            "priority = 1",
-            "priority = 1\nmin_setpoint = 30\nmax_setpoint = 20",
+            "min_setpoint = 15\nmax_setpoint = 25",
+            "min_setpoint = 30\nmax_setpoint = 20",
             "device[0].min_setpoint: 30 is above max_setpoint 20",
         ),
         (
-            "priority = 1",
-            "priority = 1\nmax_setpoint = -5",
+            "max_setpoint = 25",
+            "max_setpoint = -5",
             "device[0].max_setpoint: ",
         ),
         (
-            "priority = 1",
-            "priority = 1\nmin_setpoint = -5",
+            "min_setpoint = 15",
+            "min_setpoint = -5",
             "device[0].min_setpoint: ",
         ),
         (
@@ -1980,6 +1958,8 @@ mod tests {
                 max_setpoint: Celsius::new(30.0),
                 shed_allowed: true,
                 nominal_kw: Kw::new(1.0),
+                min_shed_duration: SignedDuration::from_mins(10),
+                settle: SignedDuration::from_secs(120),
                 settings: HeatPumpSettings::default(),
             }
         );
@@ -2032,6 +2012,11 @@ mod tests {
         kind = "heat_pump"
         priority = 1
         setpoint = 22
+        min_setpoint = 18
+        max_setpoint = 30
+        nominal_kw = 1
+        min_shed_minutes = 10
+        settle_secs = 120
         [device.command]
         set = "cmnd/hp/IRhvac"
         template = '{"Temp":{value}}'
@@ -2047,6 +2032,17 @@ mod tests {
         let c = ok(&minimal(HEAT_PUMP));
         let h = c.engine.devices[0].as_heat_pump().unwrap();
         assert_eq!((h.name.as_str(), h.shed_allowed), ("hp", true));
+        assert_eq!(
+            (h.min_setpoint, h.max_setpoint, h.nominal_kw),
+            (Celsius::new(18.0), Celsius::new(30.0), Kw::new(1.0))
+        );
+        assert_eq!(
+            (h.min_shed_duration, h.settle),
+            (
+                SignedDuration::from_mins(10),
+                SignedDuration::from_secs(120)
+            )
+        );
         assert_eq!(h.settings, HeatPumpSettings::default());
         assert_eq!(
             c.topics.reads[0].get.matches,
@@ -2061,8 +2057,7 @@ mod tests {
             &bare.replace("template = '{\"Temp\":{value}}'", "").replace(
                 "setpoint = 22",
                 "setpoint = 22\nname = \"Stue\"\nshed_allowed = false\nroom = \"living\"\n\
-             override_minutes = 30\nmin_shed_minutes = 5\nsettle_secs = 60\n\
-             repeat_after_secs = 30\nresend_minutes = 5",
+             override_minutes = 30\nrepeat_after_secs = 30\nresend_minutes = 5",
             ),
         ));
         assert_eq!(c.topics.reads, []);
@@ -2082,13 +2077,33 @@ mod tests {
             h.settings,
             HeatPumpSettings {
                 override_duration: SignedDuration::from_mins(30),
-                min_shed_duration: SignedDuration::from_mins(5),
-                settle: SignedDuration::from_secs(60),
                 repeat_after: SignedDuration::from_secs(30),
                 resend_interval: SignedDuration::from_mins(5),
             }
         );
         assert_eq!(c.placements[0].room.as_str(), "living");
+    }
+
+    #[test]
+    fn hardware_specific_keys_are_required() {
+        let keys = [
+            "min_setpoint",
+            "max_setpoint",
+            "nominal_kw",
+            "min_shed_minutes",
+            "settle_secs",
+        ];
+        for device in [FLOOR, HEAT_PUMP] {
+            for key in keys {
+                let without: String = device
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with(&format!("{key} =")))
+                    .flat_map(|l| [l, "\n"])
+                    .collect();
+                let e = err(&minimal(&without));
+                assert!(e.contains(&format!("missing field `{key}`")), "{e}");
+            }
+        }
     }
 
     /// `HEAT_PUMP` with one substitution, and its error.
@@ -2106,8 +2121,8 @@ mod tests {
                 "device[0].setpoint: 31 is outside min_setpoint 18 – max_setpoint 30",
             ),
             (
-                "setpoint = 22",
-                "setpoint = 22\nmin_setpoint = 25",
+                "min_setpoint = 18",
+                "min_setpoint = 25",
                 "device[0].setpoint: 22 is outside min_setpoint 25 – max_setpoint 30",
             ),
             (
@@ -2116,13 +2131,13 @@ mod tests {
                 "device[0].setpoint: must be a finite number ≥ 0, got -1",
             ),
             (
-                "setpoint = 22",
-                "setpoint = 22\nmin_setpoint = -1",
+                "min_setpoint = 18",
+                "min_setpoint = -1",
                 "device[0].min_setpoint: ",
             ),
             (
-                "setpoint = 22",
-                "setpoint = 22\nmax_setpoint = -1",
+                "max_setpoint = 30",
+                "max_setpoint = -1",
                 "device[0].max_setpoint: ",
             ),
             (
@@ -2130,11 +2145,7 @@ mod tests {
                 "setpoint = 22\nshed_delta = -1",
                 "device[0].shed_delta: ",
             ),
-            (
-                "setpoint = 22",
-                "setpoint = 22\nnominal_kw = 0",
-                "device[0].nominal_kw: ",
-            ),
+            ("nominal_kw = 1", "nominal_kw = 0", "device[0].nominal_kw: "),
             (
                 "setpoint = 22",
                 "setpoint = 22\nrepeat_after_secs = 0",
@@ -2336,6 +2347,11 @@ mod tests {
             id = "z"
             kind = "floor"
             priority = 1
+            min_setpoint = 5
+            max_setpoint = 35
+            nominal_kw = 1
+            min_shed_minutes = 5
+            settle_secs = 90
             [device.setpoint]
             get = "zigbee2mqtt/z"
             json = "current_heating_setpoint"

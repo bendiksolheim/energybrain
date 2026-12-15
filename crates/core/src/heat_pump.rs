@@ -47,6 +47,10 @@ pub struct HeatPumpConfig {
     pub shed_allowed: bool,
     /// What the unit is assumed to draw while heating, and to save when shed.
     pub nominal_kw: Kw,
+    /// Stays shed at least this long (unless it stops being sheddable).
+    pub min_shed_duration: SignedDuration,
+    /// How long a fresh shed is credited before the meter is trusted to show it.
+    pub settle: SignedDuration,
     /// Tuning.
     pub settings: HeatPumpSettings,
 }
@@ -56,10 +60,6 @@ pub struct HeatPumpConfig {
 pub struct HeatPumpSettings {
     /// How long a remote command seen while shed keeps the unit out of shedding.
     pub override_duration: SignedDuration,
-    /// Stays shed at least this long (unless it stops being sheddable).
-    pub min_shed_duration: SignedDuration,
-    /// How long a fresh shed is credited before the meter is trusted to show it.
-    pub settle: SignedDuration,
     /// Every command is sent once more after this long.
     pub repeat_after: SignedDuration,
     /// While shed, the held setpoint is sent again this often.
@@ -70,8 +70,6 @@ impl Default for HeatPumpSettings {
     fn default() -> Self {
         Self {
             override_duration: SignedDuration::from_hours(2),
-            min_shed_duration: SignedDuration::from_mins(10),
-            settle: SignedDuration::from_secs(120),
             repeat_after: SignedDuration::from_secs(60),
             resend_interval: SignedDuration::from_mins(10),
         }
@@ -305,7 +303,7 @@ impl HeatPump {
     pub(crate) fn credit(&self, shed: &Shed, load: Kw, at: &Moment) -> Kwh {
         if !at.writes {
             load * at.from(shed.since)
-        } else if at.now.duration_since(shed.since) < self.config.settings.settle {
+        } else if at.now.duration_since(shed.since) < self.config.settle {
             load.for_one_hour() * at.remaining()
         } else {
             Kwh::ZERO
@@ -346,9 +344,7 @@ impl HeatPump {
     /// Back once it has been shed for `min_shed_duration` and its load fits in `room`.
     pub(crate) fn up(&self, shed: &Shed, load: Kw, at: &Moment, room: Kwh) -> Up {
         let comeback = load.for_one_hour() * at.remaining();
-        if at.now.duration_since(shed.since) >= self.config.settings.min_shed_duration
-            && comeback < room
-        {
+        if at.now.duration_since(shed.since) >= self.config.min_shed_duration && comeback < room {
             Up::Release
         } else {
             Up::Wait
@@ -373,6 +369,8 @@ pub(crate) mod tests {
             max_setpoint: Celsius::new(30.0),
             shed_allowed: true,
             nominal_kw: Kw::new(1.0),
+            min_shed_duration: SignedDuration::from_mins(10),
+            settle: SignedDuration::from_secs(120),
             settings: HeatPumpSettings::default(),
         }
     }
@@ -623,8 +621,6 @@ pub(crate) mod tests {
     fn default_settings() {
         let s = HeatPumpSettings::default();
         assert_eq!(s.override_duration, SignedDuration::from_hours(2));
-        assert_eq!(s.min_shed_duration, SignedDuration::from_mins(10));
-        assert_eq!(s.settle, SignedDuration::from_secs(120));
         assert_eq!(s.repeat_after, SignedDuration::from_secs(60));
         assert_eq!(s.resend_interval, SignedDuration::from_mins(10));
     }

@@ -85,6 +85,10 @@ through a change. `[device.reading]` has the topic once and a field per property
 - **Every setting is per device**, with no shared per-kind defaults: repetitive, but each
   device reads completely on its own. Only `[guard]` (`release_margin_kwh`,
   `restore_stagger_minutes`) is hour-wide.
+- **What depends on the hardware is required:** a floor's or heat pump's `min_setpoint`,
+  `max_setpoint`, `nominal_kw`, `min_shed_minutes` and `settle_secs` have no default. No
+  guess suits both a bathroom floor and a heat pump, so the file must say. Core keeps them in
+  the device's config, and only tuning with a sensible default in its `*Settings`.
 - **Ids** are one namespace across kinds and must be unique. They key the store, topics,
   status and events.
 - **`priority`** (lower sheds first) gives one order across kinds. Monitors have none.

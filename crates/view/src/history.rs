@@ -1312,6 +1312,8 @@ mod tests {
             max_setpoint: Celsius::new(35.0),
             shed_allowed: true,
             nominal_kw: Kw::new(1.0),
+            min_shed_duration: jiff::SignedDuration::from_mins(5),
+            settle: jiff::SignedDuration::from_secs(90),
             settings: energybrain_core::floor::FloorSettings::default(),
         });
         let heat_pump = DeviceConfig::HeatPump(energybrain_core::heat_pump::HeatPumpConfig {
@@ -1324,6 +1326,8 @@ mod tests {
             max_setpoint: Celsius::new(30.0),
             shed_allowed: true,
             nominal_kw: Kw::new(1.0),
+            min_shed_duration: jiff::SignedDuration::from_mins(10),
+            settle: jiff::SignedDuration::from_secs(120),
             settings: energybrain_core::heat_pump::HeatPumpSettings::default(),
         });
         let kinds = [&monitor, &charger, &floor, &heat_pump].map(DeviceKind::of);

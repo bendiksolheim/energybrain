@@ -29,6 +29,10 @@ pub struct FloorConfig {
     pub shed_allowed: bool,
     /// Load estimate before anything has been measured or learned.
     pub nominal_kw: Kw,
+    /// Stays shed at least this long (unless it stops being sheddable).
+    pub min_shed_duration: SignedDuration,
+    /// How long a fresh shed is credited before the meter is trusted to show it.
+    pub settle: SignedDuration,
     /// Tuning.
     pub settings: FloorSettings,
 }
@@ -44,10 +48,6 @@ pub struct FloorSettings {
     pub heating_threshold: Kw,
     /// Weight of a new power report in the learned heating power (0–1).
     pub learn_rate: f64,
-    /// Stays shed at least this long (unless it stops being sheddable).
-    pub min_shed_duration: SignedDuration,
-    /// How long a fresh shed is credited before the meter is trusted to show it.
-    pub settle: SignedDuration,
     /// Setpoint differences up to this are not worth a write.
     pub deadband: CelsiusDelta,
     /// Minimum time between non-restore writes.
@@ -61,8 +61,6 @@ impl Default for FloorSettings {
             override_duration: SignedDuration::from_hours(2),
             heating_threshold: Kw::new(0.05),
             learn_rate: 0.2,
-            min_shed_duration: SignedDuration::from_mins(5),
-            settle: SignedDuration::from_secs(90),
             deadband: CelsiusDelta::new(0.25),
             min_interval: SignedDuration::from_secs(60),
         }
@@ -243,7 +241,7 @@ impl Floor {
     pub(crate) fn credit(&self, shed: &Shed, load: Kw, at: &Moment) -> Kwh {
         if self.is_drawing() {
             load * at.from(shed.since)
-        } else if at.now.duration_since(shed.since) < self.config.settings.settle {
+        } else if at.now.duration_since(shed.since) < self.config.settle {
             load.for_one_hour() * at.remaining()
         } else {
             Kwh::ZERO
@@ -284,9 +282,7 @@ impl Floor {
     /// Back once it has been shed for `min_shed_duration` and its load fits in `room`.
     pub(crate) fn up(&self, shed: &Shed, load: Kw, at: &Moment, room: Kwh) -> Up {
         let comeback = load.for_one_hour() * at.remaining();
-        if at.now.duration_since(shed.since) >= self.config.settings.min_shed_duration
-            && comeback < room
-        {
+        if at.now.duration_since(shed.since) >= self.config.min_shed_duration && comeback < room {
             Up::Release
         } else {
             Up::Wait
@@ -312,6 +308,8 @@ pub(crate) mod tests {
             max_setpoint: Celsius::new(35.0),
             shed_allowed: true,
             nominal_kw: Kw::new(1.0),
+            min_shed_duration: SignedDuration::from_mins(5),
+            settle: SignedDuration::from_secs(90),
             settings: FloorSettings::default(),
         }
     }
@@ -470,8 +468,6 @@ pub(crate) mod tests {
     #[test]
     fn default_settings() {
         let s = FloorSettings::default();
-        assert_eq!(s.min_shed_duration, SignedDuration::from_mins(5));
-        assert_eq!(s.settle, SignedDuration::from_secs(90));
         assert_eq!(s.deadband, CelsiusDelta::new(0.25));
         assert_eq!(s.min_interval, SignedDuration::from_secs(60));
         assert_eq!(s.echo_tolerance, CelsiusDelta::new(0.25));

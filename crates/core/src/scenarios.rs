@@ -148,6 +148,8 @@ impl Unit {
             max_setpoint: Celsius::new(30.0),
             shed_allowed: true,
             nominal_kw: Kw::new(1.0),
+            min_shed_duration: SignedDuration::from_mins(10),
+            settle: SignedDuration::from_secs(120),
             settings: HeatPumpSettings::default(),
         }
     }
@@ -258,6 +260,8 @@ fn config(floors: &[Floor], charger: Option<ChargerConfig>, unit: Option<&Unit>)
                     max_setpoint: Celsius::new(35.0),
                     shed_allowed: true,
                     nominal_kw: Kw::new(1.0),
+                    min_shed_duration: SignedDuration::from_mins(5),
+                    settle: SignedDuration::from_secs(90),
                     settings: FloorSettings::default(),
                 })
             })
