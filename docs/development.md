@@ -28,8 +28,8 @@ debug builds small for the same reason.
 `energybrain-core`, which is driven by an explicit clock. Adapters translate the outside world
 into typed `Input`s, and `Output`s back into effects. The same split repeats inside crates:
 
-- pure translation or parsing, unit-tested exhaustively (`mqtt::translate`, `easee::api`,
-  `han`, `house`, `view`);
+- pure translation or parsing, unit-tested exhaustively (`mqtt::translate`, `han`,
+  `house`, `view`);
 - a thin I/O layer, tested against real or fake services.
 
 Core depends on no adapter, and only the app crate knows all the others.
@@ -47,7 +47,6 @@ matches `Input`, `Output`, `ProposalKind` or `Device` with `_ =>`.
   - MQTT tests run an embedded `rumqttd` broker on a free port, with auth.
   - SQLite tests use in-memory or temporary files.
   - HTTP tests use `tower::ServiceExt::oneshot`.
-  - Easee tests run a fake cloud on `axum`.
   - MCP tests run rmcp's own client against the router.
 - **Kinds of tests:**
   - unit tests next to the code;
@@ -113,7 +112,6 @@ cargo-leptos is pinned too (version and checksum in `deploy/Dockerfile`; see
 |---|---|
 | Runtime | `tokio`, `futures-util` |
 | MQTT | `rumqttc` (tests: `rumqttd`), without TLS |
-| HTTPS client (Easee) | `reqwest` with `rustls` and `json` |
 | HTTP server | `axum` (tests: `tower`) |
 | Web app | `leptos`, `leptos_router`, `leptos_axum`, `wasm-bindgen`, `web-sys`; tool: `cargo-leptos` |
 | MCP | `rmcp` |
@@ -127,8 +125,7 @@ cargo-leptos is pinned too (version and checksum in `deploy/Dockerfile`; see
 Add a dependency only with a reason, and write that reason in the README of the crate that
 uses it. Small things are written by hand instead:
 
-- the HDLC CRC-16;
-- the fake Easee (no mocking crate).
+- the HDLC CRC-16.
 
 The web app's font is vendored as a file, not added as a dependency.
 

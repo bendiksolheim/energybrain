@@ -1,8 +1,7 @@
 # energybrain-config
 
 Turns the TOML file into a validated, typed `Config`: the engine's `EngineConfig`, the MQTT
-topics (`TopicConfig`), the Easee link (if a charger uses it), HTTP, store settings and
-device placements in the house plan.
+topics (`TopicConfig`), HTTP, store settings and device placements in the house plan.
 
 **[`docs/config.example.toml`](../../docs/config.example.toml) is the reference for every
 key**, with its default and meaning. It describes this house, without credentials. This
@@ -14,26 +13,21 @@ README covers only the rules the file follows.
   there is no default. The example is a reference to copy from, never a config to run.
 - **`parse(text, env)`** is pure: environment variables are passed in as a lookup function,
   which keeps tests hermetic. `load(path, env)` adds reading the file.
-- **Credentials:** `ENERGYBRAIN_MQTT_USERNAME`/`_PASSWORD` and
-  `ENERGYBRAIN_EASEE_USERNAME`/`_PASSWORD` override the file. Real credentials only ever go
+- **Credentials:** `ENERGYBRAIN_MQTT_USERNAME`/`_PASSWORD` override the file. Real credentials only ever go
   in a gitignored file, such as `config.toml` in the repository root for `just run`.
 
 ## Devices
 
 Devices are one `[[device]]` list. The **kind** is what a device is, and its keys sit on the
-device. How the device is reached sits in sub-tables:
-
-- **Properties.** Every kind is a set of properties, and each property is mapped to MQTT
-  topics in a sub-table named after it (`mapping.rs`).
-- **Drivers.** A charger may instead be reached through the Easee driver, whose keys sit in
-  `[device.easee]`.
+device. Every kind is a set of properties, and each property is mapped to MQTT topics in a
+sub-table named after it (`mapping.rs`).
 
 | `kind` | Sub-tables | Keys |
 |---|---|---|
 | `floor` | `[device.setpoint]` (required), `[device.power]`, `[device.energy]` | the mapping keys below |
 | `monitor` | `[device.power]` and/or `[device.energy]`, at least one | the mapping keys below |
 | `heat_pump` | `[device.command]` (required), `[device.remote]` | the mapping keys below; `remote` also has `heating` |
-| `ev_charger` | `[device.reading]` and `[device.limit]` (both required), `[device.availability]`; or driver `[device.easee]` | the charger keys below; for Easee `serial`, `username`, `password`, `api_url`, `poll_interval_secs` |
+| `ev_charger` | `[device.reading]` and `[device.limit]` (both required), `[device.availability]` | the charger keys below |
 
 A property's table has:
 
@@ -86,10 +80,7 @@ through a change. `[device.reading]` has the topic once and a field per property
   current, whole amps) and `{until}` (when the limit ends, RFC 3339 UTC).
 - **`[device.availability]`** has `get` and the payloads `online` and `offline`, which must
   differ. It is meant for a bridge's Last Will.
-- **Either the mapping or the driver.** A charger with `[device.easee]` takes none of the
-  three tables, and one without it needs `reading` and `limit`.
-- **Chargers can be many**, each with its own topics. At most one uses the Easee driver: the
-  app runs a single Easee link.
+- **Chargers can be many**, each with its own topics.
 
 - **Every setting is per device**, with no shared per-kind defaults: repetitive, but each
   device reads completely on its own. Only `[guard]` (`release_margin_kwh`,
@@ -105,13 +96,12 @@ through a change. `[device.reading]` has the topic once and a field per property
 
 ## Validation
 
-Every variant struct is `deny_unknown_fields`, and its required property or driver tables
-are required fields. Unknown keys, a property or driver that doesn't fit the kind and
+Every variant struct is `deny_unknown_fields`, and its required property tables are required
+fields. Unknown keys, a property that doesn't fit the kind, a missing required property and
 misplaced keys are therefore parse errors.
 
-Every error names its key, as `device[i].key`, `device[i].<property>.key` or
-`device[i].<driver>.key`, e.g. `device[0].power.unit: required: W or kW` or
-`device[6].easee.username: required (or set ENERGYBRAIN_EASEE_USERNAME)`.
+Every error names its key, as `device[i].key` or `device[i].<property>.key`, e.g.
+`device[0].power.unit: required: W or kW`.
 
 Other checks:
 
@@ -130,7 +120,6 @@ Other checks:
 - a heat pump: `min_setpoint` ≤ `setpoint` ≤ `max_setpoint`, `repeat_after_secs` ≥ 1 and
   shorter than `resend_minutes`;
 - the charger: `phases` 1–3, `min_current` ≥ 6 A, `ttl_minutes` ≥ 2, `stale_after_secs`
-  ≥ 1; with Easee `poll_interval_secs` ≥ 10 and below `stale_after_secs`, and `api_url` is
-  http(s);
+  ≥ 1;
 - `position` needs a `room`;
 - `timezone` exists, `http.listen` is a socket address, `sample_retention_days` ≥ 1.

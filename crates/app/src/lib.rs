@@ -1,9 +1,8 @@
 //! The energybrain service: the runtime loop wiring the engine to MQTT, SQLite and HTTP.
 //!
 //! [`run`] owns the [`Engine`]. It multiplexes MQTT events (from a forwarding task, so
-//! `select!` stays cancellation-safe), EV charger readings (from the Easee link's task), a
-//! tick interval and the shutdown signal, and fans the engine's outputs out to MQTT, the
-//! Easee link, the store thread, the HTTP state and the logs.
+//! `select!` stays cancellation-safe), a tick interval and the shutdown signal, and fans the
+//! engine's outputs out to MQTT, the store thread, the HTTP state and the logs.
 
 use energybrain_house::House;
 use std::future::Future;
@@ -12,7 +11,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use energybrain_config::Config;
-use energybrain_core::charger::ChargerWrite;
 use energybrain_core::clock::Clock;
 use energybrain_core::engine::Engine;
 use energybrain_core::ids::DeviceId;
@@ -173,9 +171,6 @@ pub struct Runtime {
     pub tick: Duration,
     /// Pause between MQTT reconnect attempts.
     pub retry_delay: Duration,
-    /// The EV charger's Easee link, if `[ev]` is configured (built by the caller, since
-    /// creating its HTTP client can fail).
-    pub charger: Option<energybrain_easee::Link>,
     /// The web app's browser bundle (`pkg/`), built by `cargo leptos build`.
     pub site_root: std::path::PathBuf,
     /// The house plan at startup ([`stored_house`]).
@@ -222,7 +217,6 @@ async fn serve(
         listener,
         tick,
         retry_delay,
-        charger,
         site_root,
         house,
         plans,
@@ -266,23 +260,10 @@ async fn serve(
             .await;
     });
 
-    // Readings come in through `charger_inputs`; the sender is kept alive here, so without a
-    // charger the branch below just never fires.
-    let (charger_in_tx, mut charger_inputs) = mpsc::channel(16);
-    let (charger_tx, charger_task) = charger
-        .map(|link| {
-            let (tx, rx) = mpsc::channel(16);
-            let device = link.device().clone();
-            let task = tokio::spawn(link.run(clock.clone(), charger_in_tx.clone(), rx));
-            ((device, tx), task)
-        })
-        .unzip();
-
     let (store_tx, store_thread) = spawn_store(store);
     let mut sink = Sink {
         translator,
         publisher,
-        charger: charger_tx,
         store_tx,
         status_tx,
     };
@@ -299,21 +280,11 @@ async fn serve(
             Some(event) = mqtt_events.recv() => {
                 on_mqtt(event, &mut engine, &mut sink, &mqtt_tx, clock.as_ref()).await;
             }
-            Some(input) = charger_inputs.recv() => {
-                let out = engine.handle(input);
-                sink.emit(out).await;
-            }
         }
     }
 
     info!("shutting down");
     restore(&mut engine, &mut sink, clock.as_ref()).await;
-    // Closing the write channel lets the link send what is queued (the release) and stop.
-    sink.charger = None;
-    if let Some(task) = charger_task {
-        let _ = tokio::time::timeout(Duration::from_secs(10), task).await;
-    }
-    drop(charger_inputs);
     finish(sink, mqtt_events, link_task, store_thread, http_stop, http).await;
     info!("stopped");
     Ok(())
@@ -430,8 +401,6 @@ fn spawn_store(
 struct Sink {
     translator: Translator,
     publisher: Publisher,
-    /// The charger on the Easee link, and where its writes go.
-    charger: Option<(DeviceId, mpsc::Sender<ChargerWrite>)>,
     store_tx: std::sync::mpsc::Sender<Vec<Output>>,
     status_tx: watch::Sender<Option<Arc<Status>>>,
 }
@@ -443,13 +412,6 @@ impl Sink {
             if let Output::PublishStatus(s) = o {
                 self.status_tx
                     .send_replace(Some(Arc::new(s.as_ref().clone())));
-            }
-            if let (Output::WriteCharger { device, write, .. }, Some((easee, tx))) =
-                (o, &self.charger)
-                && device == easee
-            {
-                // Full only while Easee hangs; the engine retries an unconfirmed write.
-                let _ = tx.try_send(*write);
             }
             for p in self.translator.encode(o) {
                 // Fails only once the link task is gone, i.e. during shutdown.

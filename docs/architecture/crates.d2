@@ -11,7 +11,6 @@ classes: {
 app: "energybrain\naxum · jiff · serde_json · thiserror · tokio · tracing · tracing-subscriber" {class: io}
 config: "energybrain-config\njiff · serde · thiserror · toml" {class: io}
 core: "energybrain-core\njiff · serde · thiserror" {class: pure}
-easee: "energybrain-easee\njiff · reqwest · serde · serde_json · thiserror · tokio · tracing" {class: io}
 han: "energybrain-han\njiff · thiserror" {class: pure}
 house: "energybrain-house\nserde · thiserror · toml" {class: io}
 http: "energybrain-http\naxum · futures-util · jiff · serde · serde_json · thiserror · tokio" {class: io}
@@ -23,7 +22,6 @@ web: "energybrain-web\naxum · leptos · leptos_axum · leptos_router · serde �
 
 app -> config
 app -> core
-app -> easee
 app -> house
 app -> http
 app -> mcp
@@ -32,8 +30,6 @@ app -> store
 app -> web
 config -> core
 config -> house
-easee -> config
-easee -> core
 han -> core
 house -> core
 http -> core

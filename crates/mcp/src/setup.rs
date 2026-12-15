@@ -259,7 +259,9 @@ mod tests {
             "{EXAMPLE}\n[[device]]\nid = \"sauna\"\nkind = \"monitor\"\n\
              [device.power]\nget = \"shellies/sauna/power\"\nunit = \"W\"\n\
              [[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\nroom = \"garage\"\n\
-             [device.easee]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\n"
+             [device.reading]\nget = \"ev/car\"\nstate = {{ json = \"s\", map = {{ \"3\" = \"charging\" }} }}\n\
+             power = {{ json = \"p\", unit = \"W\" }}\nlimit = {{ json = \"l\", unit = \"A\" }}\n\
+             [device.limit]\nset = \"ev/car/set\"\ntemplate = \"{{value}} {{until}}\"\n"
         );
         energybrain_config::parse(&monitor, &|_| None).unwrap()
     }

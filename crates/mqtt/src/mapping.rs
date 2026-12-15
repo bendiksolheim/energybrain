@@ -277,7 +277,8 @@ pub(crate) mod tests {
     /// This house's charger, from the example configuration's commented-out block.
     pub(crate) fn example_charger() -> ChargerTopics {
         let text = include_str!("../../../docs/config.example.toml");
-        let block = &text[text.find("# [[device]]").unwrap()..text.find("# Or, instead").unwrap()];
+        let block =
+            &text[text.find("# [[device]]").unwrap()..text.find("# The \"monitor\" kind").unwrap()];
         let live: Vec<&str> = block
             .lines()
             .map(|l| {

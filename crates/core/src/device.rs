@@ -3,7 +3,7 @@
 //! A kind is what a device is and which lever it offers the guard: a [`Floor`] or a
 //! [`HeatPump`] (setpoint), a [`Charger`] (TTL'd current limit), or none at all: a
 //! [`Monitor`] is only read. How a
-//! device is reached (its driver) is the adapters' business; core only sees the kind's typed
+//! device is reached (its MQTT mapping) is the adapters' business; core only sees the kind's typed
 //! inputs and outputs. Everything here is matched exhaustively, so a new kind is a compile
 //! error wherever it must be handled.
 

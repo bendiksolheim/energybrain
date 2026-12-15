@@ -9,7 +9,8 @@ It reads the house over MQTT and talks to the devices it controls:
 - whole-house power from the smart meter's HAN port, through a Tibber Pulse;
 - floor heating through Heatit Z-TRM3 thermostats in Z-Wave JS UI;
 - an air-to-air heat pump through a Tasmota IR blaster;
-- EV chargers over MQTT (mapped properties), or through Easee's cloud API;
+- EV chargers over MQTT (mapped properties), e.g. an Easee through the
+  [easee-mqtt](https://github.com/bendiksolheim/easee-mqtt) bridge;
 - HomeKit through Homebridge's Easy MQTT plugin.
 
 A web app shows the house live and its history, and an MCP endpoint lets Claude explore
@@ -78,10 +79,9 @@ Then open `http://<server>:8080/`. Configuration:
 | Crate | |
 |---|---|
 | [energybrain-core](crates/core/README.md) | The pure decision core: units, time, tariff, energy, peaks, devices, the peak guard, the engine |
-| [energybrain-config](crates/config/README.md) | TOML to validated configuration; devices, kinds, mapped properties and drivers |
+| [energybrain-config](crates/config/README.md) | TOML to validated configuration; devices, kinds and mapped properties |
 | [energybrain-han](crates/han/README.md) | Kaifa HAN frames: the parser |
 | [energybrain-mqtt](crates/mqtt/README.md) | MQTT adapter: topics, Z-Wave thermostats, HomeKit |
-| [energybrain-easee](crates/easee/README.md) | The Easee charger over its cloud API |
 | [energybrain-store](crates/store/README.md) | SQLite persistence and history queries |
 | [energybrain-http](crates/http/README.md) | `/healthz`, `/api/*`, and the web app's loaders |
 | [energybrain-view](crates/view/README.md) | Pure presentation shared by server and browser |

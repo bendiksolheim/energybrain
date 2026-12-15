@@ -73,7 +73,7 @@ below): `Engine::pending_repeat` says when, and the app waits for it on shutdown
 
 `device.rs`: one list, `enum Device { Floor, HeatPump, Charger, Monitor }`, keyed by `DeviceId`, in
 configuration order. A **kind** is what a device is and which lever it offers. How it is
-reached (its driver) belongs to the adapters: core only sees the kind's typed inputs and
+reached (its MQTT mapping) belongs to the adapters: core only sees the kind's typed inputs and
 outputs.
 
 | Kind | Module | Lever | Load estimate |

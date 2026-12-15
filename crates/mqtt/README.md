@@ -15,7 +15,7 @@ broker is plain TCP on the LAN.
 
 ## Topics
 
-Every device topic comes from the configuration (a `[[device]]`'s property or driver
+Every device topic comes from the configuration (a `[[device]]`'s property
 tables), and our own topics sit under `mqtt.prefix` (default `energybrain`).
 
 | Topic | Direction | Payload |
@@ -87,8 +87,7 @@ A charger's reading is one JSON object per message, read through `[device.readin
   `offline` gives `false`, and anything else is logged.
 - **The limit** is published to `limit.set` with `{value}` as whole amps and `{until}` as
   the RFC 3339 UTC time the limit ends, e.g. `{"current":9,"until":"2026-12-13T18:10:00Z"}`.
-  The receiver drops a command whose `until` has passed. A charger on the Easee driver gets
-  its writes from the app instead.
+  The receiver drops a command whose `until` has passed.
 
 ## Heatit Z-TRM3 through Z-Wave JS UI
 

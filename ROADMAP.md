@@ -18,7 +18,6 @@ energybrain as a bridge on MQTT. See [energybrain-config](crates/config/README.m
 | Heat pump: a readable state | A unit that reports its setpoint or power (its own Wi-Fi, or Modbus through a bridge) could map them as properties, confirming commands instead of repeating them |
 | Water heater | A `water_heater` kind: on/off, deferrable, with a daily energy need |
 | A floor on a plain relay | A new kind, rather than a driver that changes what `floor` means |
-| Easee driver removal | [easee-mqtt](https://github.com/bendiksolheim/easee-mqtt) publishes the topics of a mapped charger. Once it is checked against the Easee driver in observe mode, the driver goes. |
 | Command results | A bridge's result for a charger limit (easee-mqtt publishes one on `<base>/limit/result`), logged, and awaited (up to a timeout) for the release at shutdown |
 | Interleaved steps | E.g. car to 6 A → bathroom → pause the car, as steps with their own priorities. Today a device goes all the way down before the next one. |
 | EV departure target | "Full by 07:00", which limits how much the charger may be shed |
@@ -48,4 +47,4 @@ Floor and heat pump setpoints come from policies combined by the arbiter
 - The capacity basis is hourly; this isn't confirmed with Tensio.
 - Whether the I-Pace resumes after a pause, which is why `pause_allowed` stays off.
 - How the Easee's dynamic current reads once the user clears a temporary limit
-  ([energybrain-easee](crates/easee/README.md)).
+  ([easee-mqtt](https://github.com/bendiksolheim/easee-mqtt)).

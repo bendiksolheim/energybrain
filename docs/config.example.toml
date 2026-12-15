@@ -115,12 +115,9 @@ restore_stagger_minutes = 2
 #             Without it the device is only in the device list.
 #   position  Optional, needs room: [x, y] in metres on that room's storey, where the device's
 #             icon goes instead of the room's centre.
-# Settings of the kind sit on the device itself. How energybrain reaches the device sits in
-# sub-tables:
-#   - every kind's properties are mapped to MQTT topics, one sub-table per property, e.g.
-#     [device.power] (the keys are below; a charger's are with its kind);
-#   - a charger may instead be reached through the Easee driver, in [device.easee].
-# A property or driver that does not fit the kind, or a key in the wrong place, is rejected at
+# Settings of the kind sit on the device itself. Its properties are mapped to MQTT topics, one
+# sub-table per property, e.g. [device.power] (the keys are below; a charger's are with its
+# kind). A property that does not fit the kind, or a key in the wrong place, is rejected at
 # startup.
 #
 # A property's table maps it to topics:
@@ -360,7 +357,8 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 # min_current = 6
 # max_current = 32
 # Whether the guard may pause charging (0 A). Off until the car has been seen to resume
-# reliably after a pause (crates/easee/README.md); until then min_current is the floor.
+# reliably after a pause (an unverified assumption, ROADMAP.md); until then min_current is the
+# floor.
 # pause_allowed = false
 # Whether the guard may limit the charger at all (HomeKit can switch it at runtime).
 # shed_allowed = true
@@ -374,8 +372,7 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 # A pause lasts at least this long, and at most this many pauses happen per hour.
 # min_pause_minutes = 15
 # max_pauses_per_hour = 2
-# With no reading for this long the charger is left alone and only floors are shed. With the
-# Easee driver, must be longer than its poll_interval_secs.
+# With no reading for this long the charger is left alone and only floors are shed.
 # stale_after_secs = 180
 # How long the app's temporary limit keeps energybrain away from the charger.
 # override_minutes = 120
@@ -413,18 +410,6 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 # get = "easee/car/availability"
 # online = "online"
 # offline = "offline"
-# Or, instead of the three tables above, the Easee driver (Easee's cloud API, at most one
-# charger):
-## [device.easee]
-# The charger's serial number (the `id` Easee's GET /api/chargers lists).
-## serial = "EH000000"
-# Easee account. Prefer the environment variables ENERGYBRAIN_EASEE_USERNAME and
-# ENERGYBRAIN_EASEE_PASSWORD, which win over these keys, so the file holds no secrets.
-## username = "<easee user>"
-## password = "<easee password>"
-## api_url = "https://api.easee.com"
-# How often the charger is polled. Easee allows 100 reads per 5 minutes; at least 10.
-## poll_interval_secs = 30
 
 # The "monitor" kind: a load that is only measured (a sauna or a water heater on a metering
 # plug or its own meter). It is never written and never shed, but its power and hourly

@@ -33,7 +33,7 @@ fn same(a: Ampere, b: Ampere) -> bool {
 }
 
 /// What the charger is doing, in the kind's own terms: each product's states are mapped onto
-/// these (in the config for a mapped charger, in the driver for Easee).
+/// these in the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChargerState {

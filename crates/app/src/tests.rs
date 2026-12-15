@@ -3,7 +3,6 @@
 
 use std::net::TcpListener as StdListener;
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use energybrain_core::clock::SimClock;
@@ -117,7 +116,6 @@ async fn runtime(cfg: Config, store: Box<dyn Store>, events: EventQuery) -> (Run
         listener,
         tick: Duration::from_millis(50),
         retry_delay: Duration::from_millis(50),
-        charger: None,
         site_root: "target/site".into(),
         house: None,
     };
@@ -217,23 +215,6 @@ impl World {
         })
         .await
         .unwrap_or_else(|_| panic!("never saw {topic} = {payload}"));
-    }
-
-    /// Waits until every pair has been seen, in any order. Use it for retained state: if
-    /// this client subscribes after energybrain published it, the broker delivers the
-    /// retained topics in no particular order, and a chain of `expect`s would skip some.
-    async fn expect_all(&mut self, wanted: &[(&str, &str)]) {
-        let mut missing = wanted.to_vec();
-        timeout(Duration::from_secs(10), async {
-            while let Some((t, p)) = self.seen.recv().await {
-                missing.retain(|&(topic, payload)| (topic, payload) != (t.as_str(), p.as_str()));
-                if missing.is_empty() {
-                    return;
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("never saw {missing:?}"));
     }
 }
 
@@ -667,144 +648,6 @@ fn web_manifest_names_existing_icons_of_the_right_size() {
     assert_eq!(png_size("apple-touch-icon.png"), "180x180");
 }
 
-/// A minimal Easee cloud: a car charging at 15 A, recording every command it gets.
-async fn fake_easee() -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
-    use axum::Json;
-    use axum::routing::{get, post};
-    use serde_json::{Value, json};
-
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let recorded = commands.clone();
-    let app = axum::Router::new()
-        .route(
-            "/api/accounts/login",
-            post(|| async {
-                Json(json!({"accessToken": "a", "expiresIn": 3600, "refreshToken": "r"}))
-            }),
-        )
-        .route(
-            "/state/{serial}/observations",
-            get(|| async {
-                Json(json!({"observations": [
-                    {"id": 109, "value": 3},
-                    {"id": 120, "value": 3.45},
-                    {"id": 47, "value": 16},
-                    {"id": 114, "value": 15},
-                ]}))
-            }),
-        )
-        .route(
-            "/api/chargers/{serial}/commands/set_dynamic_charger_current",
-            post(move |Json(body): Json<Value>| async move {
-                recorded.lock().unwrap().push(body);
-                Json(json!({"status": 0}))
-            }),
-        );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (url, commands)
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_charger_is_limited_through_easee_and_released_from_homekit() {
-    let mqtt_port = broker();
-    let (easee_url, commands) = fake_easee().await;
-    let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("eb.db");
-    let mut cfg = config(mqtt_port, &db);
-    // The same configuration with an [ev] section pointing at the fake.
-    let ev = energybrain_config::parse(
-        &format!(
-            "{}\n[[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\n[device.easee]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\napi_url = \"{easee_url}\"\n",
-            std::fs::read_to_string(env!("CARGO_MANIFEST_DIR").to_owned() + "/../../docs/config.example.toml").unwrap()
-        ),
-        &|_| None,
-    )
-    .unwrap();
-    // The charger alone: the example's other devices are not on this broker.
-    cfg.engine.devices = ev
-        .engine
-        .devices
-        .iter()
-        .filter(|d| d.as_charger().is_some())
-        .cloned()
-        .collect();
-    cfg.topics.sheddable = vec![energybrain_core::ids::DeviceId::new("car").unwrap()];
-    let link = energybrain_easee::Link::with_timing(
-        ev.easee.unwrap(),
-        energybrain_easee::Timing {
-            poll_interval: Duration::from_millis(100),
-            backoff_min: Duration::from_millis(100),
-            backoff_max: Duration::from_millis(100),
-        },
-    )
-    .unwrap();
-    let store = Box::new(SqliteStore::open(&db).unwrap());
-    let (mut rt, _) = runtime(cfg, store, sqlite_events(db.clone())).await;
-    rt.charger = Some(link);
-    let (stop, stopped) = oneshot::channel::<()>();
-    let service = tokio::spawn(run(rt, async {
-        let _ = stopped.await;
-    }));
-
-    let mut world = World::connect(mqtt_port).await;
-    world
-        .expect_all(&[
-            ("energybrain/mode", "observe"),
-            ("energybrain/device/car/shed_allowed", "1"),
-        ])
-        .await;
-    // 6.4 kW from the meter with the car at 15 A: observe mode limits the charger on paper.
-    world.send("tibber", fixture("kaifa_ma304h3e_list1")).await;
-    world.expect("energybrain/device/car/shed", "1").await;
-    assert!(
-        commands.lock().unwrap().is_empty(),
-        "observe writes nothing"
-    );
-    // Active: the limit goes to Easee for real.
-    world.send("energybrain/mode/set", "active").await;
-    world.expect("energybrain/mode", "active").await;
-    timeout(Duration::from_secs(10), async {
-        while commands.lock().unwrap().is_empty() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(
-        commands.lock().unwrap()[0],
-        serde_json::json!({"amps": 6, "minutes": 10})
-    );
-
-    // Switching limiting off in HomeKit releases it; stopping then writes nothing more.
-    world
-        .send("energybrain/device/car/shed_allowed/set", "0")
-        .await;
-    world
-        .expect("energybrain/device/car/shed_allowed", "0")
-        .await;
-    stop.send(()).unwrap();
-    timeout(Duration::from_secs(15), service)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    let sent = commands.lock().unwrap().clone();
-    assert_eq!(
-        sent.last(),
-        Some(&serde_json::json!({"amps": 32, "minutes": 1})),
-        "{sent:?}"
-    );
-    let state = SqliteStore::open(&db)
-        .unwrap()
-        .load(ts("2026-11-01T00:00:00Z"))
-        .unwrap();
-    let car = &state.devices[&energybrain_core::ids::DeviceId::new("car").unwrap()];
-    assert_eq!(car.shed_allowed, Some(false));
-    assert_eq!(car.charger_write, None);
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mapped_charger_is_read_and_limited_over_mqtt() {
     let mqtt_port = broker();
@@ -885,6 +728,19 @@ offline = "offline"
         .unwrap()
         .unwrap()
         .unwrap();
+}
+
+#[test]
+fn an_observed_charger_limit_is_only_logged() {
+    // Observe mode's charger limit has no effect beyond the log line.
+    log(&Output::WouldWriteCharger {
+        device: DeviceId::new("car").unwrap(),
+        write: energybrain_core::charger::ChargerWrite {
+            current: energybrain_core::units::Ampere::new(6.0),
+            until: ts(NOW),
+        },
+        reason: "over the limit".to_owned(),
+    });
 }
 
 #[test]

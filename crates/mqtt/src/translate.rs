@@ -258,7 +258,7 @@ impl Translator {
             Output::WriteHeatPump {
                 device, setpoint, ..
             } => write(self.commands.get(device), *setpoint),
-            // A charger on the Easee driver has no limit topic: the app sends its writes.
+            // Every configured charger has a limit topic; an unknown device has none.
             Output::WriteCharger { device, write, .. } => self
                 .limits
                 .get(device)
@@ -1211,7 +1211,7 @@ pub(crate) mod tests {
                 retain: false,
             }]
         );
-        // A charger without a limit topic (on the Easee driver) gets nothing here.
+        // A device that isn't a configured charger gets nothing.
         assert_eq!(t.encode(&write(DeviceId::new("van").unwrap())), []);
         assert_eq!(
             t.encode(&Output::WouldWriteCharger {

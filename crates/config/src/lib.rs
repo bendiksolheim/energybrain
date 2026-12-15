@@ -1,11 +1,9 @@
 //! TOML configuration → validated, typed configuration.
 //!
 //! Devices are one `[[device]]` list: each has a `kind` (what it is: its keys sit on the
-//! device). A floor's, a heat pump's and a monitor's properties are mapped to MQTT topics,
-//! each in a sub-table named after the property ([`mapping`]); a charger is reached through a
-//! driver, whose keys sit in a sub-table named after it (`[device.easee]`). Unknown keys, a
-//! property or driver that doesn't fit the kind and a misplaced key are parse errors naming
-//! the key.
+//! device). Its properties are mapped to MQTT topics, each in a sub-table named after the
+//! property ([`mapping`]). Unknown keys, a property that doesn't fit the kind and a misplaced
+//! key are parse errors naming the key.
 //!
 //! Parsing is pure ([`parse`]); [`load`] adds reading the file. Environment variables are
 //! passed in as a lookup function so tests stay hermetic. Every validation error names the
@@ -45,10 +43,6 @@ use mapping::{RawAvailability, RawChargerReading, RawGet, RawGetSet, RawRemote, 
 pub const ENV_MQTT_USERNAME: &str = "ENERGYBRAIN_MQTT_USERNAME";
 /// Environment variable overriding `mqtt.password`.
 pub const ENV_MQTT_PASSWORD: &str = "ENERGYBRAIN_MQTT_PASSWORD";
-/// Environment variable overriding the `easee` driver's `username` (the Easee account).
-pub const ENV_EASEE_USERNAME: &str = "ENERGYBRAIN_EASEE_USERNAME";
-/// Environment variable overriding the `easee` driver's `password`.
-pub const ENV_EASEE_PASSWORD: &str = "ENERGYBRAIN_EASEE_PASSWORD";
 
 /// Why the configuration was rejected.
 #[derive(Debug, thiserror::Error)]
@@ -112,37 +106,6 @@ impl fmt::Debug for MqttConfig {
     }
 }
 
-/// How to reach the EV charger through Easee's cloud API.
-#[derive(Clone, PartialEq, Eq)]
-pub struct EaseeConfig {
-    /// The charger's device id.
-    pub device: DeviceId,
-    /// The charger's serial number (Easee's charger id).
-    pub serial: String,
-    /// Easee account user name (phone number or e-mail).
-    pub username: String,
-    /// Easee account password.
-    pub password: String,
-    /// API base URL, without a trailing slash.
-    pub api_url: String,
-    /// How often the charger is polled.
-    pub poll_interval: SignedDuration,
-}
-
-impl fmt::Debug for EaseeConfig {
-    /// Never prints the password.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EaseeConfig")
-            .field("device", &self.device)
-            .field("serial", &self.serial)
-            .field("username", &self.username)
-            .field("password", &"<redacted>")
-            .field("api_url", &self.api_url)
-            .field("poll_interval", &self.poll_interval)
-            .finish()
-    }
-}
-
 /// MQTT topics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicConfig {
@@ -156,7 +119,7 @@ pub struct TopicConfig {
     pub setpoints: Vec<(DeviceId, Set)>,
     /// Where each heat pump's command is written, in configuration order.
     pub commands: Vec<(DeviceId, Set)>,
-    /// Every charger mapped to MQTT (not on the Easee driver), in configuration order.
+    /// Every charger, in configuration order.
     pub chargers: Vec<ChargerTopics>,
     /// Every device that can be shed, in configuration order: each gets
     /// `<prefix>/device/<id>/shed` and `<prefix>/device/<id>/shed_allowed` (+ `/set`).
@@ -180,9 +143,6 @@ pub struct Config {
     pub sample_retention: SignedDuration,
     /// Everything the engine needs.
     pub engine: EngineConfig,
-    /// The Easee charger's API settings, if a charger uses the Easee driver (its `ev_charger` device in
-    /// `engine.devices` holds the guard's side).
-    pub easee: Option<EaseeConfig>,
     /// Where devices are drawn on the house plan (their `room`/`position` keys), in
     /// configuration order. Presentation only: the engine never sees it.
     pub placements: Vec<Placement>,
@@ -382,22 +342,9 @@ struct RawCharger {
     settle_secs: u32,
     #[serde(default = "default_charging_threshold")]
     charging_threshold_kw: f64,
-    reading: Option<RawChargerReading>,
-    limit: Option<RawSet>,
+    reading: RawChargerReading,
+    limit: RawSet,
     availability: Option<RawAvailability>,
-    easee: Option<RawEasee>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawEasee {
-    serial: String,
-    username: Option<String>,
-    password: Option<String>,
-    #[serde(default = "default_api_url")]
-    api_url: String,
-    #[serde(default = "default_poll_interval")]
-    poll_interval_secs: u32,
 }
 
 fn yes() -> bool {
@@ -454,9 +401,6 @@ fn default_repeat_after() -> u32 {
 fn default_resend() -> u32 {
     10
 }
-fn default_api_url() -> String {
-    "https://api.easee.com".to_owned()
-}
 fn default_phases() -> u8 {
     1
 }
@@ -465,9 +409,6 @@ fn default_min_current() -> u8 {
 }
 fn default_max_current() -> u8 {
     32
-}
-fn default_poll_interval() -> u32 {
-    30
 }
 fn default_ttl() -> u32 {
     10
@@ -686,9 +627,8 @@ impl Raw {
             setpoints,
             commands,
             chargers,
-            easee,
             placements,
-        } = validate_devices(self.devices, env)?;
+        } = validate_devices(self.devices)?;
 
         Ok(Config {
             topics: TopicConfig {
@@ -718,7 +658,6 @@ impl Raw {
                 guard,
                 devices,
             },
-            easee,
             placements,
         })
     }
@@ -731,7 +670,6 @@ struct DeviceList {
     setpoints: Vec<(DeviceId, Set)>,
     commands: Vec<(DeviceId, Set)>,
     chargers: Vec<ChargerTopics>,
-    easee: Option<EaseeConfig>,
     placements: Vec<Placement>,
 }
 
@@ -777,17 +715,13 @@ fn placement(
     }))
 }
 
-fn validate_devices(
-    raw: Vec<RawDevice>,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<DeviceList, ConfigError> {
+fn validate_devices(raw: Vec<RawDevice>) -> Result<DeviceList, ConfigError> {
     let mut ids = BTreeSet::new();
     let mut devices = Vec::new();
     let mut reads = Vec::new();
     let mut setpoints = Vec::new();
     let mut commands = Vec::new();
     let mut chargers = Vec::new();
-    let mut easee: Option<EaseeConfig> = None;
     let mut placements = Vec::new();
     for (i, mut raw) in raw.into_iter().enumerate() {
         let key = |k: &str| format!("device[{i}].{k}");
@@ -806,17 +740,8 @@ fn validate_devices(
                 DeviceConfig::HeatPump(cfg)
             }
             RawDevice::EvCharger(c) => {
-                let (link, cfg) = c.validate(&key, env)?;
-                match link {
-                    ChargerLink::Mapped(topics) => chargers.push(*topics),
-                    ChargerLink::Easee(_) if easee.is_some() => {
-                        return Err(invalid(
-                            key("easee"),
-                            "only one charger can use the Easee driver",
-                        ));
-                    }
-                    ChargerLink::Easee(api) => easee = Some(api),
-                }
+                let (topics, cfg) = c.validate(&key)?;
+                chargers.push(topics);
                 DeviceConfig::Charger(cfg)
             }
             RawDevice::Monitor(m) => {
@@ -841,7 +766,6 @@ fn validate_devices(
         setpoints,
         commands,
         chargers,
-        easee,
         placements,
     })
 }
@@ -1012,111 +936,35 @@ impl RawMonitor {
     }
 }
 
-/// How a charger is reached.
-enum ChargerLink {
-    /// Mapped MQTT topics.
-    Mapped(Box<ChargerTopics>),
-    /// The Easee driver.
-    Easee(EaseeConfig),
-}
-
 impl RawCharger {
     fn validate(
-        mut self,
-        key: &dyn Fn(&str) -> String,
-        env: &dyn Fn(&str) -> Option<String>,
-    ) -> Result<(ChargerLink, ChargerConfig), ConfigError> {
-        let id = device_id(key, &self.id)?;
-        if self.stale_after_secs == 0 {
-            return Err(invalid(key("stale_after_secs"), "must be at least 1"));
-        }
-        let link = match (
-            self.easee.take(),
-            self.reading.take(),
-            self.limit.take(),
-            self.availability.take(),
-        ) {
-            (Some(e), None, None, None) => ChargerLink::Easee(self.easee(e, &id, key, env)?),
-            (Some(_), ..) => {
-                return Err(invalid(
-                    key("easee"),
-                    "either easee or reading, limit and availability, not both",
-                ));
-            }
-            (None, Some(reading), Some(limit), availability) => {
-                let sub = |p: &'static str| move |k: &str| key(&format!("{p}.{k}"));
-                ChargerLink::Mapped(Box::new(ChargerTopics {
-                    device: id.clone(),
-                    reading: reading.validate(&sub("reading"))?,
-                    limit: limit.validate_limit(&sub("limit"))?,
-                    availability: availability
-                        .map(|a| a.validate(&sub("availability")))
-                        .transpose()?,
-                }))
-            }
-            (None, None, ..) => {
-                return Err(invalid(key("reading"), "required (or easee)"));
-            }
-            (None, Some(_), None, _) => {
-                return Err(invalid(key("limit"), "required with reading"));
-            }
-        };
-        let charger = self.charger(id, key)?;
-        Ok((link, charger))
-    }
-
-    /// The Easee driver's settings.
-    fn easee(
-        &self,
-        e: RawEasee,
-        id: &DeviceId,
-        key: &dyn Fn(&str) -> String,
-        env: &dyn Fn(&str) -> Option<String>,
-    ) -> Result<EaseeConfig, ConfigError> {
-        let driver = |k: &str| key(&format!("easee.{k}"));
-        if e.serial.is_empty() {
-            return Err(invalid(driver("serial"), "must not be empty"));
-        }
-        let credential = |var: &str, own: Option<String>, k: &str| {
-            // An empty variable (compose's `${VAR:-}` when unset) counts as unset.
-            env(var)
-                .filter(|v| !v.is_empty())
-                .or(own)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| invalid(driver(k), format!("required (or set {var})")))
-        };
-        let username = credential(ENV_EASEE_USERNAME, e.username, "username")?;
-        let password = credential(ENV_EASEE_PASSWORD, e.password, "password")?;
-        let api_url = e.api_url.trim_end_matches('/').to_owned();
-        if !(api_url.starts_with("https://") || api_url.starts_with("http://")) {
-            return Err(invalid(driver("api_url"), "must be an http(s) URL"));
-        }
-        // Easee allows 100 observation reads per 5 minutes.
-        if e.poll_interval_secs < 10 {
-            return Err(invalid(driver("poll_interval_secs"), "must be at least 10"));
-        }
-        if self.stale_after_secs <= e.poll_interval_secs {
-            return Err(invalid(
-                key("stale_after_secs"),
-                "must be longer than easee.poll_interval_secs",
-            ));
-        }
-        Ok(EaseeConfig {
-            device: id.clone(),
-            serial: e.serial,
-            username,
-            password,
-            api_url,
-            poll_interval: secs(e.poll_interval_secs),
-        })
-    }
-
-    /// The charger's own settings, whatever reaches it.
-    fn charger(
         self,
+        key: &dyn Fn(&str) -> String,
+    ) -> Result<(ChargerTopics, ChargerConfig), ConfigError> {
+        let id = device_id(key, &self.id)?;
+        let charger = self.charger(id.clone(), key)?;
+        let sub = |p: &'static str| move |k: &str| key(&format!("{p}.{k}"));
+        let topics = ChargerTopics {
+            device: id,
+            reading: self.reading.validate(&sub("reading"))?,
+            limit: self.limit.validate_limit(&sub("limit"))?,
+            availability: self
+                .availability
+                .map(|a| a.validate(&sub("availability")))
+                .transpose()?,
+        };
+        Ok((topics, charger))
+    }
+
+    /// The charger's own settings.
+    fn charger(
+        &self,
         id: DeviceId,
         key: &dyn Fn(&str) -> String,
     ) -> Result<ChargerConfig, ConfigError> {
+        if self.stale_after_secs == 0 {
+            return Err(invalid(key("stale_after_secs"), "must be at least 1"));
+        }
         if !(1..=3).contains(&self.phases) {
             return Err(invalid(key("phases"), "must be 1, 2 or 3"));
         }
@@ -1136,7 +984,7 @@ impl RawCharger {
             return Err(invalid(key("max_raise_step"), "must be at least 1"));
         }
         Ok(ChargerConfig {
-            name: self.name.unwrap_or_else(|| self.id.clone()),
+            name: self.name.clone().unwrap_or_else(|| self.id.clone()),
             id,
             priority: self.priority,
             voltage: Volt::new(230.0 * f64::from(self.phases)),
@@ -1289,14 +1137,6 @@ mod tests {
         uncomment(&EXAMPLE[start..])
     }
 
-    /// The example's charger block on the Easee driver instead of mapped topics, uncommented.
-    fn example_easee_charger() -> String {
-        let block = &EXAMPLE[EXAMPLE.find("# [[device]]").unwrap()..];
-        let (head, rest) = block.split_at(block.find("# [device.reading]").unwrap());
-        let rest = &rest[rest.find("# Or, instead").unwrap()..];
-        uncomment(&format!("{head}{}", rest.replace("\n## ", "\n# ")))
-    }
-
     /// Commented-out keys and tables as live ones; other comments stay.
     fn uncomment(text: &str) -> String {
         text.lines()
@@ -1321,14 +1161,6 @@ mod tests {
     }
 
     const LIMIT: &str = "[device.limit]\nset = \"ev/car/set\"\ntemplate = \"{value} {until}\"";
-
-    /// The example with a minimal Easee charger plus `extra` keys on the device and `driver`
-    /// keys in its `easee` table.
-    fn with_charger(extra: &str, driver: &str) -> String {
-        format!(
-            "{EXAMPLE}\n[[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\n{extra}\n[device.easee]\nserial = \"EH123456\"\nusername = \"u\"\npassword = \"p\"\n{driver}\n"
-        )
-    }
 
     #[test]
     fn the_example_is_valid_and_describes_the_house() {
@@ -1411,7 +1243,6 @@ mod tests {
         );
         assert_eq!(c.topics.setpoints.len(), 6);
         assert_eq!(charger(e), None);
-        assert_eq!(c.easee, None);
         assert_eq!(c.topics.sheddable.len(), 7);
     }
 
@@ -1633,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn devices_must_fit_their_kind_and_driver() {
+    fn devices_must_fit_their_kind() {
         let cases = [
             // An unknown kind, or none.
             (
@@ -1647,7 +1478,7 @@ mod tests {
             // The old sections are gone.
             ("[[zone]]\nid = \"z\"".to_owned(), "unknown field `zone`"),
             ("[ev]\nserial = \"x\"".to_owned(), "unknown field `ev`"),
-            // A key of another kind, or a driver key on the device.
+            // A key of another kind, or an old driver key on the device.
             (
                 FLOOR.replace("priority = 1", "priority = 1\nphases = 1"),
                 "unknown field `phases`",
@@ -1656,10 +1487,10 @@ mod tests {
                 FLOOR.replace("priority = 1", "priority = 1\nsetpoint_topic = \"s\""),
                 "unknown field `setpoint_topic`",
             ),
-            // A driver or property that doesn't fit the kind, or no setpoint.
+            // A property that doesn't fit the kind, an old driver table, or no setpoint.
             (
-                FLOOR.replace("[device.setpoint]", "[device.easee]"),
-                "unknown field `easee`",
+                FLOOR.replace("[device.setpoint]", "[device.reading]"),
+                "unknown field `reading`",
             ),
             (
                 FLOOR.replace("[device.setpoint]", "[device.zwave_thermostat]"),
@@ -1908,52 +1739,15 @@ mod tests {
     }
 
     #[test]
-    fn the_charger_is_optional_and_documented_with_defaults() {
-        // Uncommenting the example's block (with credentials from the environment) gives
-        // exactly the defaults.
-        let text = format!("{EXAMPLE}{}", example_easee_charger());
-        let env = |k: &str| match k {
-            ENV_EASEE_USERNAME => Some("me@example.com".to_owned()),
-            ENV_EASEE_PASSWORD => Some("s3cret".to_owned()),
-            _ => None,
-        };
-        let c = parse(&text, &env).unwrap();
-        // Empty variables don't hide the file's values.
-        let empty = |_: &str| Some(String::new());
-        assert_eq!(
-            parse(&with_charger("", ""), &empty)
-                .unwrap()
-                .easee
-                .unwrap()
-                .username,
-            "u"
-        );
-        let easee = c.easee.unwrap();
-        assert_eq!(easee.device, DeviceId::new("car").unwrap());
-        assert_eq!(easee.serial, "EH000000");
-        assert_eq!(easee.username, "me@example.com");
-        assert_eq!(easee.password, "s3cret");
-        assert_eq!(easee.api_url, "https://api.easee.com");
-        assert_eq!(easee.poll_interval, SignedDuration::from_secs(30));
+    fn the_example_maps_a_charger_to_topics() {
+        use energybrain_core::charger::ChargerState::{Charging, Connected, NoCar, Offline};
+        // Uncommenting the example's block gives exactly the defaults.
+        let c = ok(&format!("{EXAMPLE}{}", example_charger()));
         assert_eq!(charger(&c.engine), Some(&ChargerConfig::default()));
         assert_eq!(
             c.topics.sheddable.last(),
             Some(&DeviceId::new("car").unwrap())
         );
-        assert!(!format!("{easee:?}").contains("s3cret"));
-        // The name defaults to the id.
-        assert_eq!(
-            charger(&ok(&with_charger("", "")).engine).unwrap().name,
-            "car"
-        );
-    }
-
-    #[test]
-    fn the_example_maps_a_charger_to_topics() {
-        use energybrain_core::charger::ChargerState::{Charging, Connected, NoCar, Offline};
-        let c = ok(&format!("{EXAMPLE}{}", example_charger()));
-        assert_eq!(c.easee, None);
-        assert_eq!(charger(&c.engine), Some(&ChargerConfig::default()));
         assert_eq!(c.topics.chargers.len(), 1);
         let topics = &c.topics.chargers[0];
         let p = |s: &str| JsonPath::parse(s).unwrap();
@@ -2009,24 +1803,18 @@ mod tests {
         );
         assert_eq!(r.limit.unit, Unit::A);
         assert_eq!(c.topics.chargers[0].availability, None);
+        // The name defaults to the id.
+        assert_eq!(charger(&c.engine).unwrap().name, "car");
     }
 
     #[test]
     fn a_mapped_charger_is_validated() {
         let bare =
             format!("{EXAMPLE}\n[[device]]\nid = \"car\"\nkind = \"ev_charger\"\npriority = 0\n");
-        assert_eq!(err(&bare), "device[7].reading: required (or easee)");
-        assert_eq!(
-            err(&format!("{bare}{LIMIT}")),
-            "device[7].reading: required (or easee)"
-        );
+        assert!(err(&bare).contains("missing field `reading`"));
+        assert!(err(&format!("{bare}{LIMIT}")).contains("missing field `reading`"));
+        assert!(err(&with_mapped("", "")).contains("missing field `limit`"));
         let cases = [
-            ("", "", "device[7].limit: required with reading"),
-            (
-                "",
-                "[device.easee]\nserial = \"x\"",
-                "device[7].easee: either easee or reading, limit and availability, not both",
-            ),
             (
                 "stale_after_secs = 0",
                 LIMIT,
@@ -2159,11 +1947,10 @@ mod tests {
 
     #[test]
     fn charger_settings_are_converted() {
-        let c = ok(&with_charger(
+        let c = ok(&with_mapped(
             "phases = 3\npause_allowed = true\nshed_allowed = false\nttl_minutes = 4\nmax_raise_step = 2",
-            "api_url = \"http://127.0.0.1:9000/\"",
+            LIMIT,
         ));
-        assert_eq!(c.easee.unwrap().api_url, "http://127.0.0.1:9000");
         let ch = charger(&c.engine).unwrap();
         assert_eq!(ch.voltage, Volt::new(690.0));
         assert!(ch.pause_allowed);
@@ -2587,22 +2374,10 @@ mod tests {
 
     #[test]
     fn ids_are_one_namespace_and_chargers_can_be_many() {
-        let text = with_charger("", "").replace("id = \"car\"", "id = \"hallway\"");
+        let text = with_mapped("", LIMIT).replace("id = \"car\"", "id = \"hallway\"");
         assert_eq!(err(&text), "device[7].id: duplicate id \"hallway\"");
-        let two = format!(
-            "{}{}",
-            with_charger("", ""),
-            with_charger("", "")[EXAMPLE.len()..].replace("\"car\"", "\"van\"")
-        );
-        assert_eq!(
-            err(&two),
-            "device[8].easee: only one charger can use the Easee driver"
-        );
-        // Mapped chargers can be many, next to one on Easee.
         let van = with_mapped("", LIMIT)[EXAMPLE.len()..].replace("\"car\"", "\"van\"");
-        let truck = with_charger("", "")[EXAMPLE.len()..].replace("\"car\"", "\"truck\"");
-        let three = format!("{}{van}{truck}", with_mapped("", LIMIT));
-        let c = ok(&three);
+        let c = ok(&format!("{}{van}", with_mapped("", LIMIT)));
         let ids: Vec<_> = c
             .topics
             .chargers
@@ -2610,13 +2385,12 @@ mod tests {
             .map(|t| t.device.as_str())
             .collect();
         assert_eq!(ids, ["car", "van"]);
-        assert_eq!(c.only_charger(), None, "three chargers");
-        assert_eq!(c.easee.unwrap().device.as_str(), "truck");
+        assert_eq!(c.only_charger(), None, "two chargers");
         let one = ok(&with_mapped("", LIMIT));
         assert_eq!(one.only_charger().map(DeviceId::as_str), Some("car"));
         assert_eq!(ok(EXAMPLE).only_charger(), None, "no charger");
         assert!(
-            err(&with_charger("", "").replace("id = \"car\"", "id = \"Car\""))
+            err(&with_mapped("", LIMIT).replace("id = \"car\"", "id = \"Car\""))
                 .starts_with("device[7].id: device id")
         );
     }
@@ -2629,7 +2403,6 @@ mod tests {
             ("min_current = 5", "device[7].min_current: "),
             ("max_current = 6", "device[7].max_current: "),
             ("max_current = 41", "device[7].max_current: "),
-            ("stale_after_secs = 30", "device[7].stale_after_secs: "),
             ("ttl_minutes = 1", "device[7].ttl_minutes: "),
             ("max_raise_step = 0", "device[7].max_raise_step: "),
             (
@@ -2638,37 +2411,7 @@ mod tests {
             ),
         ];
         for (line, expected) in device {
-            let e = err(&with_charger(line, ""));
-            assert!(e.starts_with(expected), "{line}: got {e:?}");
-        }
-        let driver = [
-            ("serial = \"\"", "device[7].easee.serial: must not be empty"),
-            (
-                "username = \"\"",
-                "device[7].easee.username: required (or set ENERGYBRAIN_EASEE_USERNAME)",
-            ),
-            (
-                "password = \"\"",
-                "device[7].easee.password: required (or set ENERGYBRAIN_EASEE_PASSWORD)",
-            ),
-            ("api_url = \"ftp://x\"", "device[7].easee.api_url: "),
-            (
-                "poll_interval_secs = 9",
-                "device[7].easee.poll_interval_secs: ",
-            ),
-        ];
-        for (line, expected) in driver {
-            let key = line.split(" = ").next().unwrap();
-            let base = with_charger("", "");
-            let text = match base.find(&format!("\n{key} = ")) {
-                Some(at) if at > EXAMPLE.len() => {
-                    let start = at + 1;
-                    let end = start + base[start..].find('\n').unwrap();
-                    format!("{}{line}{}", &base[..start], &base[end..])
-                }
-                _ => format!("{base}{line}\n"),
-            };
-            let e = err(&text);
+            let e = err(&with_mapped(line, LIMIT));
             assert!(e.starts_with(expected), "{line}: got {e:?}");
         }
     }
