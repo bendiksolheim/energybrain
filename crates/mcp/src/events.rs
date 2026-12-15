@@ -33,9 +33,9 @@ pub struct Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// A floor shed, or the charger limited or paused.
+    /// A heater shed, or the charger limited or paused.
     Shed,
-    /// A floor or the charger given back.
+    /// A heater or the charger given back.
     Release,
     /// The user's own setpoint or charger limit (the guard leaves the device alone), and its
     /// end.
@@ -129,7 +129,7 @@ pub fn table(
     );
     let _ = writeln!(
         out,
-        "# kind: shed (a floor shed, or the charger limited or paused), release, override \
+        "# kind: shed (a heater shed, or the charger limited or paused), release, override \
          (the user's own setpoint or charger limit, and its end), limit (shedding could not \
          keep the hour within its limit), mode."
     );

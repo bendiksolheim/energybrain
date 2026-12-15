@@ -4,7 +4,7 @@
 use energybrain_core::charger::{ChargerState, ChargerTarget};
 use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::io::{DeviceDetail, DeviceStatus, HeatPumpStatus, Status};
+use energybrain_core::io::{DeviceDetail, DeviceStatus, HeaterStatus, Status};
 use energybrain_core::tariff::Tier;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
 use jiff::tz::TimeZone;
@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use crate::dashboard::{Callout, Headline, MonthCard, callouts, headline, month_card};
 use crate::fmt::{LocalClock, num, qty};
 
-/// A device counts as drawing above this (as the engine's floor power learning does).
+/// A device counts as drawing above this (as the engine's heater power learning does).
 const HEATING: f64 = 0.05;
 
-/// Whether a device drawing `kw` counts as drawing (a floor: heating).
+/// Whether a device drawing `kw` counts as drawing (a heater: heating).
 pub(crate) fn heating(kw: f64) -> bool {
     kw > HEATING
 }
@@ -97,16 +97,17 @@ pub struct DeviceChip {
     pub id: String,
     /// Display name.
     pub name: String,
-    /// Its kind, as in the configuration (`floor`, `ev_charger`, `monitor`).
+    /// Its kind, as in the configuration (`heater`, `ev_charger`, `monitor`).
     pub kind: String,
     /// State.
     pub state: DeviceState,
     /// The state in words for its kind ("heating", "limit 10 A", "running", …).
     pub label: String,
-    /// A floor's thermostat setpoint, or the current a charger offers the car ("16 A").
+    /// A heater's setpoint (what it reports, else our last command, else its base), or the
+    /// current a charger offers the car ("16 A").
     pub setpoint: Option<String>,
-    /// Small text under `setpoint`: a floor's own setpoint when it differs from the
-    /// thermostat's ("base 26.5 °C"), or "offered" for a charger.
+    /// Small text under `setpoint`: a heater's base when it differs from that setpoint
+    /// ("base 26.5 °C"), or "offered" for a charger.
     pub base: Option<String>,
     /// Its power ("(est.)" when estimated).
     pub power: String,
@@ -255,42 +256,34 @@ fn charger_state(s: ChargerState) -> &'static str {
     }
 }
 
-/// A heat pump's chip parts. Nothing reports whether it runs: heating is what it is set to
-/// do, and its setpoint is our last command (or its base).
-fn heat_pump_chip(
-    h: &HeatPumpStatus,
-) -> (
-    &'static str,
-    DeviceState,
-    String,
-    Option<String>,
-    Option<String>,
-) {
+/// A heater's chip parts. An unmetered heater has no power to say whether it runs: it counts
+/// as heating whenever its base is known, and as off while not.
+fn heater_chip(h: &HeaterStatus) -> (DeviceState, String, Option<String>, Option<String>) {
     let celsius = |c: Celsius| qty(Some(c.value()), 1, Celsius::UNIT);
     let (state, label) = if h.shed {
-        (DeviceState::Shed, "set back")
+        (DeviceState::Shed, "shed")
     } else if h.override_until.is_some() {
         (DeviceState::Overridden, "override")
+    } else if h.metered {
+        if h.power.is_some_and(|p| heating(p.value())) {
+            (DeviceState::Drawing, "heating")
+        } else {
+            (DeviceState::Idle, "idle")
+        }
     } else if h.base.is_some() {
         (DeviceState::Drawing, "heating")
     } else {
         (DeviceState::Idle, "off")
     };
+    let setpoint = h.reported.or(h.sent).or(h.base);
     let base = h
         .base
-        .filter(|_| h.shed)
+        .filter(|b| setpoint != Some(*b))
         .map(|b| format!("base {}", celsius(b)));
-    (
-        "heat_pump",
-        state,
-        label.to_owned(),
-        h.sent.or(h.base).map(celsius),
-        base,
-    )
+    (state, label.to_owned(), setpoint.map(celsius), base)
 }
 
 fn device_chip(d: &DeviceStatus) -> DeviceChip {
-    let celsius = |c: Option<Celsius>| qty(c.map(Celsius::value), 1, Celsius::UNIT);
     let drawing = d
         .load
         .is_some_and(|l| !l.estimated && heating(l.power.value()));
@@ -300,33 +293,10 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
         None => qty(None, 2, Kw::UNIT),
     };
     let (kind, state, label, setpoint, base) = match &d.detail {
-        DeviceDetail::Floor(z) => {
-            let state = if z.shed {
-                DeviceState::Shed
-            } else if z.override_until.is_some() {
-                DeviceState::Overridden
-            } else if z.power.is_some_and(|p| heating(p.value())) {
-                DeviceState::Drawing
-            } else {
-                DeviceState::Idle
-            };
-            let label = match state {
-                DeviceState::Idle => "idle",
-                DeviceState::Drawing => "heating",
-                DeviceState::Shed => "shed",
-                DeviceState::Overridden => "override",
-            };
-            let base = (z.base != z.reported && z.base.is_some())
-                .then(|| format!("base {}", celsius(z.base)));
-            (
-                "floor",
-                state,
-                label.to_owned(),
-                Some(celsius(z.reported)),
-                base,
-            )
+        DeviceDetail::Heater(h) => {
+            let (state, label, setpoint, base) = heater_chip(h);
+            ("heater", state, label, setpoint, base)
         }
-        DeviceDetail::HeatPump(h) => heat_pump_chip(h),
         DeviceDetail::Charger(c) => {
             let (state, label) = if c.override_until.is_some() {
                 (DeviceState::Overridden, "app limit".to_owned())
@@ -345,7 +315,7 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
                     None => (DeviceState::Idle, freshness(c.freshness).to_owned()),
                 }
             };
-            // The current the charger offers the car, in the slot a floor uses for its setpoint.
+            // The current the charger offers the car, in the slot a heater uses for its setpoint.
             let offered = c
                 .reading
                 .filter(|_| c.freshness == Freshness::Fresh)
@@ -379,7 +349,7 @@ fn device_chip(d: &DeviceStatus) -> DeviceChip {
 #[cfg(test)]
 pub(crate) mod tests {
     use energybrain_core::charger::{ChargerReading, ChargerStatus};
-    use energybrain_core::io::{FloorStatus, Load, fixtures};
+    use energybrain_core::io::{HeaterStatus, Load, fixtures};
     use energybrain_core::mode::Mode;
     use energybrain_core::peaks::{HourLimit, LimitBasis};
     use energybrain_core::tariff::TierIndex;
@@ -397,8 +367,8 @@ pub(crate) mod tests {
         TimeZone::get("Europe/Oslo").unwrap()
     }
 
-    fn zone() -> FloorStatus {
-        FloorStatus {
+    fn zone() -> HeaterStatus {
+        HeaterStatus {
             base: Some(Celsius::new(26.5)),
             reported: Some(Celsius::new(26.5)),
             decision: Some(Celsius::new(26.5)),
@@ -406,8 +376,10 @@ pub(crate) mod tests {
             shed: false,
             shed_allowed: true,
             override_until: None,
+            metered: true,
             power: Some(Kw::new(0.01)),
             heating_kw: None,
+            ..fixtures::heater_status()
         }
     }
 
@@ -432,19 +404,19 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn status() -> Status {
-        let shed = FloorStatus {
+        let shed = HeaterStatus {
             shed: true,
             reported: Some(Celsius::new(22.5)),
             decision: Some(Celsius::new(22.5)),
             power: Some(Kw::new(1.4)),
             ..zone()
         };
-        let heating = FloorStatus {
+        let heating = HeaterStatus {
             power: Some(Kw::new(0.6)),
             shed_allowed: false,
             ..zone()
         };
-        let overridden = FloorStatus {
+        let overridden = HeaterStatus {
             override_until: Some(ts("2026-11-15T19:00:00Z")),
             ..zone()
         };
@@ -472,10 +444,10 @@ pub(crate) mod tests {
                 price: Kr::new(233.0),
             },
             devices: vec![
-                fixtures::floor("bathroom", shed),
-                fixtures::floor("laundry", heating),
-                fixtures::floor("hallway", overridden),
-                fixtures::floor("basement", zone()),
+                fixtures::heater("bathroom", shed),
+                fixtures::heater("laundry", heating),
+                fixtures::heater("hallway", overridden),
+                fixtures::heater("basement", zone()),
                 fixtures::charger(
                     "car",
                     charger(Some(ChargerTarget::Limit(Ampere::new(10.0)))),
@@ -560,12 +532,12 @@ pub(crate) mod tests {
     #[test]
     fn heat_pump_chips() {
         // Set back, overridden, heating, switched off from the remote.
-        let pump = |h: HeatPumpStatus| device_chip(&fixtures::heat_pump("heat_pump", h));
-        let set_back = pump(HeatPumpStatus {
+        let pump = |h: HeaterStatus| device_chip(&fixtures::write_only("heat_pump", h));
+        let set_back = pump(HeaterStatus {
             shed: true,
             decision: Some(Celsius::new(20.0)),
             sent: Some(Celsius::new(20.0)),
-            ..fixtures::heat_pump_status()
+            ..fixtures::write_only_status()
         });
         assert_eq!(
             (
@@ -577,23 +549,23 @@ pub(crate) mod tests {
                 set_back.power.as_str(),
             ),
             (
-                "heat_pump",
+                "heater",
                 DeviceState::Shed,
-                "set back",
+                "shed",
                 Some("20.0 °C"),
                 Some("base 24.0 °C"),
                 "1.00 kW (est.)"
             )
         );
-        let overridden = pump(HeatPumpStatus {
+        let overridden = pump(HeaterStatus {
             override_until: Some(ts("2026-11-15T19:00:00Z")),
-            ..fixtures::heat_pump_status()
+            ..fixtures::write_only_status()
         });
         assert_eq!(
             (overridden.state, overridden.label.as_str()),
             (DeviceState::Overridden, "override")
         );
-        let heating = pump(fixtures::heat_pump_status());
+        let heating = pump(fixtures::write_only_status());
         assert_eq!(
             (
                 heating.label.as_str(),
@@ -602,10 +574,10 @@ pub(crate) mod tests {
             ),
             ("heating", Some("24.0 °C"), None)
         );
-        let off = pump(HeatPumpStatus {
+        let off = pump(HeaterStatus {
             base: None,
             decision: None,
-            ..fixtures::heat_pump_status()
+            ..fixtures::write_only_status()
         });
         assert_eq!(
             (off.state, off.label.as_str(), off.setpoint),
@@ -624,15 +596,15 @@ pub(crate) mod tests {
                 excluded,
             )
         };
-        // A floor with an estimated load.
-        let mut floor = fixtures::floor("bathroom", zone());
+        // A heater with an estimated load.
+        let mut floor = fixtures::heater("bathroom", zone());
         floor.load = Some(Load {
             power: Kw::new(1.0),
             estimated: true,
         });
         assert_eq!(
             chip(&floor),
-            row("floor", DeviceState::Idle, "idle", "1.00 kW (est.)", false)
+            row("heater", DeviceState::Idle, "idle", "1.00 kW (est.)", false)
         );
         // Chargers: the app's limit, a pause, a limit, charging, idle, stale.
         let with = |c: ChargerStatus, load: Option<f64>| {

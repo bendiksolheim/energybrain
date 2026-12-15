@@ -13,7 +13,7 @@ use energybrain_core::device::DeviceConfig;
 use energybrain_core::energy::{HourEnergy, Quality};
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::ids::DeviceId;
-use energybrain_core::io::{ChargerSample, FloorSample, HeatPumpSample, Sample};
+use energybrain_core::io::{ChargerSample, HeaterSample, Sample};
 use energybrain_core::mode::Mode;
 use energybrain_core::peaks::{DayPeak, MonthLedger};
 use energybrain_core::tariff::{CapacityTariff, Tier};
@@ -35,15 +35,15 @@ pub struct History {
     pub device_hours: Vec<(DeviceId, HourStart, Kwh)>,
     /// Stored events (JSON) with their time, newest first.
     pub events: Vec<(Timestamp, serde_json::Value)>,
-    /// Minutes each floor was shed (Active mode) and sampled, per hour.
+    /// Minutes each heater was shed (Active mode) and sampled, per hour.
     pub shed: Vec<ShedHour>,
 }
 
-/// One floor's hour in the sample log: how many minutes it was shed in Active mode and how
+/// One heater's hour in the sample log: how many minutes it was shed in Active mode and how
 /// many it was sampled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShedHour {
-    /// The floor.
+    /// The heater.
     pub device: DeviceId,
     /// The hour.
     pub hour: HourStart,
@@ -72,7 +72,7 @@ pub enum Detail {
     Hours,
     /// Hours, device hours, samples and events (a day).
     Full,
-    /// Shed minutes only (the floors' shed time).
+    /// Shed minutes only (the heaters' shed time).
     Shed,
     /// Events only, the matching ones.
     Events(EventFilter),
@@ -131,10 +131,8 @@ pub struct SiteDevice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
-    /// A floor.
-    Floor,
-    /// A heat pump.
-    HeatPump,
+    /// A heater.
+    Heater,
     /// An EV charger.
     EvCharger,
     /// A monitor.
@@ -142,19 +140,10 @@ pub enum DeviceKind {
 }
 
 impl DeviceKind {
-    /// Whether the guard sheds it by its setpoint (floors and heat pumps).
-    pub fn thermostat(self) -> bool {
-        match self {
-            Self::Floor | Self::HeatPump => true,
-            Self::EvCharger | Self::Monitor => false,
-        }
-    }
-
     /// A configured device's kind.
     pub fn of(config: &DeviceConfig) -> Self {
         match config {
-            DeviceConfig::Floor(_) => Self::Floor,
-            DeviceConfig::HeatPump(_) => Self::HeatPump,
+            DeviceConfig::Heater(_) => Self::Heater,
             DeviceConfig::Charger(_) => Self::EvCharger,
             DeviceConfig::Monitor(_) => Self::Monitor,
         }
@@ -257,7 +246,7 @@ pub struct HourColumns {
     pub allowed: Series,
     /// What the guard acted on (its last sample's).
     pub limit: Series,
-    /// Energy per floor and monitor, from their own counters.
+    /// Energy per heater and monitor, from their own counters.
     pub devices: Vec<DeviceHours>,
 }
 
@@ -283,11 +272,11 @@ pub struct SampleColumns {
     pub guard: Vec<Option<GuardStatus>>,
     /// Moving-average power.
     pub power: Series,
-    /// The configured floors' reported power added up (`null` when none has reported).
-    pub floors: Series,
+    /// The configured heaters' reported power added up (`null` when none has reported).
+    pub heaters: Series,
     /// The configured monitors' power added up (`null` when none has reported).
     pub monitors: Series,
-    /// Floors and monitors together: what the devices are known to draw (`null` when none
+    /// Heaters and monitors together: what the devices are known to draw (`null` when none
     /// has reported). The charger is stacked on it.
     pub measured: Series,
     /// Energy used so far in the hour.
@@ -298,7 +287,7 @@ pub struct SampleColumns {
     pub allowed: Series,
     /// What the guard acts on.
     pub limit: Series,
-    /// Per device, in configuration order: every floor, and chargers and monitors on days
+    /// Per device, in configuration order: every heater, and chargers and monitors on days
     /// they were sampled.
     pub devices: Vec<DeviceColumns>,
 }
@@ -319,10 +308,8 @@ pub struct DeviceColumns {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeviceSeries {
-    /// A floor.
-    Floor(FloorColumns),
-    /// A heat pump.
-    HeatPump(HeatPumpColumns),
+    /// A heater.
+    Heater(HeaterColumns),
     /// An EV charger.
     EvCharger(EvColumns),
     /// A monitor: its power.
@@ -337,22 +324,9 @@ impl DeviceSeries {
     pub fn as_ev_charger(&self) -> Option<&EvColumns> {
         match self {
             Self::EvCharger(e) => Some(e),
-            Self::Floor(_) | Self::HeatPump(_) | Self::Monitor { .. } => None,
+            Self::Heater(_) | Self::Monitor { .. } => None,
         }
     }
-}
-
-/// A heat pump's part of the sample log. It reports nothing, so there is no power.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HeatPumpColumns {
-    /// The heating setpoint the user wants.
-    pub base: Series,
-    /// What the engine wanted.
-    pub decision: Series,
-    /// Whether the guard shed it.
-    pub shed: Vec<Option<bool>>,
-    /// Whether an override was active.
-    pub overridden: Vec<Option<bool>>,
 }
 
 /// An EV charger's part of the sample log.
@@ -360,7 +334,7 @@ pub struct HeatPumpColumns {
 pub struct EvColumns {
     /// The charger's power.
     pub power: Series,
-    /// The floors' and monitors' power with the charger's on top (`null` where the
+    /// The heaters' and monitors' power with the charger's on top (`null` where the
     /// charger's is unknown), for stacking it in the power chart.
     pub stacked: Series,
     /// The current the charger offers.
@@ -373,12 +347,13 @@ pub struct EvColumns {
     pub overridden: Vec<Option<bool>>,
 }
 
-/// A floor's part of the sample log.
+/// A heater's part of the sample log. A write-only heater reports no setpoint, and an
+/// unmetered one no power: those series are all `null`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct FloorColumns {
-    /// The user's setpoint.
+pub struct HeaterColumns {
+    /// The setpoint the user wants.
     pub base: Series,
-    /// What the thermostat reported.
+    /// What the heater reported.
     pub reported: Series,
     /// What the engine wanted.
     pub decision: Series,
@@ -429,7 +404,7 @@ pub struct OverTarget {
     pub energy: Kwh,
     /// How much of it was above the target.
     pub above: Kwh,
-    /// Their energy split by what used it: the floors together, each charger and monitor,
+    /// Their energy split by what used it: the heaters together, each charger and monitor,
     /// and the rest of the meter's energy ("Not measured"), in that order.
     pub parts: Vec<OverPart>,
 }
@@ -437,9 +412,9 @@ pub struct OverTarget {
 /// One part of the energy of the hours over the target.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OverPart {
-    /// What used it: `"Floors"`, a device's name, or `"Not measured"`.
+    /// What used it: `"Heaters"`, a device's name, or `"Not measured"`.
     pub name: String,
-    /// Which kind of part: `floors`, `ev_charger`, `monitor` or `rest`.
+    /// Which kind of part: `heaters`, `ev_charger`, `monitor` or `rest`.
     pub kind: &'static str,
     /// Its energy.
     pub energy: Kwh,
@@ -574,7 +549,7 @@ fn hour_columns(site: &Site, hours: &[HourStart], history: &History) -> HourColu
     let devices = site
         .devices
         .iter()
-        .filter(|d| matches!(d.kind, DeviceKind::Floor | DeviceKind::Monitor))
+        .filter(|d| matches!(d.kind, DeviceKind::Heater | DeviceKind::Monitor))
         .map(|d| {
             let kwh: BTreeMap<HourStart, Kwh> = history
                 .device_hours
@@ -635,8 +610,7 @@ fn sample_columns(site: &Site, samples: &[Sample]) -> SampleColumns {
         .iter()
         .filter_map(|d| {
             let series = match d.kind {
-                DeviceKind::Floor => DeviceSeries::Floor(floor_columns(&d.id, &rows)),
-                DeviceKind::HeatPump => DeviceSeries::HeatPump(heat_pump_columns(&d.id, &rows)),
+                DeviceKind::Heater => DeviceSeries::Heater(heater_columns(&d.id, &rows)),
                 DeviceKind::EvCharger => DeviceSeries::EvCharger(ev_columns(site, &d.id, &rows)?),
                 DeviceKind::Monitor => DeviceSeries::Monitor {
                     power: monitor_columns(&d.id, &rows)?,
@@ -654,7 +628,7 @@ fn sample_columns(site: &Site, samples: &[Sample]) -> SampleColumns {
         mode: rows.iter().map(|(_, s)| s.map(|s| s.mode)).collect(),
         guard: rows.iter().map(|(_, s)| s.map(|s| s.guard)).collect(),
         power: col(Kw::UNIT, &|s| s.power.map(Kw::value)),
-        floors: col(Kw::UNIT, &|s| floors(site, s)),
+        heaters: col(Kw::UNIT, &|s| heaters(site, s)),
         monitors: col(Kw::UNIT, &|s| monitors(site, s)),
         measured: col(Kw::UNIT, &|s| measured(site, s)),
         used: col(Kwh::UNIT, &|s| Some(s.used.value())),
@@ -667,40 +641,21 @@ fn sample_columns(site: &Site, samples: &[Sample]) -> SampleColumns {
 
 type Rows<'a> = [(Timestamp, Option<&'a Sample>)];
 
-fn floor_columns(id: &DeviceId, rows: &Rows<'_>) -> FloorColumns {
-    let parts: Vec<Option<&FloorSample>> = rows
+fn heater_columns(id: &DeviceId, rows: &Rows<'_>) -> HeaterColumns {
+    let parts: Vec<Option<&HeaterSample>> = rows
         .iter()
-        .map(|(_, s)| s.and_then(|s| s.floors().find(|(z, _)| *z == id).map(|(_, f)| f)))
+        .map(|(_, s)| s.and_then(|s| s.heaters().find(|(z, _)| *z == id).map(|(_, f)| f)))
         .collect();
-    let col = |unit, f: &dyn Fn(&FloorSample) -> Option<f64>| {
+    let col = |unit, f: &dyn Fn(&HeaterSample) -> Option<f64>| {
         Series::new(unit, parts.iter().map(|z| z.and_then(f)))
     };
-    FloorColumns {
+    HeaterColumns {
         base: col(Celsius::UNIT, &|z| z.base.map(Celsius::value)),
         reported: col(Celsius::UNIT, &|z| z.reported.map(Celsius::value)),
         decision: col(Celsius::UNIT, &|z| z.decision.map(Celsius::value)),
         power: col(Kw::UNIT, &|z| z.power.map(Kw::value)),
         shed: parts.iter().map(|z| z.map(|z| z.shed)).collect(),
         overridden: parts.iter().map(|z| z.map(|z| z.overridden)).collect(),
-    }
-}
-
-fn heat_pump_columns(id: &DeviceId, rows: &Rows<'_>) -> HeatPumpColumns {
-    let parts: Vec<Option<&HeatPumpSample>> = rows
-        .iter()
-        .map(|(_, s)| s.and_then(|s| s.heat_pumps().find(|(h, _)| *h == id).map(|(_, h)| h)))
-        .collect();
-    let col = |f: &dyn Fn(&HeatPumpSample) -> Option<Celsius>| {
-        Series::new(
-            Celsius::UNIT,
-            parts.iter().map(|h| h.and_then(f).map(Celsius::value)),
-        )
-    };
-    HeatPumpColumns {
-        base: col(&|h| h.base),
-        decision: col(&|h| h.decision),
-        shed: parts.iter().map(|h| h.map(|h| h.shed)).collect(),
-        overridden: parts.iter().map(|h| h.map(|h| h.overridden)).collect(),
     }
 }
 
@@ -744,10 +699,10 @@ fn monitor_columns(id: &DeviceId, rows: &Rows<'_>) -> Option<Series> {
     ))
 }
 
-/// The configured floors' power in `s` added up, if any of them has reported.
-fn floors(site: &Site, s: &Sample) -> Option<f64> {
-    s.floors()
-        .filter(|(z, _)| site.configured(z, DeviceKind::Floor))
+/// The configured heaters' power in `s` added up, if any of them has reported.
+fn heaters(site: &Site, s: &Sample) -> Option<f64> {
+    s.heaters()
+        .filter(|(z, _)| site.configured(z, DeviceKind::Heater))
         .filter_map(|(_, z)| z.power.map(Kw::value))
         .reduce(|a, b| a + b)
 }
@@ -760,9 +715,9 @@ fn monitors(site: &Site, s: &Sample) -> Option<f64> {
         .reduce(|a, b| a + b)
 }
 
-/// Floors and monitors together, if any of them has reported.
+/// Heaters and monitors together, if any of them has reported.
 fn measured(site: &Site, s: &Sample) -> Option<f64> {
-    [floors(site, s), monitors(site, s)]
+    [heaters(site, s), monitors(site, s)]
         .into_iter()
         .flatten()
         .reduce(|a, b| a + b)
@@ -862,11 +817,11 @@ fn over_target(site: &Site, month: LocalMonth, history: &History) -> OverTarget 
             .sum()
     };
     let of_kind = |kind: DeviceKind| site.devices.iter().filter(move |d| d.kind == kind);
-    let floors: Vec<&DeviceId> = of_kind(DeviceKind::Floor).map(|d| &d.id).collect();
+    let heaters: Vec<&DeviceId> = of_kind(DeviceKind::Heater).map(|d| &d.id).collect();
     let mut parts = vec![OverPart {
-        name: "Floors".to_owned(),
-        kind: "floors",
-        energy: used(&floors),
+        name: "Heaters".to_owned(),
+        kind: "heaters",
+        energy: used(&heaters),
     }];
     for (kind, key) in [
         (DeviceKind::EvCharger, "ev_charger"),
@@ -909,7 +864,7 @@ pub mod fixtures {
     use jiff::tz::TimeZone;
 
     use super::{
-        CapacityTariff, Celsius, ChargerSample, DeviceId, DeviceKind, FloorSample, GuardStatus,
+        CapacityTariff, Celsius, ChargerSample, DeviceId, DeviceKind, GuardStatus, HeaterSample,
         History, HourEnergy, HourStart, Kw, Kwh, LocalCalendar, Mode, Placement, Quality, Sample,
         Site, SiteDevice, Timestamp,
     };
@@ -936,8 +891,8 @@ pub mod fixtures {
             .unwrap(),
             target: Kw::new(5.0),
             devices: vec![
-                device("bathroom", "Bathroom", DeviceKind::Floor),
-                device("basement", "Basement", DeviceKind::Floor),
+                device("bathroom", "Bathroom", DeviceKind::Heater),
+                device("basement", "Basement", DeviceKind::Heater),
                 device("car", "Car", DeviceKind::EvCharger),
                 device("heat_pump", "Heat pump", DeviceKind::Monitor),
             ],
@@ -989,11 +944,11 @@ pub mod fixtures {
             allowed: Kwh::new(5.0),
             limit: Kwh::new(4.7),
             devices: vec![
-                floor_sample("bathroom", bathroom(shed)),
+                heater_sample("bathroom", bathroom(shed)),
                 // A zone that is not configured any more: ignored.
-                floor_sample(
+                heater_sample(
                     "gone",
-                    FloorSample {
+                    HeaterSample {
                         base: None,
                         reported: None,
                         decision: None,
@@ -1007,8 +962,8 @@ pub mod fixtures {
     }
 
     /// Bathroom's part of a sample, shed or not.
-    pub fn bathroom(shed: bool) -> FloorSample {
-        FloorSample {
+    pub fn bathroom(shed: bool) -> HeaterSample {
+        HeaterSample {
             base: Some(Celsius::new(26.5)),
             reported: Some(Celsius::new(if shed { 22.5 } else { 26.5 })),
             decision: Some(Celsius::new(if shed { 22.5 } else { 26.5 })),
@@ -1018,10 +973,10 @@ pub mod fixtures {
         }
     }
 
-    pub fn floor_sample(device: &str, f: FloorSample) -> DeviceSample {
+    pub fn heater_sample(device: &str, f: HeaterSample) -> DeviceSample {
         DeviceSample {
             id: id(device),
-            detail: SampleDetail::Floor(f),
+            detail: SampleDetail::Heater(f),
         }
     }
 
@@ -1271,27 +1226,27 @@ mod tests {
     }
 
     #[test]
-    fn floors_add_up_the_configured_zones_that_reported() {
+    fn heaters_add_up_the_configured_ones_that_reported() {
         let mut s = sample("2026-11-15T17:00:00Z", 1.0, false);
-        s.devices.push(floor_sample(
+        s.devices.push(heater_sample(
             "basement",
-            FloorSample {
+            HeaterSample {
                 power: Some(Kw::new(0.5)),
                 ..bathroom(false)
             },
         ));
         assert_eq!(
-            floors(&site(), &s),
+            heaters(&site(), &s),
             Some(1.9),
             "bathroom 1.4 + basement 0.5, not the unknown zone"
         );
         for d in &mut s.devices {
-            d.detail = energybrain_core::io::SampleDetail::Floor(FloorSample {
+            d.detail = energybrain_core::io::SampleDetail::Heater(HeaterSample {
                 power: None,
                 ..bathroom(false)
             });
         }
-        assert_eq!(floors(&site(), &s), None);
+        assert_eq!(heaters(&site(), &s), None);
     }
 
     #[test]
@@ -1303,46 +1258,31 @@ mod tests {
             name: "m".to_owned(),
         });
         let charger = DeviceConfig::Charger(ChargerConfig::default());
-        let floor = DeviceConfig::Floor(energybrain_core::floor::FloorConfig {
+        let heater = DeviceConfig::Heater(energybrain_core::heater::HeaterConfig {
             id: id("f"),
             name: "f".to_owned(),
             priority: 1,
             shed_delta: energybrain_core::units::CelsiusDelta::new(4.0),
-            min_setpoint: Celsius::new(5.0),
-            max_setpoint: Celsius::new(35.0),
+            min_setpoint: Celsius::new(15.0),
+            max_setpoint: Celsius::new(25.0),
             shed_allowed: true,
             nominal_kw: Kw::new(1.0),
             min_shed_duration: jiff::SignedDuration::from_mins(5),
             settle: jiff::SignedDuration::from_secs(90),
-            settings: energybrain_core::floor::FloorSettings::default(),
+            metered: true,
+            access: energybrain_core::heater::Access::ReadBack(
+                energybrain_core::heater::ReadBackSettings::default(),
+            ),
+            settings: energybrain_core::heater::HeaterSettings::default(),
         });
-        let heat_pump = DeviceConfig::HeatPump(energybrain_core::heat_pump::HeatPumpConfig {
-            id: id("h"),
-            name: "h".to_owned(),
-            priority: 7,
-            setpoint: Celsius::new(24.0),
-            shed_delta: energybrain_core::units::CelsiusDelta::new(4.0),
-            min_setpoint: Celsius::new(18.0),
-            max_setpoint: Celsius::new(30.0),
-            shed_allowed: true,
-            nominal_kw: Kw::new(1.0),
-            min_shed_duration: jiff::SignedDuration::from_mins(10),
-            settle: jiff::SignedDuration::from_secs(120),
-            settings: energybrain_core::heat_pump::HeatPumpSettings::default(),
-        });
-        let kinds = [&monitor, &charger, &floor, &heat_pump].map(DeviceKind::of);
+        let kinds = [&monitor, &charger, &heater].map(DeviceKind::of);
         assert_eq!(
             kinds,
             [
                 DeviceKind::Monitor,
                 DeviceKind::EvCharger,
-                DeviceKind::Floor,
-                DeviceKind::HeatPump
+                DeviceKind::Heater,
             ]
-        );
-        assert_eq!(
-            kinds.map(DeviceKind::thermostat),
-            [false, false, true, true]
         );
     }
 
@@ -1368,7 +1308,7 @@ mod tests {
             .push(device("plug", "Plug", DeviceKind::Monitor));
         assert_eq!(monitors(&with_plug, &s), Some(1.0));
         s.devices.remove(0);
-        assert_eq!(measured(&site(), &s), Some(0.9), "monitors without floors");
+        assert_eq!(measured(&site(), &s), Some(0.9), "monitors without heaters");
         // The monitor gets its own columns on days it was sampled.
         let mut gone = sample("2026-11-15T17:01:00Z", 1.0, false);
         gone.devices.push(monitor("heat_pump", None));
@@ -1419,7 +1359,7 @@ mod tests {
         samples[2]
             .devices
             .push(charger_sample("car", ev(None, Some(0.0), false)));
-        // No floor reported.
+        // No heater reported.
         samples[3].devices = vec![charger_sample("car", ev(Some(1.4), None, true))];
         let view = view_of_day(
             date(2026, 11, 15),
@@ -1447,7 +1387,7 @@ mod tests {
         );
         insta::assert_snapshot!(json(&ev));
         let without = view_of_day(date(2026, 11, 15), day_history());
-        assert_eq!(without.samples.devices.len(), 2, "the floors only");
+        assert_eq!(without.samples.devices.len(), 2, "the heaters only");
     }
 
     #[test]

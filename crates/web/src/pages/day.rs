@@ -112,7 +112,7 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
     let s = &page.samples;
     let mut lines = vec![
         Series::of("House", "s1", Kind::Line, &s.power, "kW", 2),
-        Series::of("Floors", "s2", Kind::Line, &s.floors, "kW", 2),
+        Series::of("Heaters", "s2", Kind::Line, &s.heaters, "kW", 2),
     ];
     let monitored = s.monitors.iter().any(Option::is_some);
     if monitored {
@@ -128,7 +128,7 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
     let charger = page.devices.iter().find_map(|d| d.detail.as_ev_charger());
     let fill = charger.map(|ev| {
         lines.push(Series::of(
-            "Floors + EV",
+            "Heaters + EV",
             "s3",
             Kind::Line,
             &ev.stacked,
@@ -145,9 +145,9 @@ fn PowerCard(m: Minutes, page: Day) -> impl IntoView {
     view! {
         <section class="card">
             <h2>"Power"</h2>
-            <p class="sub">"Moving average of the whole house, and the floors together."
+            <p class="sub">"Moving average of the whole house, and the heaters together."
                 {monitored.then_some(" Monitors: the measured loads together.")}
-                {charger.is_some().then_some(" The EV charger is stacked on the floors and monitors (shaded).")}
+                {charger.is_some().then_some(" The EV charger is stacked on the heaters and monitors (shaded).")}
                 " Tap a chart to read values; every chart follows."</p>
             <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock
                 series=lines fill unit="kW" min_top=1.0/>

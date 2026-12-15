@@ -282,7 +282,7 @@ pub async fn month_page(st: &AppState, month: Option<&str>) -> Result<MonthPage,
     Ok(energybrain_view::month::month_page(&site, &view))
 }
 
-/// Every floor's shed time for the last two weeks, up to today.
+/// Every heater's shed time for the last two weeks, up to today.
 pub async fn shed_time(st: &AppState) -> Result<ShedTime, String> {
     let site = st.site.clone();
     let today = site.calendar.local_date(st.clock.now());
@@ -643,7 +643,7 @@ mod tests {
         });
         let r = rig_with(no_events(), query);
         let shed = shed_time(&r.state).await.unwrap();
-        assert_eq!(shed.floor("bathroom").unwrap().week, "0.5 h");
+        assert_eq!(shed.heater("bathroom").unwrap().week, "0.5 h");
         assert_eq!(
             calls.lock().unwrap()[..],
             [(

@@ -1,6 +1,6 @@
 //! The property mapping: how a device's properties are read from, and written to, MQTT.
 //!
-//! A kind is a set of properties (a floor's `setpoint`, `power` and `energy`). Each property
+//! A kind is a set of properties (a heater's `setpoint`, `power` and `energy`). Each property
 //! is a sub-table of its `[[device]]`, mapping it to topics:
 //!
 //! - `get`: the topic energybrain reads it from;
@@ -13,8 +13,10 @@
 //! - `template`: the payload of a write, with [`VALUE`] where the value goes; left out, a
 //!   plain number.
 //!
-//! A heat pump's `remote` also has `heating`: conditions that say the unit is heating, at the
-//! temperature at `json`. A matching message that fails one says it is not heating.
+//! A heater's `setpoint` may leave out `get` (and with it `json`, `unit` and `match`): the
+//! heater is then written only. A write-only heater's `remote` also has `heating`: conditions
+//! that say the unit is heating, at the temperature at `json`. A matching message that fails
+//! one says it is not heating.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -137,37 +139,37 @@ pub struct Set {
 /// A property energybrain reads, by kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reading {
-    /// A floor's reported setpoint.
-    FloorSetpoint,
-    /// A floor's power.
-    FloorPower,
-    /// A floor's cumulative energy.
-    FloorEnergy,
+    /// A heater's reported setpoint.
+    HeaterSetpoint,
+    /// A heater's power.
+    HeaterPower,
+    /// A heater's cumulative energy.
+    HeaterEnergy,
     /// A monitor's power.
     MonitorPower,
     /// A monitor's cumulative energy.
     MonitorEnergy,
-    /// A heat pump's state, as its own remote set it.
-    HeatPumpRemote,
+    /// A write-only heater's state, as its own remote set it.
+    HeaterRemote,
 }
 
 impl Reading {
     /// The property's name, as its sub-table is named.
     pub fn property(self) -> &'static str {
         match self {
-            Self::FloorSetpoint => "setpoint",
-            Self::FloorPower | Self::MonitorPower => "power",
-            Self::FloorEnergy | Self::MonitorEnergy => "energy",
-            Self::HeatPumpRemote => "remote",
+            Self::HeaterSetpoint => "setpoint",
+            Self::HeaterPower | Self::MonitorPower => "power",
+            Self::HeaterEnergy | Self::MonitorEnergy => "energy",
+            Self::HeaterRemote => "remote",
         }
     }
 
     /// The units the property can be sent in.
     fn units(self) -> &'static [Unit] {
         match self {
-            Self::FloorSetpoint | Self::HeatPumpRemote => &[Unit::Celsius],
-            Self::FloorPower | Self::MonitorPower => &[Unit::W, Unit::Kw],
-            Self::FloorEnergy | Self::MonitorEnergy => &[Unit::Wh, Unit::Kwh],
+            Self::HeaterSetpoint | Self::HeaterRemote => &[Unit::Celsius],
+            Self::HeaterPower | Self::MonitorPower => &[Unit::W, Unit::Kw],
+            Self::HeaterEnergy | Self::MonitorEnergy => &[Unit::Wh, Unit::Kwh],
         }
     }
 }
@@ -181,7 +183,7 @@ pub struct Read {
     pub reading: Reading,
     /// Where and how.
     pub get: Get,
-    /// What says the unit is heating (`heating`). Only a heat pump's remote has any.
+    /// What says the unit is heating (`heating`). Only a write-only heater's remote has any.
     pub heating: Vec<Condition>,
 }
 
@@ -196,11 +198,11 @@ pub(crate) struct RawGet {
     r#match: BTreeMap<String, Scalar>,
 }
 
-/// A property that is read and written.
+/// A property that is written, and read too when it has `get`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawGetSet {
-    get: String,
+    get: Option<String>,
     json: Option<String>,
     unit: Option<String>,
     #[serde(default)]
@@ -217,7 +219,8 @@ pub(crate) struct RawSet {
     template: Option<String>,
 }
 
-/// A heat pump's remote: read like a [`RawGet`] whose `json` is required, plus `heating`.
+/// A write-only heater's remote: read like a [`RawGet`] whose `json` is required, plus
+/// `heating`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawRemote {
@@ -322,7 +325,7 @@ impl RawRemote {
             unit: self.unit,
             r#match: self.r#match,
         };
-        let read = get.validate(key, device, Reading::HeatPumpRemote)?;
+        let read = get.validate(key, device, Reading::HeaterRemote)?;
         Ok(Read {
             heating: conditions(&key("heating"), self.heating)?,
             ..read
@@ -331,19 +334,41 @@ impl RawRemote {
 }
 
 impl RawGetSet {
+    /// Whether the property is read (has `get`).
+    pub(crate) fn is_read(&self) -> bool {
+        self.get.is_some()
+    }
+
+    /// The property's read, if it has `get`, and its write. Without `get`, the keys that say
+    /// how to read it are rejected.
     pub(crate) fn validate(
         self,
         key: &dyn Fn(&str) -> String,
         device: &DeviceId,
         reading: Reading,
-    ) -> Result<(Read, Set), ConfigError> {
-        let get = RawGet {
-            get: self.get,
-            json: self.json,
-            unit: self.unit,
-            r#match: self.r#match,
-        };
-        let read = get.validate(key, device, reading)?;
+    ) -> Result<(Option<Read>, Set), ConfigError> {
+        if self.get.is_none() {
+            let reading_keys = [
+                ("json", self.json.is_some()),
+                ("unit", self.unit.is_some()),
+                ("match", !self.r#match.is_empty()),
+            ];
+            if let Some((k, _)) = reading_keys.iter().find(|(_, given)| *given) {
+                return Err(invalid(key(k), "needs get: the property is not read"));
+            }
+        }
+        let read = self
+            .get
+            .map(|get| {
+                RawGet {
+                    get,
+                    json: self.json,
+                    unit: self.unit,
+                    r#match: self.r#match,
+                }
+                .validate(key, device, reading)
+            })
+            .transpose()?;
         let set = RawSet {
             set: self.set,
             template: self.template,
@@ -619,12 +644,12 @@ mod tests {
     #[test]
     fn readings_name_their_property() {
         let names = [
-            Reading::FloorSetpoint,
-            Reading::FloorPower,
-            Reading::FloorEnergy,
+            Reading::HeaterSetpoint,
+            Reading::HeaterPower,
+            Reading::HeaterEnergy,
             Reading::MonitorPower,
             Reading::MonitorEnergy,
-            Reading::HeatPumpRemote,
+            Reading::HeaterRemote,
         ]
         .map(Reading::property);
         assert_eq!(

@@ -2,8 +2,8 @@
 //!
 //! Inbound: HAN frames on the meter topic, the mapped properties of every kind (a topic may
 //! carry several), chargers' availability topics, and our own Easy MQTT control topics
-//! (`<prefix>/…/set`). Outbound: floor setpoints, heat pump commands and charger limits to
-//! their properties' `set` topics, and retained
+//! (`<prefix>/…/set`). Outbound: heater setpoints and charger limits to their properties' `set`
+//! topics, and retained
 //! status topics for HomeKit: every sheddable device has `<prefix>/device/<id>/shed` and
 //! `<prefix>/device/<id>/shed_allowed` (+ `/set`), whatever its kind (a charger is "shed"
 //! while limited). Retained topics are only re-published when their payload changes, and all
@@ -74,7 +74,6 @@ pub struct Translator {
     tz: TimeZone,
     device_topics: HashMap<String, Vec<Read>>,
     setpoint_topics: HashMap<DeviceId, Set>,
-    commands: HashMap<DeviceId, Set>,
     charger_topics: HashMap<String, Vec<(DeviceId, ChargerRead)>>,
     availability_topics: HashMap<String, Vec<(DeviceId, Availability)>>,
     limits: HashMap<DeviceId, Set>,
@@ -117,7 +116,6 @@ impl Translator {
             tz,
             device_topics,
             setpoint_topics: topics.setpoints.iter().cloned().collect(),
-            commands: topics.commands.iter().cloned().collect(),
             charger_topics,
             availability_topics,
             limits: topics
@@ -255,9 +253,6 @@ impl Translator {
             Output::WriteSetpoint { device, value, .. } => {
                 write(self.setpoint_topics.get(device), *value)
             }
-            Output::WriteHeatPump {
-                device, setpoint, ..
-            } => write(self.commands.get(device), *setpoint),
             // Every configured charger has a limit topic; an unknown device has none.
             Output::WriteCharger { device, write, .. } => self
                 .limits
@@ -271,16 +266,15 @@ impl Translator {
                 .collect(),
             Output::PublishStatus(status) => self.status(status),
             Output::WouldWriteSetpoint { .. }
-            | Output::WouldWriteHeatPump { .. }
-            | Output::PersistHeatPumpBase { .. }
+            | Output::PersistRemoteBase { .. }
             | Output::WouldWriteCharger { .. }
             | Output::PersistChargerWrite { .. }
             | Output::PersistHour(_)
             | Output::PersistSetpointWrite { .. }
-            | Output::PersistFloorBase { .. }
+            | Output::PersistBase { .. }
             | Output::PersistOverride { .. }
             | Output::PersistDeviceHour { .. }
-            | Output::PersistFloorStats { .. }
+            | Output::PersistHeatingPower { .. }
             | Output::PersistMode(_)
             | Output::PersistShedAllowed { .. }
             | Output::PersistEvent(_) => Vec::new(),
@@ -355,17 +349,17 @@ fn input(r: &Read, payload: &[u8], at: Timestamp) -> Result<Option<Input>, Strin
     let device = r.device.clone();
     let number = || crate::mapping::read(&r.get, payload);
     Ok(match r.reading {
-        Reading::FloorSetpoint => number()?.map(|v| Input::ThermostatSetpoint {
+        Reading::HeaterSetpoint => number()?.map(|v| Input::HeaterSetpoint {
             device,
             at,
             value: Celsius::new(v),
         }),
-        Reading::FloorPower => number()?.map(|v| Input::FloorPower {
+        Reading::HeaterPower => number()?.map(|v| Input::HeaterPower {
             device,
             at,
             power: Kw::new(v),
         }),
-        Reading::FloorEnergy => number()?.map(|v| Input::FloorEnergy {
+        Reading::HeaterEnergy => number()?.map(|v| Input::HeaterEnergy {
             device,
             at,
             total: Kwh::new(v),
@@ -380,8 +374,8 @@ fn input(r: &Read, payload: &[u8], at: Timestamp) -> Result<Option<Input>, Strin
             at,
             total: Kwh::new(v),
         }),
-        Reading::HeatPumpRemote => crate::mapping::remote(r, payload)?
-            .map(|state| Input::HeatPumpRemote { device, at, state }),
+        Reading::HeaterRemote => crate::mapping::remote(r, payload)?
+            .map(|state| Input::HeaterRemote { device, at, state }),
     })
 }
 
@@ -397,7 +391,7 @@ fn switch(text: &str) -> Result<bool, String> {
 pub(crate) mod tests {
     use energybrain_config::{Get, JsonPath, Unit};
     use energybrain_core::energy::{Freshness, HourEnergy, Quality};
-    use energybrain_core::io::{Event, EventKind, FloorStatus, fixtures};
+    use energybrain_core::io::{Event, EventKind, HeaterStatus, fixtures};
     use energybrain_core::peaks::{HourLimit, LimitBasis};
     use energybrain_core::tariff::{Tier, TierIndex};
     use energybrain_core::time::HourStart;
@@ -426,21 +420,21 @@ pub(crate) mod tests {
             [
                 read(
                     id,
-                    Reading::FloorSetpoint,
+                    Reading::HeaterSetpoint,
                     &format!("zwave/{dev}/67/1/setpoint/1"),
                     None,
                     Unit::Celsius,
                 ),
                 read(
                     id,
-                    Reading::FloorPower,
+                    Reading::HeaterPower,
                     &format!("zwave/{dev}/50/1/value/66049"),
                     None,
                     Unit::W,
                 ),
                 read(
                     id,
-                    Reading::FloorEnergy,
+                    Reading::HeaterEnergy,
                     &format!("zwave/{dev}/50/1/value/65537"),
                     None,
                     Unit::Kwh,
@@ -453,7 +447,7 @@ pub(crate) mod tests {
         reads.extend([
             read(
                 "guest_1",
-                Reading::FloorSetpoint,
+                Reading::HeaterSetpoint,
                 "zigbee2mqtt/guest_1",
                 Some("current_heating_setpoint"),
                 Unit::Celsius,
@@ -524,11 +518,11 @@ pub(crate) mod tests {
                     "zigbee2mqtt/guest_1/set",
                     Some(r#"{"current_heating_setpoint":{value}}"#),
                 ),
+                (
+                    DeviceId::new("heat_pump").unwrap(),
+                    crate::mapping::tests::example_heat_pump().1,
+                ),
             ],
-            commands: vec![(
-                DeviceId::new("heat_pump").unwrap(),
-                crate::mapping::tests::example_heat_pump().1,
-            )],
             chargers: vec![crate::mapping::tests::example_charger()],
             sheddable: vec![
                 DeviceId::new("bathroom").unwrap(),
@@ -657,7 +651,7 @@ pub(crate) mod tests {
     fn thermostat_values_are_plain_numbers() {
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/67/1/setpoint/1", b"26.5"),
-            Decoded::inputs(vec![Input::ThermostatSetpoint {
+            Decoded::inputs(vec![Input::HeaterSetpoint {
                 device: bathroom(),
                 at: ts(NOW),
                 value: Celsius::new(26.5),
@@ -665,7 +659,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/50/1/value/66049", b" 1500\n"),
-            Decoded::inputs(vec![Input::FloorPower {
+            Decoded::inputs(vec![Input::HeaterPower {
                 device: bathroom(),
                 at: ts(NOW),
                 power: Kw::new(1.5),
@@ -673,7 +667,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             decode("zwave/Bathroom/Floor_bathroom/50/1/value/65537", b"9558.2"),
-            Decoded::inputs(vec![Input::FloorEnergy {
+            Decoded::inputs(vec![Input::HeaterEnergy {
                 device: bathroom(),
                 at: ts(NOW),
                 total: Kwh::new(9558.2),
@@ -764,7 +758,7 @@ pub(crate) mod tests {
                 "zigbee2mqtt/guest_1",
                 br#"{"current_heating_setpoint":21.5,"local_temperature":20.1}"#
             ),
-            Decoded::inputs(vec![Input::ThermostatSetpoint {
+            Decoded::inputs(vec![Input::HeaterSetpoint {
                 device: DeviceId::new("guest_1").unwrap(),
                 at: ts(NOW),
                 value: Celsius::new(21.5),
@@ -858,11 +852,11 @@ pub(crate) mod tests {
                 to: Some(Kw::new(2.0)),
                 price: Kr::new(131.0),
             },
-            devices: vec![fixtures::floor(
+            devices: vec![fixtures::heater(
                 "bathroom",
-                FloorStatus {
+                HeaterStatus {
                     shed,
-                    ..fixtures::floor_status()
+                    ..fixtures::heater_status()
                 },
             )],
         }
@@ -907,16 +901,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_heat_pump_is_commanded_and_its_remote_read_through_its_properties() {
+    fn a_write_only_heater_is_commanded_and_its_remote_read_through_its_properties() {
         let mut t = translator();
         let heat_pump = DeviceId::new("heat_pump").unwrap();
         assert!(
             t.subscriptions()
                 .contains(&"tele/varmepumpe/RESULT".to_owned())
         );
-        let write = |device: DeviceId| Output::WriteHeatPump {
+        let write = |device: DeviceId| Output::WriteSetpoint {
             device,
-            setpoint: Celsius::new(20.0),
+            value: Celsius::new(20.0),
             reasons: vec![],
         };
         let sent = t.encode(&write(heat_pump.clone()));
@@ -928,26 +922,27 @@ pub(crate) mod tests {
             "{}",
             sent[0].payload
         );
-        assert_eq!(t.encode(&write(bathroom())), Vec::<Publish>::new());
+        let unknown = DeviceId::new("nope").unwrap();
+        assert_eq!(t.encode(&write(unknown)), Vec::<Publish>::new());
         let received = |payload: &str| decode("tele/varmepumpe/RESULT", payload.as_bytes());
         assert_eq!(
             received(
                 r#"{"IrReceived":{"IRHVAC":{"Vendor":"MITSUBISHI_AC","Celsius":"On","Power":"On","Mode":"Heat","Temp":23}}}"#
             ),
-            Decoded::inputs(vec![Input::HeatPumpRemote {
+            Decoded::inputs(vec![Input::HeaterRemote {
                 device: heat_pump.clone(),
                 at: ts(NOW),
-                state: energybrain_core::heat_pump::HeatPumpState::Heating(Celsius::new(23.0)),
+                state: energybrain_core::heater::HeatingState::Heating(Celsius::new(23.0)),
             }])
         );
         assert_eq!(
             received(
                 r#"{"IrReceived":{"IRHVAC":{"Vendor":"MITSUBISHI_AC","Celsius":"On","Power":"Off"}}}"#
             ),
-            Decoded::inputs(vec![Input::HeatPumpRemote {
+            Decoded::inputs(vec![Input::HeaterRemote {
                 device: heat_pump,
                 at: ts(NOW),
-                state: energybrain_core::heat_pump::HeatPumpState::NotHeating,
+                state: energybrain_core::heater::HeatingState::NotHeating,
             }])
         );
         assert_eq!(received(r#"{"IRSend":"Done"}"#), Decoded::ignored());
@@ -1053,7 +1048,7 @@ pub(crate) mod tests {
                 value: Celsius::new(1.0),
                 at: ts(NOW),
             },
-            Output::PersistFloorBase {
+            Output::PersistBase {
                 device: bathroom(),
                 value: Celsius::new(1.0),
             },
@@ -1066,7 +1061,7 @@ pub(crate) mod tests {
                 hour,
                 kwh: Kwh::ZERO,
             },
-            Output::PersistFloorStats {
+            Output::PersistHeatingPower {
                 device: bathroom(),
                 heating_kw: Kw::ZERO,
             },

@@ -107,27 +107,27 @@ mod tests {
     }
 
     #[test]
-    fn a_floor_gets_its_samples_and_the_day_links_keep_the_device() {
+    fn a_heater_gets_its_samples_and_the_day_links_keep_the_device() {
         let page = device_page(
-            &device("bathroom", DeviceKind::Floor),
+            &device("bathroom", DeviceKind::Heater),
             &day(date(2026, 11, 15)),
         );
         assert_eq!(
             (page.id.as_str(), page.name.as_str()),
             ("bathroom", "The bathroom")
         );
-        assert_eq!(page.kind, DeviceKind::Floor);
+        assert_eq!(page.kind, DeviceKind::Heater);
         assert!(
             page.samples
                 .as_ref()
-                .and_then(KindSamples::as_floor)
+                .and_then(KindSamples::as_heater)
                 .is_some()
         );
         assert_eq!(
             page.at.len(),
             page.samples
                 .as_ref()
-                .and_then(KindSamples::as_floor)
+                .and_then(KindSamples::as_heater)
                 .unwrap()
                 .reported
                 .len()

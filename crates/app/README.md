@@ -53,7 +53,7 @@ separately, so a branch only one test takes would show as missed.
 On SIGTERM or Ctrl-C:
 
 1. **Restore.** `Engine::shutdown` restores every shed device in `Active` mode, without
-   changing the persisted mode. If a heat pump command's repeat is pending
+   changing the persisted mode. If a write-only heater's repeat is pending
    (`Engine::pending_repeat`), the service sleeps until it is due and sends
    `Engine::final_repeat`: the compose file's `stop_grace_period` allows for that.
 2. **MQTT.** The client disconnects and the event loop is given up to 2 s to flush.
@@ -69,4 +69,5 @@ On SIGTERM or Ctrl-C:
 - the real HTTP listener;
 - a charger mapped to MQTT topics, limited, made unavailable by its availability topic and
   released on shutdown;
-- a heat pump on a short `repeat_after_secs`, so the shutdown repeat is seen.
+- a write-only heater (an IR heat pump) on a short `repeat_after_secs`, so the shutdown
+  repeat is seen.

@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/io.rs
-assertion_line: 981
+assertion_line: 901
 expression: json(&status)
 ---
 {
@@ -80,7 +80,7 @@ expression: json(&status)
         },
         "estimated": false
       },
-      "kind": "floor",
+      "kind": "heater",
       "base": {
         "value": 26.5,
         "unit": "°C"
@@ -89,6 +89,7 @@ expression: json(&status)
         "value": 26.5,
         "unit": "°C"
       },
+      "sent": null,
       "decision": {
         "value": 22.5,
         "unit": "°C"
@@ -102,6 +103,7 @@ expression: json(&status)
       "shed": true,
       "shed_allowed": true,
       "override_until": null,
+      "metered": true,
       "power": {
         "value": 1.5,
         "unit": "kW"
@@ -185,9 +187,14 @@ expression: json(&status)
         },
         "estimated": true
       },
-      "kind": "heat_pump",
+      "kind": "heater",
       "base": {
         "value": 24.0,
+        "unit": "°C"
+      },
+      "reported": null,
+      "sent": {
+        "value": 20.0,
         "unit": "°C"
       },
       "decision": {
@@ -195,13 +202,12 @@ expression: json(&status)
         "unit": "°C"
       },
       "reasons": [],
-      "sent": {
-        "value": 20.0,
-        "unit": "°C"
-      },
       "shed": true,
       "shed_allowed": true,
-      "override_until": null
+      "override_until": null,
+      "metered": false,
+      "power": null,
+      "heating_power": null
     }
   ]
 }

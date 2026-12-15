@@ -60,9 +60,9 @@ pub struct OverCard {
 /// One part of an [`OverCard`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OverShare {
-    /// `"Floors"`, a device's name, or `"Not measured"`.
+    /// `"Heaters"`, a device's name, or `"Not measured"`.
     pub name: String,
-    /// `floors`, `ev_charger`, `monitor` or `rest` (its colour).
+    /// `heaters`, `ev_charger`, `monitor` or `rest` (its colour).
     pub kind: String,
     /// `"3.1 kWh"`.
     pub energy: String,
@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(
             parts,
             [
-                ("Floors", "floors", "1.5 kWh", "13 %"),
+                ("Heaters", "heaters", "1.5 kWh", "13 %"),
                 ("Car", "ev_charger", "2.3 kWh", "20 %"),
                 ("Heat pump", "monitor", "1.5 kWh", "13 %"),
                 ("Not measured", "rest", "6.2 kWh", "54 %"),

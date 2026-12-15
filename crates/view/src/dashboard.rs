@@ -6,7 +6,7 @@
 use energybrain_core::charger::{ChargerState, ChargerStatus, ChargerTarget};
 use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::io::{DeviceDetail, DeviceStatus, FloorStatus, HeatPumpStatus, Status};
+use energybrain_core::io::{DeviceDetail, DeviceStatus, HeaterStatus, Status};
 use energybrain_core::mode::Mode;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
 use jiff::Timestamp;
@@ -209,15 +209,8 @@ pub fn callouts(status: &Status, tz: &TimeZone) -> Vec<Callout> {
         .iter()
         .filter_map(|d| {
             let (text, tone) = match &d.detail {
-                // A floor and a heat pump read the same: a setpoint set back, or overridden.
-                DeviceDetail::Floor(FloorStatus {
-                    shed,
-                    decision,
-                    base,
-                    override_until,
-                    ..
-                })
-                | DeviceDetail::HeatPump(HeatPumpStatus {
+                // A setpoint set back, or overridden.
+                DeviceDetail::Heater(HeaterStatus {
                     shed,
                     decision,
                     base,
@@ -300,7 +293,7 @@ impl PlanView {
                     .iter()
                     .find(|r| {
                         r.icons.iter().any(|i| i.device == device)
-                            || r.floors.iter().any(|f| f == device)
+                            || r.heaters.iter().any(|f| f == device)
                     })
                     .map(|r| (r.left, r.top))
             };
@@ -540,22 +533,22 @@ mod tests {
         assert_eq!(callouts(&s, &oslo())[0].name, "bathroom");
         s.mode = Mode::Active;
         s.devices = vec![
-            fixtures::floor(
+            fixtures::heater(
                 "bathroom",
-                FloorStatus {
+                HeaterStatus {
                     shed: true,
-                    ..fixtures::floor_status()
+                    ..fixtures::heater_status()
                 },
             ),
-            fixtures::heat_pump(
+            fixtures::write_only(
                 "heat_pump",
-                HeatPumpStatus {
+                HeaterStatus {
                     shed: true,
                     decision: Some(Celsius::new(20.0)),
-                    ..fixtures::heat_pump_status()
+                    ..fixtures::write_only_status()
                 },
             ),
-            fixtures::heat_pump("idle_pump", fixtures::heat_pump_status()),
+            fixtures::write_only("idle_pump", fixtures::write_only_status()),
             charger(|c| c.limit = Some(ChargerTarget::Limit(Ampere::new(6.0)))),
             charger(|c| c.limit = Some(ChargerTarget::Pause)),
             charger(|c| c.override_until = Some(ts("2026-11-15T19:30:00Z"))),
@@ -595,7 +588,7 @@ mod tests {
                 s.rooms
                     .iter()
                     .flat_map(|r| {
-                        r.floors
+                        r.heaters
                             .iter()
                             .cloned()
                             .chain(r.icons.iter().map(|i| i.device.clone()))

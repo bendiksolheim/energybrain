@@ -13,11 +13,11 @@ dependency or API that doesn't build for the browser fails the gate.
 
 | Module | What |
 |---|---|
-| `history` | The day and month views, computed from what the store returns (`History`): local day and month bounds (23- and 25-hour DST days), each hour's limit, gaps in the sample log, the floors' and monitors' power together, the EV stacked on top, day peaks, top days, tier, hours over the target and what used them. `HistoryQuery`, `Detail` and `Site` (what the views need to know about the installation) are defined here too. |
+| `history` | The day and month views, computed from what the store returns (`History`): local day and month bounds (23- and 25-hour DST days), each hour's limit, gaps in the sample log, the heaters' and monitors' power together, the EV stacked on top, day peaks, top days, tier, hours over the target and what used them. `HistoryQuery`, `Detail` and `Site` (what the views need to know about the installation) are defined here too. |
 | `status` | `StatusBar`: what the latest `Status` looks like on the page. It is rebuilt for every status and streamed over `/api/stream`; `DeviceChip` gives each device a state (`Idle`, `Drawing`, `Shed`, `Overridden`) and a label worded for its kind. |
 | `dashboard` | The headline sentence, the month card ("305 of 312 hours within 5 kWh") and the callouts for devices in an exceptional state. These ride on the `StatusBar`. |
 | `day`, `month`, `device`, `events` | The page types for `/energy`, `/energy/month`, `/devices/<id>` and `/events`, with every label and description already written (`day::event_row` describes an event). `events` filters by `EventCategory` and device; `EventCategory::stored_kinds` maps a category to the stored event kinds. |
-| `shed` | Shed time per floor or heat pump and local day (last 7 days on `/devices`, 14 on the device's page), counted from samples in Active mode only |
+| `shed` | Shed time per heater and local day (last 7 days on `/devices`, 14 on the device's page), counted from samples in Active mode only |
 | `house`, `stack` | The house plan: `PlanView` geometry, the projection of the stacked storeys (`Camera`, `Fit`), the state colours for rooms and pins, and the plan editor's checks (plans over 256 KB are refused) |
 | `chart` | Chart geometry: scales, ticks, paths, bands and bars |
 | `fmt` | Numbers with units, and local times and dates |
@@ -37,10 +37,10 @@ dependency or API that doesn't build for the browser fails the gate.
 - **Shedding is a normal decision, not a warning.** The headline's tone follows the hour's
   outcome: `Warn` only when the hour is projected over the limit, and `Alert` when it is over,
   unreachable or the meter is stale. Shed devices and shed or release events are neutral.
-  Floors and heat pumps read "Shed to … · normally …"; the charger reads "Limited to 10 A" or
+  Heaters read "Shed to … · normally …"; the charger reads "Limited to 10 A" or
   "Paused".
 - **Hours within target** use the target tier's bound (e.g. 5 kWh) as the yardstick, not the
-  guard's relaxed limit. The energy of hours over it is split into floors, each charger,
+  guard's relaxed limit. The energy of hours over it is split into heaters, each charger,
   each monitor and "Not measured" (the meter minus the devices, never below 0).
 - **The house plan's projection.** Each `View` (`ne`/`nw`/`se`/`sw`) sets the yaw, with a
   30° tilt and perspective at 3.1 × the plan's size, fitted to a 1000-unit-wide view box.

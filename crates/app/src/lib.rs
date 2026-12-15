@@ -448,22 +448,6 @@ fn log(o: &Output) {
             let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
             info!(%device, %value, reasons = reasons.join("; "), "would write setpoint (observe)");
         }
-        Output::WriteHeatPump {
-            device,
-            setpoint,
-            reasons,
-        } => {
-            let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
-            info!(%device, %setpoint, reasons = reasons.join("; "), "write heat pump");
-        }
-        Output::WouldWriteHeatPump {
-            device,
-            setpoint,
-            reasons,
-        } => {
-            let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
-            info!(%device, %setpoint, reasons = reasons.join("; "), "would write heat pump (observe)");
-        }
         Output::WriteCharger {
             device,
             write,
@@ -488,11 +472,11 @@ fn log(o: &Output) {
         | Output::PublishStatus(_)
         | Output::PersistHour(_)
         | Output::PersistSetpointWrite { .. }
-        | Output::PersistFloorBase { .. }
-        | Output::PersistHeatPumpBase { .. }
+        | Output::PersistBase { .. }
+        | Output::PersistRemoteBase { .. }
         | Output::PersistOverride { .. }
         | Output::PersistDeviceHour { .. }
-        | Output::PersistFloorStats { .. }
+        | Output::PersistHeatingPower { .. }
         | Output::PersistMode(_)
         | Output::PersistShedAllowed { .. } => {}
     }

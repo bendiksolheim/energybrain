@@ -86,7 +86,7 @@ fn config(mqtt_port: u16, store: &Path) -> Config {
         [[device]]
         id = "bathroom"
         name = "Bathroom"
-        kind = "floor"
+        kind = "heater"
         priority = 1
         min_setpoint = 5
         max_setpoint = 35
@@ -410,7 +410,7 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
 }
 
 #[tokio::test]
-async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() {
+async fn a_write_only_heater_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() {
     let mqtt_port = broker();
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("eb.db");
@@ -426,9 +426,9 @@ async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() 
         target_kw = 5
         [[device]]
         id = "hp"
-        kind = "heat_pump"
+        kind = "heater"
         priority = 1
-        setpoint = 24
+        base_setpoint = 24
         min_setpoint = 18
         max_setpoint = 30
         nominal_kw = 1
@@ -436,7 +436,7 @@ async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() 
         settle_secs = 120
         repeat_after_secs = 1
         resend_minutes = 1
-        [device.command]
+        [device.setpoint]
         set = "cmnd/hp/IRhvac"
         template = '{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Temp":{value}}'
         [device.remote]
@@ -450,8 +450,7 @@ async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() 
     .unwrap();
     cfg.engine.devices = hp.engine.devices;
     cfg.topics.reads = hp.topics.reads;
-    cfg.topics.setpoints = Vec::new();
-    cfg.topics.commands = hp.topics.commands;
+    cfg.topics.setpoints = hp.topics.setpoints;
     cfg.topics.sheddable = hp.topics.sheddable;
     let store = Box::new(SqliteStore::open(&db).unwrap());
     let (rt, _) = runtime(cfg, store, sqlite_events(db.clone())).await;
@@ -491,9 +490,9 @@ async fn a_heat_pump_is_set_back_over_ir_and_its_restore_repeated_on_shutdown() 
         .unwrap();
     let hp = &state.devices[&energybrain_core::ids::DeviceId::new("hp").unwrap()];
     assert_eq!(
-        hp.heat_pump_base,
+        hp.remote_base,
         Some((
-            energybrain_core::heat_pump::HeatPumpState::Heating(Celsius::new(23.0)),
+            energybrain_core::heater::HeatingState::Heating(Celsius::new(23.0)),
             Celsius::new(24.0)
         ))
     );

@@ -1,4 +1,4 @@
-//! Shed time per floor: how long the guard held each floor below its base in
+//! Shed time per heater: how long the guard held each heater below its base in
 //! Active mode, per local day, so the user can see how much a heater was denied its chance to
 //! work. Read from the per-minute samples, so it reaches back as far as they are kept.
 
@@ -9,25 +9,25 @@ use jiff::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::fmt::{num, short_date};
-use crate::history::{RangeError, ShedHour, Site, range};
+use crate::history::{DeviceKind, RangeError, ShedHour, Site, range};
 
-/// Days shown per floor, today included.
+/// Days shown per heater, today included.
 pub const DAYS: i64 = 14;
 
 /// Days in the summary, today included.
 pub const WEEK: usize = 7;
 
-/// Every floor's shed time, in configuration order.
+/// Every heater's shed time, in configuration order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShedTime {
-    /// The floors.
-    pub floors: Vec<FloorShed>,
+    /// The heaters.
+    pub heaters: Vec<HeaterShed>,
 }
 
-/// One floor's shed time.
+/// One heater's shed time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FloorShed {
-    /// The floor's id.
+pub struct HeaterShed {
+    /// The heater's id.
     pub id: String,
     /// Its name.
     pub name: String,
@@ -41,7 +41,7 @@ pub struct FloorShed {
     pub days: Vec<ShedDay>,
 }
 
-/// One floor's day.
+/// One heater's day.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShedDay {
     /// `YYYY-MM-DD`.
@@ -55,9 +55,9 @@ pub struct ShedDay {
 }
 
 impl ShedTime {
-    /// The floor `id`, if it is one.
-    pub fn floor(&self, id: &str) -> Option<&FloorShed> {
-        self.floors.iter().find(|f| f.id == id)
+    /// The heater `id`, if it is one.
+    pub fn heater(&self, id: &str) -> Option<&HeaterShed> {
+        self.heaters.iter().find(|f| f.id == id)
     }
 }
 
@@ -82,7 +82,7 @@ fn hours(minutes: u32) -> String {
     format!("{} h", num(Some(f64::from(minutes) / 60.0), 1))
 }
 
-/// Every configured floor's shed time for the days up to `today`, from `rows`.
+/// Every configured heater's shed time for the days up to `today`, from `rows`.
 pub fn shed_time(site: &Site, today: Date, rows: &[ShedHour]) -> ShedTime {
     let mut by_day: BTreeMap<(&str, Date), (u32, u32)> = BTreeMap::new();
     for r in rows {
@@ -93,10 +93,10 @@ pub fn shed_time(site: &Site, today: Date, rows: &[ShedHour]) -> ShedTime {
         day.1 += r.sampled;
     }
     let dates = dates(today);
-    let floors = site
+    let heaters = site
         .devices
         .iter()
-        .filter(|d| d.kind.thermostat())
+        .filter(|d| d.kind == DeviceKind::Heater)
         .map(|d| {
             let minutes = |date: &Date| {
                 by_day
@@ -115,7 +115,7 @@ pub fn shed_time(site: &Site, today: Date, rows: &[ShedHour]) -> ShedTime {
             } else {
                 f64::from(shed) / f64::from(sampled)
             };
-            FloorShed {
+            HeaterShed {
                 id: d.id.to_string(),
                 name: d.name.clone(),
                 week: hours(shed),
@@ -146,7 +146,7 @@ pub fn shed_time(site: &Site, today: Date, rows: &[ShedHour]) -> ShedTime {
             }
         })
         .collect();
-    ShedTime { floors }
+    ShedTime { heaters }
 }
 
 #[cfg(test)]
@@ -184,13 +184,13 @@ mod tests {
                 // Eight days ago: shown per day, but not in the week.
                 row("bathroom", "2026-11-07T12:00:00Z", 45, 60),
                 row("basement", "2026-11-15T17:00:00Z", 0, 60),
-                // Not a floor of this site.
+                // Not a heater of this site.
                 row("sauna", "2026-11-15T17:00:00Z", 60, 60),
             ],
         );
-        let names: Vec<&str> = t.floors.iter().map(|f| f.name.as_str()).collect();
+        let names: Vec<&str> = t.heaters.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["Bathroom", "Basement"]);
-        let bathroom = t.floor("bathroom").unwrap();
+        let bathroom = t.heater("bathroom").unwrap();
         assert_eq!(
             (bathroom.week.as_str(), bathroom.share.as_str()),
             ("1.5 h", "75 %")
@@ -207,15 +207,15 @@ mod tests {
         assert_eq!(last.hours, Some(1.5));
         assert_eq!(last.text, "Sun 15: 1.5 h shed of 2.0 h");
         assert_eq!(bathroom.days[5].hours, Some(0.75));
-        let basement = t.floor("basement").unwrap();
+        let basement = t.heater("basement").unwrap();
         assert_eq!(
             (basement.week.as_str(), basement.share.as_str()),
             ("0.0 h", "0 %")
         );
-        assert!(t.floor("car").is_none());
+        assert!(t.heater("car").is_none());
         // Nothing sampled.
         let empty = shed_time(&site(), today, &[]);
-        let b = empty.floor("bathroom").unwrap();
+        let b = empty.heater("bathroom").unwrap();
         assert_eq!((b.share.as_str(), b.fraction), ("–", 0.0));
     }
 }

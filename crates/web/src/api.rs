@@ -86,7 +86,7 @@ pub async fn load_device(id: String, date: Option<String>) -> Result<DevicePage,
         .map_err(ServerFnError::new)
 }
 
-/// Every floor's shed time for the last two weeks.
+/// Every heater's shed time for the last two weeks.
 #[server(prefix = "/fn")]
 pub async fn load_shed_time() -> Result<ShedTime, ServerFnError> {
     energybrain_http::shed_time(&state()?)

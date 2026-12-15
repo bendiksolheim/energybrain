@@ -58,10 +58,10 @@ Devices are not in this file. They are placed in `energybrain.toml`, on each dev
 ```toml
 [[device]]
 id = "bathroom"
-kind = "floor"
+kind = "heater"
 room = "bathroom"             # a room id from house.toml
 position = [4.2, 8.1]         # optional: metres on that room's storey
 ```
 
-Floors tint their whole room. Other devices (EV charger, monitors) are icons in the room's
+Heaters (floor heating, a heat pump) tint their whole room. Other devices (EV charger, monitors) are icons in the room's
 centre, or at `position`.

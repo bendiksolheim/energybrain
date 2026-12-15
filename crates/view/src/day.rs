@@ -55,11 +55,11 @@ pub struct Samples {
     pub at: Vec<i64>,
     /// House power, kW.
     pub power: Vec<Option<f64>>,
-    /// The floors' power together, kW.
-    pub floors: Vec<Option<f64>>,
+    /// The heaters' power together, kW.
+    pub heaters: Vec<Option<f64>>,
     /// The monitors' power together, kW.
     pub monitors: Vec<Option<f64>>,
-    /// Floors and monitors together, kW: the charger is stacked on it.
+    /// Heaters and monitors together, kW: the charger is stacked on it.
     pub measured: Vec<Option<f64>>,
     /// Energy used so far in the hour, kWh.
     pub used: Vec<Option<f64>>,
@@ -76,7 +76,7 @@ pub struct Samples {
 pub struct EvSamples {
     /// The charger's power, kW.
     pub power: Vec<Option<f64>>,
-    /// Floors and monitors + charger, kW (for stacking).
+    /// Heaters and monitors + charger, kW (for stacking).
     pub stacked: Vec<Option<f64>>,
     /// Offered current, A.
     pub offered: Vec<Option<f64>>,
@@ -104,10 +104,8 @@ pub struct DeviceSamples {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum KindSamples {
-    /// A floor.
-    Floor(FloorSamples),
-    /// A heat pump.
-    HeatPump(HeatPumpSamples),
+    /// A heater.
+    Heater(HeaterSamples),
     /// An EV charger.
     EvCharger(EvSamples),
     /// A monitor.
@@ -120,11 +118,11 @@ pub enum KindSamples {
 }
 
 impl KindSamples {
-    /// A floor's samples, if this is one.
-    pub fn as_floor(&self) -> Option<&FloorSamples> {
+    /// A heater's samples, if this is one.
+    pub fn as_heater(&self) -> Option<&HeaterSamples> {
         match self {
-            Self::Floor(f) => Some(f),
-            Self::HeatPump(_) | Self::EvCharger(_) | Self::Monitor { .. } => None,
+            Self::Heater(h) => Some(h),
+            Self::EvCharger(_) | Self::Monitor { .. } => None,
         }
     }
 
@@ -132,15 +130,16 @@ impl KindSamples {
     pub fn as_ev_charger(&self) -> Option<&EvSamples> {
         match self {
             Self::EvCharger(e) => Some(e),
-            Self::Floor(_) | Self::HeatPump(_) | Self::Monitor { .. } => None,
+            Self::Heater(_) | Self::Monitor { .. } => None,
         }
     }
 }
 
-/// A floor's samples.
+/// A heater's samples. A write-only heater reports no setpoint and an unmetered one no
+/// power: those are all `None`, and it never shows as heating.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FloorSamples {
-    /// What the thermostat reported, °C.
+pub struct HeaterSamples {
+    /// What the heater reported, °C.
     pub reported: Vec<Option<f64>>,
     /// What the engine wanted, °C.
     pub decision: Vec<Option<f64>>,
@@ -152,17 +151,6 @@ pub struct FloorSamples {
     pub shed: Vec<bool>,
     /// Drawing power (above the same threshold the status bar uses).
     pub heating: Vec<bool>,
-}
-
-/// A heat pump's samples: setpoints only, since it reports nothing.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HeatPumpSamples {
-    /// What the engine wanted, °C.
-    pub decision: Vec<Option<f64>>,
-    /// The user's setpoint, °C.
-    pub base: Vec<Option<f64>>,
-    /// Shed by the guard.
-    pub shed: Vec<bool>,
 }
 
 /// One stored event, described.
@@ -351,7 +339,7 @@ pub fn day_page(site: &Site, view: &DayView) -> DayPage {
     let samples = Samples {
         at: s.at.iter().map(|t| t.as_second()).collect(),
         power: values(&s.power),
-        floors: values(&s.floors),
+        heaters: values(&s.heaters),
         monitors: values(&s.monitors),
         measured: values(&s.measured),
         used: values(&s.used),
@@ -381,18 +369,13 @@ pub fn day_page(site: &Site, view: &DayView) -> DayPage {
             id: d.id.to_string(),
             name: d.name.clone(),
             detail: match &d.series {
-                DeviceSeries::Floor(z) => KindSamples::Floor(FloorSamples {
+                DeviceSeries::Heater(z) => KindSamples::Heater(HeaterSamples {
                     reported: values(&z.reported),
                     decision: values(&z.decision),
                     base: values(&z.base),
                     power: values(&z.power),
                     shed: flags(&z.shed),
                     heating: drawing(&z.power),
-                }),
-                DeviceSeries::HeatPump(h) => KindSamples::HeatPump(HeatPumpSamples {
-                    decision: values(&h.decision),
-                    base: values(&h.base),
-                    shed: flags(&h.shed),
                 }),
                 DeviceSeries::EvCharger(e) => KindSamples::EvCharger(EvSamples {
                     power: values(&e.power),
@@ -611,7 +594,7 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
 mod tests {
     use energybrain_core::guard::{GuardEvent, ReleaseReason};
     use energybrain_core::ids::DeviceId;
-    use energybrain_core::io::{ChargerSample, FloorSample, HeatPumpSample};
+    use energybrain_core::io::{ChargerSample, HeaterSample};
     use energybrain_core::io::{Event, EventKind};
     use energybrain_core::mode::Mode;
     use energybrain_core::units::{Ampere, Celsius, Kw};
@@ -642,9 +625,9 @@ mod tests {
     fn a_zone_heats_while_it_draws_more_than_the_threshold() {
         let mut history = day_history();
         let bathroom = |power: Option<f64>| {
-            fixtures::floor_sample(
+            fixtures::heater_sample(
                 "bathroom",
-                FloorSample {
+                HeaterSample {
                     power: power.map(Kw::new),
                     ..fixtures::bathroom(true)
                 },
@@ -655,7 +638,7 @@ mod tests {
         let page = page_of(date(2026, 11, 15), history);
         assert_eq!(page.devices[0].name, "Bathroom");
         assert_eq!(page.devices[0].detail.as_ev_charger(), None);
-        let zone = page.devices[0].detail.as_floor().unwrap();
+        let zone = page.devices[0].detail.as_heater().unwrap();
         // The fourth point is the gap while the service was down.
         assert_eq!(zone.heating, [true, false, false, false, true]);
     }
@@ -713,7 +696,7 @@ mod tests {
                 detail: energybrain_core::io::SampleDetail::Monitor(Some(Kw::new(0.9))),
             });
         let page = page_of(date(2026, 11, 15), h);
-        assert_eq!(page.devices[2].detail.as_floor(), None);
+        assert_eq!(page.devices[2].detail.as_heater(), None);
         assert_eq!(page.devices[3].detail.as_ev_charger(), None);
         assert_eq!(
             page.devices[3].detail,
@@ -728,21 +711,23 @@ mod tests {
     }
 
     #[test]
-    fn a_heat_pump_gets_its_samples() {
+    fn a_write_only_heater_gets_its_samples() {
         let mut site = site();
         site.devices.push(fixtures::device(
             "living_room",
             "Living room",
-            crate::history::DeviceKind::HeatPump,
+            crate::history::DeviceKind::Heater,
         ));
         let mut h = day_history();
         h.samples[0]
             .devices
             .push(energybrain_core::io::DeviceSample {
                 id: DeviceId::new("living_room").unwrap(),
-                detail: energybrain_core::io::SampleDetail::HeatPump(HeatPumpSample {
+                detail: energybrain_core::io::SampleDetail::Heater(HeaterSample {
                     base: Some(Celsius::new(24.0)),
+                    reported: None,
                     decision: Some(Celsius::new(20.0)),
+                    power: None,
                     shed: true,
                     overridden: false,
                 }),
@@ -754,10 +739,13 @@ mod tests {
         assert_eq!(pump.name, "Living room");
         assert_eq!(
             pump.detail,
-            KindSamples::HeatPump(HeatPumpSamples {
+            KindSamples::Heater(HeaterSamples {
+                reported: vec![None; 5],
                 decision: vec![Some(20.0), None, None, None, None],
                 base: vec![Some(24.0), None, None, None, None],
+                power: vec![None; 5],
                 shed: vec![true, false, false, false, false],
+                heating: vec![false; 5],
             })
         );
     }

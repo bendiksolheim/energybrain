@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/history.rs
-assertion_line: 1209
+assertion_line: 1225
 expression: json(&compact)
 ---
 {
@@ -135,8 +135,8 @@ expression: json(&compact)
     },
     "parts": [
       {
-        "name": "Floors",
-        "kind": "floors",
+        "name": "Heaters",
+        "kind": "heaters",
         "energy": {
           "value": 0.0,
           "unit": "kWh"

@@ -24,24 +24,26 @@ sub-table named after it (`mapping.rs`).
 
 | `kind` | Sub-tables | Keys |
 |---|---|---|
-| `floor` | `[device.setpoint]` (required), `[device.power]`, `[device.energy]` | the mapping keys below |
+| `heater` | `[device.setpoint]` (required), `[device.power]`, `[device.energy]`, `[device.remote]` (write-only only) | the mapping keys below; `remote` also has `heating` |
 | `monitor` | `[device.power]` and/or `[device.energy]`, at least one | the mapping keys below |
-| `heat_pump` | `[device.command]` (required), `[device.remote]` | the mapping keys below; `remote` also has `heating` |
 | `ev_charger` | `[device.reading]` and `[device.limit]` (both required), `[device.availability]` | the charger keys below |
 
 A property's table has:
 
 | Key | Meaning |
 |---|---|
-| `get` | The topic it is read from. Required. |
+| `get` | The topic it is read from. Required, except on a heater's `setpoint`. |
 | `json` | A dotted path to a JSON number in the payload. Without it, the payload is a plain number. |
 | `unit` | The unit the device sends. Required where the property takes more than one. |
 | `match` | Only with `json`: conditions, `{ "<path>" = <value> }`, that a payload must meet to be read at all. |
-| `set` | The topic it is written to. Only on a property energybrain writes (`setpoint`, `command`), and required there. |
+| `set` | The topic it is written to. Only on a property energybrain writes (`setpoint`), and required there. |
 | `template` | Only with `set`: the payload, with `{value}` where the number goes. Without it, a plain number. |
 
-- **`get` is left out** on `command`, which is only written.
-- **A heat pump's `remote`** requires `json`, the path to the temperature, and adds
+- **A heater's `setpoint` without `get`** is write-only: energybrain can't read it back, so
+  the heater's normal setpoint is the required `base_setpoint`, and `json`, `unit` and
+  `match` are rejected there. Its access path decides which keys fit (below): the core
+  behaviour behind each is in [core's README](../core/README.md#devices).
+- **A write-only heater's `remote`** requires `json`, the path to the temperature, and adds
   `heating`: conditions like `match` that say the unit is heating. A message that meets
   `match` but not `heating` says it is off or not heating.
 - **Conditions** compare a string or a whole number with what is at a dotted path from the
@@ -52,8 +54,8 @@ A property's table has:
   and `session_energy` Wh or kWh, `setpoint` and `remote` °C, a charger's currents A. There is no free scale factor until a device needs
   one.
 - **Raw structs** carry the keys: `RawGet` for a property that is only read, `RawGetSet`
-  for one that is also written, `RawSet` for one that is only written, `RawRemote` for the
-  heat pump's remote, and `RawChargerReading` and `RawAvailability` for a charger. A
+  for one that is written and maybe read, `RawSet` for one that is only written, `RawRemote`
+  for a write-only heater's remote, and `RawChargerReading` and `RawAvailability` for a charger. A
   property only takes the keys it can use, so `set` on `power` is a parse error.
 - **Several properties may read one topic**, so a plug that sends power and energy in one
   JSON message is two `get`s of the same topic with different `json` paths.
@@ -85,10 +87,14 @@ through a change. `[device.reading]` has the topic once and a field per property
 - **Every setting is per device**, with no shared per-kind defaults: repetitive, but each
   device reads completely on its own. Only `[guard]` (`release_margin_kwh`,
   `restore_stagger_minutes`) is hour-wide.
-- **What depends on the hardware is required:** a floor's or heat pump's `min_setpoint`,
-  `max_setpoint`, `nominal_kw`, `min_shed_minutes` and `settle_secs` have no default. No
-  guess suits both a bathroom floor and a heat pump, so the file must say. Core keeps them in
-  the device's config, and only tuning with a sensible default in its `*Settings`.
+- **What depends on the hardware is required:** a heater's `min_setpoint`, `max_setpoint`,
+  `nominal_kw`, `min_shed_minutes` and `settle_secs` have no default. No guess suits both a
+  bathroom floor and a heat pump, so the file must say. Core keeps them in the device's
+  config, and only tuning with a sensible default in its `*Settings`.
+- **Keys that don't fit a heater's access path are rejected**, not ignored: `base_setpoint`,
+  `remote`, `repeat_after_secs` and `resend_minutes` need a write-only setpoint,
+  `min_interval_secs` one that is read back, and `heating_threshold_kw` and `learn_rate` a
+  `[device.power]`. A key that does nothing would mislead.
 - **Ids** are one namespace across kinds and must be unique. They key the store, topics,
   status and events.
 - **`priority`** (lower sheds first) gives one order across kinds. Monitors have none.
@@ -121,8 +127,8 @@ Other checks:
 - a monitor has at least one property;
 - quantities are finite and non-negative (or positive where zero makes no sense);
   `min_setpoint` ≤ `max_setpoint`; `learn_rate` ≤ 1;
-- a heat pump: `min_setpoint` ≤ `setpoint` ≤ `max_setpoint`, `repeat_after_secs` ≥ 1 and
-  shorter than `resend_minutes`;
+- a write-only heater: `min_setpoint` ≤ `base_setpoint` ≤ `max_setpoint`,
+  `repeat_after_secs` ≥ 1 and shorter than `resend_minutes`;
 - the charger: `phases` 1–3, `min_current` ≥ 6 A, `ttl_minutes` ≥ 2, `stale_after_secs`
   ≥ 1;
 - `position` needs a `room`;

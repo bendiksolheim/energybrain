@@ -7,18 +7,16 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 
-use crate::actuator::{Actuation, actuate};
+use crate::actuator::Actuation;
 use crate::arbiter::{Decision, arbitrate};
 use crate::charger::{Charger, ChargerActuation, ChargerTarget, ChargerWriteRecord};
 use crate::device::{Device, DeviceConfig};
 use crate::energy::{HourEnergy, Meter, MeterConfig, MeterSnapshot};
-use crate::floor::{Floor, Override, SetpointReport};
 use crate::guard::{GuardConfig, GuardInput, GuardState, ReleaseReason};
-use crate::heat_pump::{HeatPump, HeatPumpActuation, HeatPumpState, RemoteReport, Sent};
+use crate::heater::{Heater, HeatingState, Link, Override, RemoteReport, Sent, SetpointReport};
 use crate::ids::DeviceId;
 use crate::io::{
-    DeviceDetail, DeviceStatus, Event, EventKind, FloorStatus, HeatPumpStatus, Input, Load, Output,
-    Status,
+    DeviceDetail, DeviceStatus, Event, EventKind, HeaterStatus, Input, Load, Output, Status,
 };
 use crate::ladder::{Hold, Shed};
 use crate::mode::Mode;
@@ -53,16 +51,16 @@ pub struct EngineConfig {
 pub struct PersistedDevice {
     /// Runtime shed permission (any sheddable kind).
     pub shed_allowed: Option<bool>,
-    /// A floor's learned base setpoint.
+    /// A read-back heater's learned base setpoint.
     pub base: Option<Celsius>,
-    /// A heat pump's base learned from its remote, and the configured setpoint it was
-    /// learned under.
-    pub heat_pump_base: Option<(HeatPumpState, Celsius)>,
-    /// Our last write to a floor or a heat pump.
+    /// A write-only heater's base learned from its remote, and the configured setpoint it
+    /// was learned under.
+    pub remote_base: Option<(HeatingState, Celsius)>,
+    /// Our last write to a heater.
     pub last_write: Option<(Celsius, Timestamp)>,
-    /// A floor's learned heating power.
+    /// A heater's learned heating power.
     pub heating_kw: Option<Kw>,
-    /// A floor's or heat pump's override.
+    /// A heater's override.
     pub manual: Option<Override>,
     /// Our last write to a charger, until released.
     pub charger_write: Option<ChargerWriteRecord>,
@@ -90,14 +88,14 @@ impl PersistedState {
             Output::PersistSetpointWrite { device, value, at } => {
                 self.device(device).last_write = Some((*value, *at));
             }
-            Output::PersistFloorBase { device, value } => self.device(device).base = Some(*value),
-            Output::PersistHeatPumpBase {
+            Output::PersistBase { device, value } => self.device(device).base = Some(*value),
+            Output::PersistRemoteBase {
                 device,
                 base,
                 configured,
-            } => self.device(device).heat_pump_base = Some((*base, *configured)),
+            } => self.device(device).remote_base = Some((*base, *configured)),
             Output::PersistOverride { device, manual } => self.device(device).manual = *manual,
-            Output::PersistFloorStats { device, heating_kw } => {
+            Output::PersistHeatingPower { device, heating_kw } => {
                 self.device(device).heating_kw = Some(*heating_kw);
             }
             Output::PersistMode(mode) => self.mode = Some(*mode),
@@ -109,8 +107,6 @@ impl PersistedState {
             }
             Output::WriteSetpoint { .. }
             | Output::WouldWriteSetpoint { .. }
-            | Output::WriteHeatPump { .. }
-            | Output::WouldWriteHeatPump { .. }
             | Output::WriteCharger { .. }
             | Output::WouldWriteCharger { .. }
             | Output::PublishStatus(_)
@@ -145,72 +141,53 @@ impl std::fmt::Debug for Engine {
     }
 }
 
-/// Restores a floor's persisted state. Startup safety: in `Active` mode, a floor whose last
-/// write is its shed cap is taken back into the shed set (shed since that write), so the
-/// guard decides whether to keep or release it.
-fn restore_floor(z: &mut Floor, p: &PersistedDevice, resume: bool, now: Timestamp) -> Option<Shed> {
-    z.base = p.base;
-    z.last_write = p.last_write;
-    z.heating_kw = p.heating_kw;
-    z.shed_allowed_override = p.shed_allowed;
-    z.manual = p.manual;
-    let deadband = z.config.settings.deadband;
-    let left_shed = match (z.last_write, z.shed_cap(), z.base) {
-        (Some((w, _)), Some(cap), Some(base)) => {
-            (w - cap).abs() <= deadband && (w - base).abs() > deadband
-        }
-        _ => false,
-    };
-    let (_, since) = z
-        .last_write
-        .filter(|_| resume && left_shed && z.sheddable(now))?;
-    Some(Shed {
-        device: z.id().clone(),
-        since,
-        changed: since,
-        hold: Hold::Setpoint { load: z.load() },
-        reason: "still shed when the service restarted".to_owned(),
-    })
-}
-
-/// Restores a heat pump's persisted state. A base learned from the remote holds only while
-/// the configured setpoint is the one it was learned under: a changed configuration wins.
-/// Startup safety, as for floors: in `Active` mode, a unit whose last command is its shed
-/// cap goes back into the shed set, and its command counts as repeated.
-fn restore_heat_pump(
-    h: &mut HeatPump,
+/// Restores a heater's persisted state. A write-only heater's base learned from its remote
+/// holds only while the configured `base_setpoint` is the one it was learned under: a changed
+/// configuration wins. Startup safety: in `Active` mode, a heater whose last write is its
+/// shed cap is taken back into the shed set (shed since that write), so the guard decides
+/// whether to keep or release it; a write-only heater's command then counts as repeated.
+fn restore_heater(
+    h: &mut Heater,
     p: &PersistedDevice,
     resume: bool,
     now: Timestamp,
 ) -> Option<Shed> {
+    h.heating_kw = p.heating_kw;
     h.shed_allowed_override = p.shed_allowed;
     h.manual = p.manual;
-    if let Some((base, configured)) = p.heat_pump_base
-        && configured == h.config.setpoint
-    {
-        h.base = base;
+    match &mut h.link {
+        Link::ReadBack(link) => {
+            h.base = p.base;
+            link.last_write = p.last_write;
+        }
+        Link::WriteOnly(link) => {
+            if let Some((base, configured)) = p.remote_base
+                && configured == link.settings.base_setpoint
+            {
+                h.base = base.setpoint();
+            }
+            link.sent = p.last_write.map(|(value, at)| Sent {
+                value,
+                at,
+                last: at,
+                repeated: true,
+            });
+        }
     }
-    h.sent = p.last_write.map(|(value, at)| Sent {
-        value,
-        at,
-        last: at,
-        repeated: true,
-    });
-    let (cap, base, (w, since)) = (h.shed_cap()?, h.base.setpoint()?, p.last_write?);
-    let close = |a: Celsius, b: Celsius| (a - b).abs() <= crate::units::CelsiusDelta::new(0.25);
-    let left_shed = close(w, cap) && !close(w, base);
-    (resume && left_shed && h.sheddable(now)).then(|| Shed {
+    let deadband = h.config.settings.deadband;
+    let close = |a: Celsius, b: Celsius| (a - b).abs() <= deadband;
+    let (w, since) = p.last_write?;
+    let (cap, base, load) = (h.shed_cap()?, h.base?, h.load()?);
+    (resume && close(w, cap) && !close(w, base) && h.sheddable(now)).then(|| Shed {
         device: h.id().clone(),
         since,
         changed: since,
-        hold: Hold::Setpoint {
-            load: h.config.nominal_kw,
-        },
+        hold: Hold::Setpoint { load },
         reason: "still shed when the service restarted".to_owned(),
     })
 }
 
-/// Restores a charger's persisted state. Startup safety, as for floors: a limit of ours
+/// Restores a charger's persisted state. Startup safety, as for heaters: a limit of ours
 /// still in force goes back to the guard, which keeps or raises it.
 fn restore_charger(
     c: &mut Charger,
@@ -236,8 +213,8 @@ fn restore_charger(
 }
 
 impl Engine {
-    /// Builds the engine from configuration and persisted state (see [`restore_floor`],
-    /// [`restore_heat_pump`] and [`restore_charger`] for what survives a restart).
+    /// Builds the engine from configuration and persisted state (see [`restore_heater`] and
+    /// [`restore_charger`] for what survives a restart).
     pub fn new(cfg: EngineConfig, persisted: PersistedState, now: Timestamp) -> Self {
         let mode = persisted.mode.unwrap_or_default();
         let mut ledger = MonthLedger::new(cfg.calendar.month_of(HourStart::containing(now)));
@@ -252,8 +229,7 @@ impl Engine {
             let mut d = Device::new(dc.clone());
             let p = persisted.devices.get(dc.id()).unwrap_or(&none);
             let held = match &mut d {
-                Device::Floor(z) => restore_floor(z, p, resume, now),
-                Device::HeatPump(h) => restore_heat_pump(h, p, resume, now),
+                Device::Heater(h) => restore_heater(h, p, resume, now),
                 Device::Charger(c) => restore_charger(c, p, resume, now),
                 Device::Monitor(_) => None,
             };
@@ -281,8 +257,8 @@ impl Engine {
         self.mode
     }
 
-    fn floor_mut(&mut self, id: &DeviceId) -> Option<&mut Floor> {
-        self.devices.get_mut(id).and_then(Device::as_floor_mut)
+    fn heater_mut(&mut self, id: &DeviceId) -> Option<&mut Heater> {
+        self.devices.get_mut(id).and_then(Device::as_heater_mut)
     }
 
     /// Processes one input.
@@ -296,20 +272,20 @@ impl Engine {
                 let settled = self.meter.record_cumulative(at, total);
                 settled.into_iter().map(|e| self.record_hour(e)).collect()
             }
-            Input::ThermostatSetpoint { device, at, value } => self.on_setpoint(&device, at, value),
-            Input::FloorPower { device, at, power } => self
-                .floor_mut(&device)
+            Input::HeaterSetpoint { device, at, value } => self.on_setpoint(&device, at, value),
+            Input::HeaterPower { device, at, power } => self
+                .heater_mut(&device)
                 .and_then(|z| z.on_power(at, power))
-                .map(|heating_kw| Output::PersistFloorStats { device, heating_kw })
+                .map(|heating_kw| Output::PersistHeatingPower { device, heating_kw })
                 .into_iter()
                 .collect(),
-            Input::FloorEnergy { device, at, total } => self
-                .floor_mut(&device)
+            Input::HeaterEnergy { device, at, total } => self
+                .heater_mut(&device)
                 .and_then(|z| z.on_energy(at, total))
                 .map(|(hour, kwh)| Output::PersistDeviceHour { device, hour, kwh })
                 .into_iter()
                 .collect(),
-            Input::HeatPumpRemote { device, at, state } => self.on_remote(&device, at, state),
+            Input::HeaterRemote { device, at, state } => self.on_remote(&device, at, state),
             Input::MonitorPower { device, at, power } => {
                 if let Some(m) = self
                     .devices
@@ -393,18 +369,18 @@ impl Engine {
 
     fn on_setpoint(&mut self, id: &DeviceId, at: Timestamp, value: Celsius) -> Vec<Output> {
         let shed = self.guard.is_shed(id);
-        let Some(z) = self.floor_mut(id) else {
+        let Some(z) = self.heater_mut(id) else {
             return Vec::new();
         };
         let cap = if shed { z.shed_cap() } else { None };
         match z.on_setpoint(at, value, cap) {
-            SetpointReport::Echo => Vec::new(),
-            SetpointReport::NewBase(value) => vec![Output::PersistFloorBase {
+            None | Some(SetpointReport::Echo) => Vec::new(),
+            Some(SetpointReport::NewBase(value)) => vec![Output::PersistBase {
                 device: id.clone(),
                 value,
             }],
-            SetpointReport::Override(o) => vec![
-                Output::PersistFloorBase {
+            Some(SetpointReport::Override(o)) => vec![
+                Output::PersistBase {
                     device: id.clone(),
                     value: o.value,
                 },
@@ -424,18 +400,22 @@ impl Engine {
         }
     }
 
-    fn on_remote(&mut self, id: &DeviceId, at: Timestamp, state: HeatPumpState) -> Vec<Output> {
+    fn on_remote(&mut self, id: &DeviceId, at: Timestamp, state: HeatingState) -> Vec<Output> {
         let shed = self.guard.is_shed(id);
-        let Some(h) = self.devices.get_mut(id).and_then(Device::as_heat_pump_mut) else {
+        let Some(h) = self.heater_mut(id) else {
             return Vec::new();
         };
         let cap = if shed { h.shed_cap() } else { None };
-        let report = h.on_remote(at, state, cap);
+        let configured = h.write_only().map(|w| w.settings.base_setpoint);
+        // A heater that reports its setpoint has no remote to see.
+        let Some((report, configured)) = h.on_remote(at, state, cap).zip(configured) else {
+            return Vec::new();
+        };
         let mut out = vec![
-            Output::PersistHeatPumpBase {
+            Output::PersistRemoteBase {
                 device: id.clone(),
                 base: state,
-                configured: h.config.setpoint,
+                configured,
             },
             self.event(
                 at,
@@ -462,29 +442,28 @@ impl Engine {
         out
     }
 
-    /// When the earliest pending repeat of a heat pump command is due, if any. After
-    /// [`Engine::shutdown`], the service waits for it and sends [`Engine::final_repeat`].
+    /// When the earliest pending repeat of a write-only heater's command is due, if any.
+    /// After [`Engine::shutdown`], the service waits for it and sends
+    /// [`Engine::final_repeat`].
     pub fn pending_repeat(&self) -> Option<Timestamp> {
         self.devices
             .values()
-            .filter_map(Device::as_heat_pump)
-            .filter_map(HeatPump::pending_repeat)
+            .filter_map(Device::as_heater)
+            .filter_map(Heater::pending_repeat)
             .min()
     }
 
-    /// The pending repeats of heat pump commands, due or not: the last thing sent before the
-    /// service stops.
+    /// The pending repeats of write-only heaters' commands, due or not: the last thing sent
+    /// before the service stops.
     pub fn final_repeat(&mut self, at: Timestamp) -> Vec<Output> {
         self.devices
             .values_mut()
-            .filter_map(Device::as_heat_pump_mut)
+            .filter_map(Device::as_heater_mut)
             .filter_map(|h| {
-                let s = h.sent.as_mut().filter(|s| !s.repeated)?;
-                s.repeated = true;
-                s.last = at;
-                Some(Output::WriteHeatPump {
-                    device: h.config.id.clone(),
-                    setpoint: s.value,
+                let value = h.final_repeat(at)?;
+                Some(Output::WriteSetpoint {
+                    device: h.id().clone(),
+                    value,
                     reasons: Vec::new(),
                 })
             })
@@ -519,8 +498,7 @@ impl Engine {
         if new == Mode::Active {
             for d in self.devices.values_mut() {
                 match d {
-                    Device::Floor(z) => z.last_would_write = None,
-                    Device::HeatPump(h) => h.last_would_write = None,
+                    Device::Heater(h) => h.last_would_write = None,
                     Device::Charger(c) => c.last_would_write = None,
                     Device::Monitor(_) => {}
                 }
@@ -592,7 +570,7 @@ impl Engine {
             guard: &self.guard,
         };
         let proposals: Vec<Proposal> = self.policies.iter().flat_map(|p| p.propose(&ctx)).collect();
-        ctx.thermostats()
+        ctx.heaters()
             .filter_map(|t| {
                 let mine = proposals.iter().filter(|p| &p.zone == t.id());
                 arbitrate(t.range(), mine).map(|d| (t.id().clone(), d))
@@ -600,8 +578,8 @@ impl Engine {
             .collect()
     }
 
-    /// Actuates every device: floors and heat pumps towards their decisions, chargers towards
-    /// the guard's target.
+    /// Actuates every device: heaters towards their decisions, chargers towards the guard's
+    /// target.
     fn actuate_all(
         &mut self,
         now: Timestamp,
@@ -611,18 +589,9 @@ impl Engine {
         let mut out = Vec::new();
         for d in self.devices.values_mut() {
             match d {
-                Device::Floor(z) => {
-                    let restore = !self.guard.is_shed(z.id());
-                    out.extend(
-                        decisions
-                            .get(z.id())
-                            .map(|d| actuate_floor(z, d, now, mode, restore))
-                            .unwrap_or_default(),
-                    );
-                }
-                Device::HeatPump(h) => {
+                Device::Heater(h) => {
                     let shed = self.guard.is_shed(h.id());
-                    out.extend(actuate_heat_pump(h, decisions.get(h.id()), shed, now, mode));
+                    out.extend(actuate_heater(h, decisions.get(h.id()), shed, now, mode));
                 }
                 Device::Charger(c) => out.extend(actuate_charger(c, &self.guard, now, mode)),
                 Device::Monitor(_) => {}
@@ -671,41 +640,26 @@ impl Engine {
         decisions: &BTreeMap<DeviceId, Decision>,
     ) -> DeviceStatus {
         let (load, detail) = match d {
-            Device::Floor(z) => {
-                let decision = decisions.get(z.id());
-                let load = Load {
-                    power: z.load(),
-                    estimated: z.power.is_none(),
-                };
-                let status = FloorStatus {
-                    base: z.base,
-                    reported: z.reported,
-                    decision: decision.map(|d| d.value),
-                    reasons: decision.map(|d| d.reasons.clone()).unwrap_or_default(),
-                    shed: self.guard.is_shed(z.id()),
-                    shed_allowed: z.shed_allowed(),
-                    override_until: z.active_override(now).map(|o| o.until),
-                    power: z.power.map(|(p, _)| p),
-                    heating_kw: z.heating_kw,
-                };
-                (Some(load), DeviceDetail::Floor(status))
-            }
-            Device::HeatPump(h) => {
+            Device::Heater(h) => {
                 let decision = decisions.get(h.id());
                 let load = h.load().map(|power| Load {
                     power,
-                    estimated: true,
+                    estimated: !h.config.metered || h.power.is_none(),
                 });
-                let status = HeatPumpStatus {
-                    base: h.base.setpoint(),
+                let status = HeaterStatus {
+                    base: h.base,
+                    reported: h.read_back().and_then(|r| r.reported),
+                    sent: h.write_only().and_then(|w| w.sent).map(|s| s.value),
                     decision: decision.map(|d| d.value),
                     reasons: decision.map(|d| d.reasons.clone()).unwrap_or_default(),
-                    sent: h.sent.map(|s| s.value),
                     shed: self.guard.is_shed(h.id()),
                     shed_allowed: h.shed_allowed(),
                     override_until: h.active_override(now).map(|o| o.until),
+                    metered: h.config.metered,
+                    power: h.power.map(|(p, _)| p),
+                    heating_kw: h.heating_kw,
                 };
-                (load, DeviceDetail::HeatPump(status))
+                (load, DeviceDetail::Heater(status))
             }
             Device::Charger(c) => {
                 let status = c.status(now, self.guard.charger_target(c.id()));
@@ -734,46 +688,10 @@ impl Engine {
     }
 }
 
-/// Writes (or would write) a floor's decided setpoint.
-fn actuate_floor(
-    z: &mut Floor,
-    d: &Decision,
-    now: Timestamp,
-    mode: Mode,
-    restore: bool,
-) -> Vec<Output> {
-    match actuate(mode, z, d.value, now, restore) {
-        Actuation::None => Vec::new(),
-        Actuation::Write(value) => {
-            z.last_write = Some((value, now));
-            z.awaiting_echo = true;
-            vec![
-                Output::WriteSetpoint {
-                    device: z.id().clone(),
-                    value,
-                    reasons: d.reasons.clone(),
-                },
-                Output::PersistSetpointWrite {
-                    device: z.id().clone(),
-                    value,
-                    at: now,
-                },
-            ]
-        }
-        Actuation::WouldWrite(value) => {
-            z.last_would_write = Some((value, now));
-            vec![Output::WouldWriteSetpoint {
-                device: z.id().clone(),
-                value,
-                reasons: d.reasons.clone(),
-            }]
-        }
-    }
-}
-
-/// Sends (or would send) a heat pump its decided setpoint, a repeat, or a resend.
-fn actuate_heat_pump(
-    h: &mut HeatPump,
+/// Writes (or would write) a heater's decided setpoint, or repeats or resends a write-only
+/// heater's last command.
+fn actuate_heater(
+    h: &mut Heater,
     d: Option<&Decision>,
     shed: bool,
     now: Timestamp,
@@ -782,27 +700,27 @@ fn actuate_heat_pump(
     let device = h.id().clone();
     let reasons = d.map(|d| d.reasons.clone()).unwrap_or_default();
     match h.actuate(mode, d.map(|d| d.value), shed, now) {
-        HeatPumpActuation::None => Vec::new(),
-        HeatPumpActuation::Write(setpoint) => vec![
-            Output::WriteHeatPump {
+        Actuation::None => Vec::new(),
+        Actuation::Write(value) => vec![
+            Output::WriteSetpoint {
                 device: device.clone(),
-                setpoint,
+                value,
                 reasons,
             },
             Output::PersistSetpointWrite {
                 device,
-                value: setpoint,
+                value,
                 at: now,
             },
         ],
-        HeatPumpActuation::Repeat(setpoint) => vec![Output::WriteHeatPump {
+        Actuation::Repeat(value) => vec![Output::WriteSetpoint {
             device,
-            setpoint,
+            value,
             reasons,
         }],
-        HeatPumpActuation::WouldWrite(setpoint) => vec![Output::WouldWriteHeatPump {
+        Actuation::WouldWrite(value) => vec![Output::WouldWriteSetpoint {
             device,
-            setpoint,
+            value,
             reasons,
         }],
     }
@@ -847,8 +765,8 @@ mod tests {
 
     use super::*;
     use crate::energy::Quality;
-    use crate::floor::tests::{config, ts};
-    use crate::heat_pump::HeatPumpConfig;
+    use crate::heater::tests::{config, ts, write_only};
+    use crate::heater::{Access, HeaterConfig, WriteOnlySettings};
     use crate::tariff::Step;
     use crate::units::Kr;
 
@@ -870,8 +788,8 @@ mod tests {
             meter: MeterConfig::default(),
             guard: GuardConfig::default(),
             devices: vec![
-                DeviceConfig::Floor(config("bathroom", 1)),
-                DeviceConfig::Floor(config("hallway", 3)),
+                DeviceConfig::Heater(config("bathroom", 1)),
+                DeviceConfig::Heater(config("hallway", 3)),
             ],
         }
     }
@@ -887,10 +805,7 @@ mod tests {
     fn with_heat_pump() -> EngineConfig {
         let mut c = cfg();
         c.devices
-            .push(DeviceConfig::HeatPump(crate::heat_pump::tests::config(
-                "heat_pump",
-                7,
-            )));
+            .push(DeviceConfig::Heater(write_only("heat_pump", 7)));
         c
     }
 
@@ -910,35 +825,38 @@ mod tests {
     fn a_heat_pump_base_from_the_remote_holds_until_the_configured_setpoint_changes() {
         let hp = id("heat_pump");
         let mut p = PersistedState::default();
-        let remote =
-            Engine::new(with_heat_pump(), p.clone(), ts(T0)).handle(Input::HeatPumpRemote {
-                device: hp.clone(),
-                at: ts(T0),
-                state: HeatPumpState::Heating(c(22.0)),
-            });
+        let remote = Engine::new(with_heat_pump(), p.clone(), ts(T0)).handle(Input::HeaterRemote {
+            device: hp.clone(),
+            at: ts(T0),
+            state: HeatingState::Heating(c(22.0)),
+        });
         for o in &remote {
             p.apply(o);
         }
         assert_eq!(
-            p.devices[&hp].heat_pump_base,
-            Some((HeatPumpState::Heating(c(22.0)), c(24.0)))
+            p.devices[&hp].remote_base,
+            Some((HeatingState::Heating(c(22.0)), c(24.0)))
         );
-        let base = |e: &Engine| e.devices[&hp].as_heat_pump().unwrap().base;
+        let base = |e: &Engine| e.devices[&hp].as_heater().unwrap().base;
         let e = Engine::new(with_heat_pump(), p.clone(), ts(T0));
-        assert_eq!(base(&e), HeatPumpState::Heating(c(22.0)));
+        assert_eq!(base(&e), Some(c(22.0)));
         let mut changed = cfg();
-        changed.devices.push(DeviceConfig::HeatPump(HeatPumpConfig {
-            setpoint: c(23.0),
-            ..crate::heat_pump::tests::config("heat_pump", 7)
+        changed.devices.push(DeviceConfig::Heater(HeaterConfig {
+            access: Access::WriteOnly(WriteOnlySettings {
+                base_setpoint: c(23.0),
+                repeat_after: SignedDuration::from_secs(60),
+                resend_interval: SignedDuration::from_mins(10),
+            }),
+            ..write_only("heat_pump", 7)
         }));
         let mut e = Engine::new(changed, p, ts(T0));
-        assert_eq!(base(&e), HeatPumpState::Heating(c(23.0)));
-        // A remote on a device that isn't a heat pump is ignored.
+        assert_eq!(base(&e), Some(c(23.0)));
+        // A remote on a heater that reports its setpoint, or an unknown device, is ignored.
         for device in [id("bathroom"), id("nope")] {
-            let out = e.handle(Input::HeatPumpRemote {
+            let out = e.handle(Input::HeaterRemote {
                 device,
                 at: ts(T0),
-                state: HeatPumpState::NotHeating,
+                state: HeatingState::NotHeating,
             });
             assert_eq!(out, Vec::new());
         }
@@ -967,14 +885,14 @@ mod tests {
             "a stored command counts as repeated"
         );
         let out = e.shutdown(start);
-        assert!(out.iter().any(|o| matches!(o, Output::WriteHeatPump { device, setpoint, .. } if *device == hp && *setpoint == c(24.0))));
+        assert!(out.iter().any(|o| matches!(o, Output::WriteSetpoint { device, value, .. } if *device == hp && *value == c(24.0))));
         let due = start + SignedDuration::from_secs(60);
         assert_eq!(e.pending_repeat(), Some(due));
         assert_eq!(
             e.final_repeat(due),
-            vec![Output::WriteHeatPump {
+            vec![Output::WriteSetpoint {
                 device: hp.clone(),
-                setpoint: c(24.0),
+                value: c(24.0),
                 reasons: Vec::new(),
             }]
         );
@@ -996,16 +914,13 @@ mod tests {
     fn entering_active_forgets_a_heat_pumps_would_sends() {
         let hp = id("heat_pump");
         let mut e = Engine::new(with_heat_pump(), PersistedState::default(), ts(T0));
-        let h = e.devices.get_mut(&hp).and_then(Device::as_heat_pump_mut);
+        let h = e.devices.get_mut(&hp).and_then(Device::as_heater_mut);
         h.unwrap().last_would_write = Some((c(20.0), ts(T0)));
         e.handle(Input::SetMode {
             at: ts(T0),
             mode: Mode::Active,
         });
-        assert_eq!(
-            e.devices[&hp].as_heat_pump().unwrap().last_would_write,
-            None
-        );
+        assert_eq!(e.devices[&hp].as_heater().unwrap().last_would_write, None);
     }
 
     #[test]
@@ -1039,7 +954,7 @@ mod tests {
                 value: c(22.5),
                 at: ts(T0),
             },
-            Output::PersistFloorBase {
+            Output::PersistBase {
                 device: id("bathroom"),
                 value: c(26.5),
             },
@@ -1047,7 +962,7 @@ mod tests {
                 device: id("bathroom"),
                 manual: Some(o),
             },
-            Output::PersistFloorStats {
+            Output::PersistHeatingPower {
                 device: id("bathroom"),
                 heating_kw: Kw::new(1.4),
             },
@@ -1088,7 +1003,7 @@ mod tests {
             p.devices[&id("bathroom")],
             PersistedDevice {
                 base: Some(c(26.5)),
-                heat_pump_base: None,
+                remote_base: None,
                 last_write: Some((c(22.5), ts(T0))),
                 heating_kw: Some(Kw::new(1.4)),
                 shed_allowed: Some(false),
@@ -1111,25 +1026,25 @@ mod tests {
         let mut e = engine(PersistedState::default());
         let t = ts(T0);
         assert_eq!(
-            e.handle(Input::FloorPower {
+            e.handle(Input::HeaterPower {
                 device: id("bathroom"),
                 at: t,
                 power: Kw::new(1.5),
             }),
-            vec![Output::PersistFloorStats {
+            vec![Output::PersistHeatingPower {
                 device: id("bathroom"),
                 heating_kw: Kw::new(1.5),
             }]
         );
         assert_eq!(
-            e.handle(Input::FloorPower {
+            e.handle(Input::HeaterPower {
                 device: id("bathroom"),
                 at: t,
                 power: Kw::new(0.01),
             }),
             Vec::<Output>::new()
         );
-        let energy = |at: &str, total: f64| Input::FloorEnergy {
+        let energy = |at: &str, total: f64| Input::HeaterEnergy {
             device: id("bathroom"),
             at: ts(at),
             total: Kwh::new(total),
@@ -1164,17 +1079,17 @@ mod tests {
         let t = ts(T0);
         let ghost = id("ghost");
         for input in [
-            Input::ThermostatSetpoint {
+            Input::HeaterSetpoint {
                 device: ghost.clone(),
                 at: t,
                 value: c(20.0),
             },
-            Input::FloorPower {
+            Input::HeaterPower {
                 device: ghost.clone(),
                 at: t,
                 power: Kw::new(1.0),
             },
-            Input::FloorEnergy {
+            Input::HeaterEnergy {
                 device: ghost.clone(),
                 at: t,
                 total: Kwh::new(1.0),
@@ -1228,18 +1143,21 @@ mod tests {
         );
         let mut e = engine(state);
         let t = ts(T0);
-        e.handle(Input::ThermostatSetpoint {
+        e.handle(Input::HeaterSetpoint {
             device: id("bathroom"),
             at: t,
             value: c(20.0),
         });
         // Observe: base is now 20 (a user change), would-write tracking is per zone.
-        e.floor_mut(&id("bathroom")).unwrap().last_would_write = Some((c(18.0), t));
+        e.heater_mut(&id("bathroom")).unwrap().last_would_write = Some((c(18.0), t));
         e.handle(Input::SetMode {
             at: t,
             mode: Mode::Active,
         });
-        assert_eq!(e.floor_mut(&id("bathroom")).unwrap().last_would_write, None);
+        assert_eq!(
+            e.heater_mut(&id("bathroom")).unwrap().last_would_write,
+            None
+        );
     }
 
     #[test]
@@ -1275,7 +1193,7 @@ mod tests {
         assert!(out.iter().any(|o| matches!(
             o,
             Output::PublishStatus(s)
-                if s.floors().all(|(_, z)| z.decision.is_none() && z.reasons.is_empty())
+                if s.heaters().all(|(_, z)| z.decision.is_none() && z.reasons.is_empty())
         )));
         assert!(
             !out.iter()
@@ -1342,12 +1260,12 @@ mod tests {
             ..PersistedState::default()
         });
         let t0 = ts(T0) + SignedDuration::from_mins(30);
-        e.handle(Input::ThermostatSetpoint {
+        e.handle(Input::HeaterSetpoint {
             device: id("bathroom"),
             at: t0,
             value: c(26.5),
         });
-        e.handle(Input::FloorPower {
+        e.handle(Input::HeaterPower {
             device: id("bathroom"),
             at: t0,
             power: Kw::new(1.5),
@@ -1467,7 +1385,7 @@ mod tests {
             );
             assert_eq!(status.devices.len(), 3, "in configuration order");
             assert_eq!(status.devices[2].id, id("car"));
-            status.floors().count() == 2
+            status.heaters().count() == 2
         };
         assert!(
             out.iter()
@@ -1550,7 +1468,7 @@ mod tests {
             assert_eq!(e.handle(Input::Charger { device, reading: r }), Vec::new());
         }
         assert_eq!(
-            e.handle(Input::ThermostatSetpoint {
+            e.handle(Input::HeaterSetpoint {
                 device: id("car"),
                 at: ts(T0),
                 value: c(20.0),

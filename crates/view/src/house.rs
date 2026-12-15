@@ -1,5 +1,5 @@
 //! The house plan on the front page: the storeys as a stack of slabs seen in
-//! perspective from one corner ([`crate::stack`]), rooms as SVG paths, floors tinting their
+//! perspective from one corner ([`crate::stack`]), rooms as SVG paths, heaters tinting their
 //! room, other devices as icons at the room's label point or at their own position. The page
 //! shows one storey solid and the others faded, and switches between them.
 //!
@@ -76,8 +76,8 @@ pub struct RoomView {
     pub path: String,
     /// An outdoor area (drawn dashed, without walls).
     pub outdoor: bool,
-    /// The floors heating this room (device ids): they tint it.
-    pub floors: Vec<String>,
+    /// The heaters heating this room (device ids): they tint it.
+    pub heaters: Vec<String>,
     /// Label point, percent of the plan's width.
     pub left: f64,
     /// Label point, percent of the plan's height.
@@ -114,13 +114,13 @@ pub struct Pin {
 /// What the configured devices put in each room.
 #[derive(Default)]
 struct Contents {
-    floors: Vec<String>,
+    heaters: Vec<String>,
     icons: Vec<Icon>,
     pins: Vec<(Icon, Point)>,
 }
 
 /// The plan as the page draws it, with the configured devices in their rooms. Placements in
-/// rooms the plan doesn't have are left out (the upload page warns about them); a floor
+/// rooms the plan doesn't have are left out (the upload page warns about them); a heater
 /// always tints its whole room, even with a `position`.
 pub fn plan_view(house: &House, site: &Site) -> PlanView {
     let mut contents: BTreeMap<RoomId, Contents> = BTreeMap::new();
@@ -138,11 +138,11 @@ pub fn plan_view(house: &House, site: &Site) -> PlanView {
         };
         let room = contents.entry(placement.room.clone()).or_default();
         match (device.kind, placement.position) {
-            (DeviceKind::Floor, _) => room.floors.push(icon.device),
-            (DeviceKind::HeatPump | DeviceKind::EvCharger | DeviceKind::Monitor, None) => {
+            (DeviceKind::Heater, _) => room.heaters.push(icon.device),
+            (DeviceKind::EvCharger | DeviceKind::Monitor, None) => {
                 room.icons.push(icon);
             }
-            (DeviceKind::HeatPump | DeviceKind::EvCharger | DeviceKind::Monitor, Some(at)) => {
+            (DeviceKind::EvCharger | DeviceKind::Monitor, Some(at)) => {
                 room.pins.push((icon, at));
             }
         }
@@ -181,7 +181,7 @@ pub fn plan_view(house: &House, site: &Site) -> PlanView {
                             fit.percent(camera.project(at.x.value(), at.y.value(), z));
                         pins.push(Pin { icon, left, top });
                     }
-                    room_view(room, &floor, &fit, &camera, z, inside.floors, inside.icons)
+                    room_view(room, &floor, &fit, &camera, z, inside.heaters, inside.icons)
                 })
                 .collect();
             StoreyView {
@@ -319,7 +319,7 @@ fn room_view(
     fit: &Fit,
     camera: &Camera,
     z: f64,
-    floors: Vec<String>,
+    heaters: Vec<String>,
     icons: Vec<Icon>,
 ) -> RoomView {
     let label = room.outline.label_point();
@@ -344,7 +344,7 @@ fn room_view(
         name: room.name.clone(),
         path: path(floor),
         outdoor: room.outdoor,
-        floors,
+        heaters,
         left,
         top,
         name_from: NAME_WIDTHS
@@ -489,10 +489,10 @@ pub fn device_state(chips: &[DeviceChip], device: &str) -> DeviceState {
         .map_or(DeviceState::Idle, |c| c.state)
 }
 
-/// The tint of a room: the most notable state of its floors (shed, then overridden, then
-/// drawing, then idle); `None` for a room without floors.
+/// The tint of a room: the most notable state of its heaters (shed, then overridden, then
+/// drawing, then idle); `None` for a room without heaters.
 pub fn room_state(room: &RoomView, chips: &[DeviceChip]) -> Option<DeviceState> {
-    room.floors
+    room.heaters
         .iter()
         .map(|f| device_state(chips, f))
         .max_by_key(|s| rank(*s))
@@ -557,8 +557,8 @@ pub(crate) mod tests {
                 .find(|r| r.id == id)
                 .unwrap()
         };
-        assert_eq!(room("bathroom").floors, ["bathroom"]);
-        assert_eq!(room("basement").floors, ["basement"]);
+        assert_eq!(room("bathroom").heaters, ["bathroom"]);
+        assert_eq!(room("basement").heaters, ["basement"]);
         // The monitor sits in its room; the car has its own position.
         assert_eq!(room("laundry").icons[0].device, "heat_pump");
         assert_eq!(room("laundry").icons[0].kind, DeviceKind::Monitor);
@@ -624,15 +624,15 @@ pub(crate) mod tests {
         site.placements = vec![
             fixtures::placement("nobody", "bathroom", None),
             fixtures::placement("bathroom", "attic", None),
-            // A floor with a position still tints its room.
+            // A heater with a position still tints its room.
             fixtures::placement("basement", "laundry", Some(Point::new(7.0, 1.0))),
         ];
         let p = plan_view(&house, &site);
         let rooms: Vec<_> = p.storeys.iter().flat_map(|s| &s.rooms).collect();
         let tinted: Vec<_> = rooms
             .iter()
-            .filter(|r| !r.floors.is_empty())
-            .map(|r| (r.id.as_str(), r.floors.clone()))
+            .filter(|r| !r.heaters.is_empty())
+            .map(|r| (r.id.as_str(), r.heaters.clone()))
             .collect();
         assert_eq!(tinted, [("laundry", vec!["basement".to_owned()])]);
         assert!(rooms.iter().all(|r| r.icons.is_empty()));
@@ -723,7 +723,7 @@ pub(crate) mod tests {
         DeviceChip {
             id: id.to_owned(),
             name: id.to_owned(),
-            kind: "floor".to_owned(),
+            kind: "heater".to_owned(),
             state,
             label: String::new(),
             setpoint: None,
@@ -734,11 +734,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rooms_take_their_most_notable_floor_state() {
+    fn rooms_take_their_most_notable_heater_state() {
         use DeviceState::{Drawing, Idle, Overridden, Shed};
         let mut room = plan().storeys[1].rooms[0].clone();
         assert_eq!(room_state(&room, &[]), None);
-        room.floors = vec!["a".into(), "b".into()];
+        room.heaters = vec!["a".into(), "b".into()];
         let chips = |a, b| [chip("a", a), chip("b", b)];
         assert_eq!(room_state(&room, &chips(Idle, Idle)), Some(Idle));
         assert_eq!(room_state(&room, &chips(Idle, Drawing)), Some(Drawing));

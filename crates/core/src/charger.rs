@@ -689,7 +689,7 @@ pub struct ChargerStatus {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::floor::tests::ts;
+    use crate::heater::tests::ts;
 
     pub(crate) fn reading(at: &str, state: ChargerState, power: f64) -> ChargerReading {
         ChargerReading {

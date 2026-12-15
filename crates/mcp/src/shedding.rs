@@ -1,4 +1,4 @@
-//! The `shedding` tool: how many minutes the guard held each floor below its
+//! The `shedding` tool: how many minutes the guard held each heater below its
 //! normal setpoint in Active mode, out of the minutes sampled, per hour or grouped. Read from
 //! the per-minute samples (`ShedHour`), so it reaches back as far as they are kept.
 
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use energybrain_core::time::HourStart;
-use energybrain_view::history::{ShedHour, Site, SiteDevice};
+use energybrain_view::history::{DeviceKind, ShedHour, Site, SiteDevice};
 use jiff::civil::Date;
 use rmcp::schemars;
 use serde::Deserialize;
@@ -25,7 +25,7 @@ pub struct Request {
     pub group: Option<Group>,
 }
 
-/// One hour: the minutes sampled (the most of any floor) and each floor's shed minutes.
+/// One hour: the minutes sampled (the most of any heater) and each heater's shed minutes.
 struct Hour {
     at: HourStart,
     sampled: u32,
@@ -34,22 +34,22 @@ struct Hour {
 
 /// The table for the local dates `[from, to]` from `rows` (read with `Detail::Shed`).
 pub fn table(site: &Site, from: Date, to: Date, group: Group, rows: &[ShedHour]) -> String {
-    let floors: Vec<_> = site
+    let heaters: Vec<_> = site
         .devices
         .iter()
-        .filter(|d| d.kind.thermostat())
+        .filter(|d| d.kind == DeviceKind::Heater)
         .collect();
     let mut hours: BTreeMap<HourStart, Hour> = BTreeMap::new();
-    // Each floor's (shed, sampled) minutes over the range.
-    let mut totals = vec![(0, 0); floors.len()];
+    // Each heater's (shed, sampled) minutes over the range.
+    let mut totals = vec![(0, 0); heaters.len()];
     for r in rows {
-        let Some(i) = floors.iter().position(|f| f.id == r.device) else {
+        let Some(i) = heaters.iter().position(|f| f.id == r.device) else {
             continue;
         };
         let h = hours.entry(r.hour).or_insert_with(|| Hour {
             at: r.hour,
             sampled: 0,
-            shed: vec![None; floors.len()],
+            shed: vec![None; heaters.len()],
         });
         h.sampled = h.sampled.max(r.sampled);
         h.shed[i] = Some(r.shed);
@@ -58,11 +58,15 @@ pub fn table(site: &Site, from: Date, to: Date, group: Group, rows: &[ShedHour])
     }
     let hours: Vec<Hour> = hours.into_values().collect();
 
-    let mut out = notes(site, from, to, group, hours.len(), &floors, &totals);
-    let floors = cells(floors.iter().map(|f| format!("{}_shed_min", f.id.as_str())));
+    let mut out = notes(site, from, to, group, hours.len(), &heaters, &totals);
+    let heaters = cells(
+        heaters
+            .iter()
+            .map(|f| format!("{}_shed_min", f.id.as_str())),
+    );
     if group == Group::Hour {
-        let _ = writeln!(out, "# Empty cell: the floor was not sampled that hour.");
-        let _ = writeln!(out, "hour,sampled_min{floors}");
+        let _ = writeln!(out, "# Empty cell: the heater was not sampled that hour.");
+        let _ = writeln!(out, "hour,sampled_min{heaters}");
         let starts: Vec<HourStart> = hours.iter().map(|h| h.at).collect();
         for (h, label) in hours.iter().zip(hour_labels(site, &starts)) {
             let shed = cells(
@@ -74,7 +78,7 @@ pub fn table(site: &Site, from: Date, to: Date, group: Group, rows: &[ShedHour])
         }
         return out;
     }
-    let _ = writeln!(out, "{},hours,sampled_min{floors}", group.key());
+    let _ = writeln!(out, "{},hours,sampled_min{heaters}", group.key());
     if group == Group::Day {
         let mut days: BTreeMap<Date, Vec<&Hour>> = BTreeMap::new();
         for h in &hours {
@@ -99,14 +103,14 @@ pub fn table(site: &Site, from: Date, to: Date, group: Group, rows: &[ShedHour])
     out
 }
 
-/// The `#` lines above the table: what it is, how to read it and each floor's total.
+/// The `#` lines above the table: what it is, how to read it and each heater's total.
 fn notes(
     site: &Site,
     from: Date,
     to: Date,
     group: Group,
     hours: usize,
-    floors: &[&SiteDevice],
+    heaters: &[&SiteDevice],
     totals: &[(u32, u32)],
 ) -> String {
     let mut out = String::new();
@@ -118,14 +122,14 @@ fn notes(
     };
     let _ = writeln!(
         out,
-        "# Minutes each floor was shed, {what}, {from} to {to} ({} local time); {} hours with \
+        "# Minutes each heater was shed, {what}, {from} to {to} ({} local time); {} hours with \
          samples.",
         zone_name(site),
         hours
     );
     let _ = writeln!(
         out,
-        "# Shed: the guard held the floor below its normal setpoint, in Active mode only. \
+        "# Shed: the guard held the heater below its normal setpoint, in Active mode only. \
          sampled_min: the minutes energybrain sampled (once a minute while running, Observe \
          mode included); shed minutes are out of those."
     );
@@ -133,7 +137,7 @@ fn notes(
         out,
         "# Samples are kept for 90 days by default: older days have none."
     );
-    let total: Vec<String> = floors
+    let total: Vec<String> = heaters
         .iter()
         .zip(totals)
         .map(|(f, &(shed, sampled))| {
@@ -154,7 +158,7 @@ fn notes(
     out
 }
 
-/// `label`, the number of hours, and the minutes of `rows` added up (a floor's missing hour
+/// `label`, the number of hours, and the minutes of `rows` added up (a heater's missing hour
 /// as 0).
 fn sum_row(out: &mut String, label: &str, rows: &[&Hour]) {
     let sampled: u32 = rows.iter().map(|h| h.sampled).sum();
@@ -192,7 +196,7 @@ pub(crate) mod tests {
             // Monday 17:00.
             row("bathroom", "2026-10-26T16:00:00Z", 60, 60),
             row("basement", "2026-10-26T16:00:00Z", 30, 60),
-            // Not a configured floor: left out.
+            // Not a configured heater: left out.
             row("sauna", "2026-10-26T16:00:00Z", 60, 60),
         ]
     }
@@ -228,7 +232,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn without_samples_floors_are_named_not_sampled() {
+    fn without_samples_heaters_are_named_not_sampled() {
         let out = table(
             &site(),
             date(2026, 12, 1),

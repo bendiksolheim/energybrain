@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/day.rs
-assertion_line: 597
+assertion_line: 619
 expression: "serde_json::to_string_pretty(&page).unwrap()"
 ---
 {
@@ -417,7 +417,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
       null,
       6.0
     ],
-    "floors": [
+    "heaters": [
       1.4,
       1.4,
       1.4,
@@ -471,7 +471,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
     {
       "id": "bathroom",
       "name": "Bathroom",
-      "kind": "floor",
+      "kind": "heater",
       "reported": [
         26.5,
         22.5,
@@ -518,7 +518,7 @@ expression: "serde_json::to_string_pretty(&page).unwrap()"
     {
       "id": "basement",
       "name": "Basement",
-      "kind": "floor",
+      "kind": "heater",
       "reported": [
         null,
         null,

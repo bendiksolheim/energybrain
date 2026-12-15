@@ -517,7 +517,7 @@ a.card:hover { transform: translateY(-1px); box-shadow: 0 1px 2px rgba(70, 50, 2
 .problem.warning { border-left: 4px solid var(--warn); }
 .placed { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
 
-/* Shed time (§15): each floor's share of the last week, and a floor's shed hours per day. */
+/* Shed time (§15): each heater's share of the last week, and a heater's shed hours per day. */
 .shed-week { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .shed-week li {
   display: grid; grid-template-columns: minmax(6em, 9em) 1fr auto; gap: 12px; align-items: center;
@@ -548,7 +548,7 @@ a.card:hover { transform: translateY(-1px); box-shadow: 0 1px 2px rgba(70, 50, 2
 .within h2 { margin-bottom: 4px; }
 .parts-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--surface-2); gap: 2px; }
 .parts-bar i { display: block; height: 100%; }
-.part.floors { background: var(--s1); }
+.part.heaters { background: var(--s1); }
 .part.ev_charger { background: var(--s2); }
 .part.monitor { background: var(--s3); }
 .part.rest { background: var(--other); }

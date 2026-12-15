@@ -16,14 +16,13 @@ use std::path::Path;
 use energybrain_core::charger::ChargerWriteRecord;
 use energybrain_core::energy::{HourEnergy, Quality};
 use energybrain_core::engine::{PersistedDevice, PersistedState};
-use energybrain_core::floor::Override;
 use energybrain_core::guard::GuardEvent;
 use energybrain_core::guard::GuardStatus;
-use energybrain_core::heat_pump::HeatPumpState;
+use energybrain_core::heater::{HeatingState, Override};
 use energybrain_core::ids::DeviceId;
 use energybrain_core::io::{
-    ChargerSample, DeviceSample, Event, EventKind, FloorSample, HeatPumpSample, Output, Sample,
-    SampleDetail, Status,
+    ChargerSample, DeviceSample, Event, EventKind, HeaterSample, Output, Sample, SampleDetail,
+    Status,
 };
 use energybrain_core::mode::Mode;
 use energybrain_core::time::HourStart;
@@ -195,6 +194,10 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE devices ADD COLUMN heating INTEGER;
     ALTER TABLE devices ADD COLUMN configured_base REAL;
 ",
+    // 7: floors and heat pumps are one kind, the heater.
+    "
+    UPDATE device_samples SET kind = 'heater' WHERE kind IN ('floor', 'heat_pump');
+",
 ];
 
 /// Event kinds that had no device before migration 4: the charger's.
@@ -262,20 +265,12 @@ struct DeviceRow {
 impl DeviceRow {
     fn of(d: &SampleDetail) -> Self {
         match d {
-            SampleDetail::Floor(f) => Self {
-                kind: "floor",
-                base: f.base.map(Celsius::value),
-                reported: f.reported.map(Celsius::value),
-                decision: f.decision.map(Celsius::value),
-                power: f.power.map(Kw::value),
-                shed: f.shed,
-                overridden: f.overridden,
-                ..Self::default()
-            },
-            SampleDetail::HeatPump(h) => Self {
-                kind: "heat_pump",
+            SampleDetail::Heater(h) => Self {
+                kind: "heater",
                 base: h.base.map(Celsius::value),
+                reported: h.reported.map(Celsius::value),
                 decision: h.decision.map(Celsius::value),
+                power: h.power.map(Kw::value),
                 shed: h.shed,
                 overridden: h.overridden,
                 ..Self::default()
@@ -616,7 +611,7 @@ impl SqliteStore {
         .collect()
     }
 
-    /// Per thermostat (floor or heat pump) and hour with samples in `[from, to)`: the minutes
+    /// Per heater and hour with samples in `[from, to)`: the minutes
     /// it was shed in Active mode and the minutes it was sampled (a sample is one minute),
     /// oldest hour first, then by id. Observe mode's would-be sheds don't count: they denied
     /// it nothing.
@@ -629,7 +624,7 @@ impl SqliteStore {
             "SELECT d.device, d.at / 3600 * 3600,
                     SUM(d.shed AND s.mode = 'active'), COUNT(*)
              FROM device_samples d JOIN samples s ON s.at = d.at
-             WHERE d.kind IN ('floor', 'heat_pump') AND d.at >= ?1 AND d.at < ?2
+             WHERE d.kind = 'heater' AND d.at >= ?1 AND d.at < ?2
              GROUP BY d.device, d.at / 3600 ORDER BY 2, 1",
         )?;
         let rows = stmt.query_map(params![from.as_second(), to.as_second()], read_shed_hour)?;
@@ -748,10 +743,10 @@ fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
                 &[&value.value(), &at.as_second()],
             )?;
         }
-        Output::PersistFloorBase { device, value } => {
+        Output::PersistBase { device, value } => {
             upsert_device(tx, device.as_str(), "base", &[&value.value()])?;
         }
-        Output::PersistHeatPumpBase {
+        Output::PersistRemoteBase {
             device,
             base,
             configured,
@@ -774,7 +769,7 @@ fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
                 &[&value, &until],
             )?;
         }
-        Output::PersistFloorStats { device, heating_kw } => {
+        Output::PersistHeatingPower { device, heating_kw } => {
             upsert_device(tx, device.as_str(), "heating_kw", &[&heating_kw.value()])?;
         }
         Output::PersistShedAllowed { device, allowed } => {
@@ -803,8 +798,6 @@ fn apply_one(tx: &Transaction<'_>, o: &Output) -> Result<(), StoreError> {
         }
         Output::WriteSetpoint { .. }
         | Output::WouldWriteSetpoint { .. }
-        | Output::WriteHeatPump { .. }
-        | Output::WouldWriteHeatPump { .. }
         | Output::WriteCharger { .. }
         | Output::WouldWriteCharger { .. }
         | Output::PublishStatus(_) => {}
@@ -886,17 +879,17 @@ impl DeviceStateRow {
             _ => None,
         };
         // A heat pump's base: its setpoint while heating, under the setpoint configured then.
-        let (base, heat_pump_base) = match (self.heating, self.configured_base) {
+        let (base, remote_base) = match (self.heating, self.configured_base) {
             (Some(heating), Some(configured)) => {
                 let state = match (heating, self.base) {
-                    (true, Some(v)) => HeatPumpState::Heating(Celsius::new(v)),
+                    (true, Some(v)) => HeatingState::Heating(Celsius::new(v)),
                     (true, None) => {
                         return Err(StoreError::Corrupt(format!(
                             "{}: heating without a setpoint",
                             self.device
                         )));
                     }
-                    (false, _) => HeatPumpState::NotHeating,
+                    (false, _) => HeatingState::NotHeating,
                 };
                 (None, Some((state, Celsius::new(configured))))
             }
@@ -906,7 +899,7 @@ impl DeviceStateRow {
             device_id(&self.device)?,
             PersistedDevice {
                 base,
-                heat_pump_base,
+                remote_base,
                 last_write,
                 heating_kw: self.heating_kw.map(Kw::new),
                 shed_allowed: self.shed_allowed,
@@ -1028,7 +1021,7 @@ impl DeviceSampleRow {
 
     fn into_device_sample(self) -> Result<(i64, DeviceSample), StoreError> {
         let detail = match self.kind.as_str() {
-            "floor" => SampleDetail::Floor(FloorSample {
+            "heater" => SampleDetail::Heater(HeaterSample {
                 base: self.base.map(Celsius::new),
                 reported: self.reported.map(Celsius::new),
                 decision: self.decision.map(Celsius::new),
@@ -1041,12 +1034,6 @@ impl DeviceSampleRow {
                 offered: self.offered.map(Ampere::new),
                 max: self.max.map(Ampere::new),
                 limit: self.limit.map(Ampere::new),
-                overridden: self.overridden,
-            }),
-            "heat_pump" => SampleDetail::HeatPump(HeatPumpSample {
-                base: self.base.map(Celsius::new),
-                decision: self.decision.map(Celsius::new),
-                shed: self.shed,
                 overridden: self.overridden,
             }),
             "monitor" => SampleDetail::Monitor(self.power.map(Kw::new)),
@@ -1197,7 +1184,7 @@ mod tests {
     };
     use energybrain_core::energy::Freshness;
     use energybrain_core::guard::ReleaseReason;
-    use energybrain_core::io::{FloorStatus, HeatPumpStatus, fixtures};
+    use energybrain_core::io::{HeaterStatus, fixtures};
     use energybrain_core::peaks::{HourLimit, LimitBasis};
     use energybrain_core::tariff::{Tier, TierIndex};
     use energybrain_core::units::Kr;
@@ -1238,7 +1225,7 @@ mod tests {
             e("2026-11-15T17:00:00Z", 4.0, Quality::Estimated),
             e("2026-11-15T17:00:00Z", 4.2, Quality::Measured),
             e("2026-11-15T18:00:00Z", 2.0, Quality::Interpolated),
-            Output::PersistFloorBase {
+            Output::PersistBase {
                 device: zone("bathroom"),
                 value: Celsius::new(26.5),
             },
@@ -1247,7 +1234,7 @@ mod tests {
                 value: Celsius::new(22.5),
                 at: ts("2026-11-15T17:20:00Z"),
             },
-            Output::PersistFloorStats {
+            Output::PersistHeatingPower {
                 device: zone("bathroom"),
                 heating_kw: Kw::new(1.45),
             },
@@ -1278,9 +1265,9 @@ mod tests {
                 hour: hour("2026-11-15T17:00:00Z"),
                 kwh: Kwh::new(1.2),
             },
-            Output::PersistHeatPumpBase {
+            Output::PersistRemoteBase {
                 device: zone("living_room"),
-                base: HeatPumpState::Heating(Celsius::new(22.0)),
+                base: HeatingState::Heating(Celsius::new(22.0)),
                 configured: Celsius::new(24.0),
             },
             Output::PersistSetpointWrite {
@@ -1288,14 +1275,14 @@ mod tests {
                 value: Celsius::new(18.0),
                 at: ts("2026-11-15T17:20:00Z"),
             },
-            Output::PersistHeatPumpBase {
+            Output::PersistRemoteBase {
                 device: zone("bedroom"),
-                base: HeatPumpState::Heating(Celsius::new(21.0)),
+                base: HeatingState::Heating(Celsius::new(21.0)),
                 configured: Celsius::new(21.0),
             },
-            Output::PersistHeatPumpBase {
+            Output::PersistRemoteBase {
                 device: zone("bedroom"),
-                base: HeatPumpState::NotHeating,
+                base: HeatingState::NotHeating,
                 configured: Celsius::new(21.0),
             },
             Output::PersistMode(Mode::Observe),
@@ -1422,16 +1409,6 @@ mod tests {
                 value: Celsius::new(22.5),
                 reasons: vec![],
             },
-            Output::WriteHeatPump {
-                device: zone("living_room"),
-                setpoint: Celsius::new(18.0),
-                reasons: vec![],
-            },
-            Output::WouldWriteHeatPump {
-                device: zone("living_room"),
-                setpoint: Celsius::new(18.0),
-                reasons: vec![],
-            },
             Output::WriteCharger {
                 device: DeviceId::new("car").unwrap(),
                 write: ChargerWrite {
@@ -1494,18 +1471,18 @@ mod tests {
         assert_eq!(loaded.devices[&zone("basement")].manual, None);
         let pump = &loaded.devices[&zone("living_room")];
         assert_eq!(
-            (pump.base, pump.heat_pump_base),
+            (pump.base, pump.remote_base),
             (
                 None,
                 Some((
-                    HeatPumpState::Heating(Celsius::new(22.0)),
+                    HeatingState::Heating(Celsius::new(22.0)),
                     Celsius::new(24.0)
                 ))
             )
         );
         assert_eq!(
-            loaded.devices[&zone("bedroom")].heat_pump_base,
-            Some((HeatPumpState::NotHeating, Celsius::new(21.0)))
+            loaded.devices[&zone("bedroom")].remote_base,
+            Some((HeatingState::NotHeating, Celsius::new(21.0)))
         );
     }
 
@@ -1603,19 +1580,19 @@ mod tests {
                 price: Kr::new(233.0),
             },
             devices: vec![
-                fixtures::floor(
+                fixtures::heater(
                     "bathroom",
-                    FloorStatus {
+                    HeaterStatus {
                         base: Some(Celsius::new(26.5)),
                         reported: Some(Celsius::new(22.5)),
                         decision: Some(Celsius::new(22.5)),
                         shed: true,
                         override_until: Some(at),
                         power: Some(Kw::new(1.4)),
-                        ..fixtures::floor_status()
+                        ..fixtures::heater_status()
                     },
                 ),
-                fixtures::floor("basement", fixtures::floor_status()),
+                fixtures::heater("basement", fixtures::heater_status()),
             ],
         }
     }
@@ -1663,11 +1640,83 @@ mod tests {
             tx.commit().unwrap();
         }
         let s = SqliteStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 6);
+        assert_eq!(s.schema_version().unwrap(), 7);
         let samples = s.samples(Timestamp::MIN, Timestamp::MAX).unwrap();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].power, Some(Kw::new(6.1)));
         assert_eq!(samples[0].devices, []);
+    }
+
+    /// Migration 7 gives floors' and heat pumps' samples the heater kind, and their state
+    /// loads as it was.
+    #[test]
+    fn migration_7_makes_floors_and_heat_pumps_heaters() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v6.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(
+                "CREATE TABLE schema_version (version INTEGER NOT NULL);
+                 INSERT INTO schema_version VALUES (6);",
+            )
+            .unwrap();
+            for sql in &MIGRATIONS[..6] {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.execute_batch(
+                "INSERT INTO samples VALUES (1794763200, 'active', 'shedding', 6.1, 1.5, 5.2, 5, 4.7);
+                 INSERT INTO device_samples VALUES
+                     (1794763200, 'bathroom', 0, 'floor', 26.5, 22.5, 22.5, 1.4, NULL, NULL, NULL, 1, 0),
+                     (1794763200, 'heat_pump', 1, 'heat_pump', 24.0, NULL, 20.0, NULL, NULL, NULL, NULL, 1, 0);
+                 INSERT INTO devices (device, base, heating, configured_base)
+                     VALUES ('heat_pump', 22.0, 1, 24.0);",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let s = SqliteStore::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), 7);
+        let samples = s.samples(Timestamp::MIN, Timestamp::MAX).unwrap();
+        let heaters: Vec<_> = samples[0]
+            .heaters()
+            .map(|(id, h)| (id.as_str(), *h))
+            .collect();
+        assert_eq!(
+            heaters,
+            [
+                (
+                    "bathroom",
+                    HeaterSample {
+                        base: Some(Celsius::new(26.5)),
+                        reported: Some(Celsius::new(22.5)),
+                        decision: Some(Celsius::new(22.5)),
+                        power: Some(Kw::new(1.4)),
+                        shed: true,
+                        overridden: false,
+                    }
+                ),
+                (
+                    "heat_pump",
+                    HeaterSample {
+                        base: Some(Celsius::new(24.0)),
+                        reported: None,
+                        decision: Some(Celsius::new(20.0)),
+                        power: None,
+                        shed: true,
+                        overridden: false,
+                    }
+                ),
+            ]
+        );
+        let state = s.load(Timestamp::MIN).unwrap();
+        assert_eq!(
+            state.devices[&zone("heat_pump")].remote_base,
+            Some((
+                HeatingState::Heating(Celsius::new(22.0)),
+                Celsius::new(24.0)
+            ))
+        );
     }
 
     /// A version 3 database (before the device list) with a little of everything, in the
@@ -1741,7 +1790,7 @@ mod tests {
         let path = dir.path().join("v3.db");
         v3_database(&path);
         let mut s = SqliteStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 6);
+        assert_eq!(s.schema_version().unwrap(), 7);
         // Without a charger configured, its old data waits.
         assert_eq!(s.adopt_charger(None).unwrap(), Adopted::default());
         let car = zone("car");
@@ -1762,7 +1811,7 @@ mod tests {
             state.devices[&zone("bathroom")],
             PersistedDevice {
                 base: Some(Celsius::new(26.5)),
-                heat_pump_base: None,
+                remote_base: None,
                 last_write: Some((Celsius::new(22.5), ts("2026-11-15T17:20:00Z"))),
                 heating_kw: Some(Kw::new(1.45)),
                 shed_allowed: Some(false),
@@ -1805,7 +1854,7 @@ mod tests {
             [
                 DeviceSample {
                     id: zone("bathroom"),
-                    detail: SampleDetail::Floor(FloorSample {
+                    detail: SampleDetail::Heater(HeaterSample {
                         base: Some(Celsius::new(26.5)),
                         reported: Some(Celsius::new(22.5)),
                         decision: Some(Celsius::new(22.5)),
@@ -1944,13 +1993,13 @@ mod tests {
         later
             .devices
             .push(fixtures::monitor("heat_pump", Some(0.9)));
-        later.devices.push(fixtures::heat_pump(
+        later.devices.push(fixtures::write_only(
             "living_room",
-            HeatPumpStatus {
+            HeaterStatus {
                 decision: Some(Celsius::new(20.0)),
                 shed: true,
                 override_until: Some(ts("2026-11-15T19:00:00Z")),
-                ..fixtures::heat_pump_status()
+                ..fixtures::write_only_status()
             },
         ));
         publish(
@@ -1976,10 +2025,15 @@ mod tests {
             "status order kept"
         );
         assert_eq!(
-            samples[1].heat_pumps().next().map(|(_, h)| *h),
-            Some(HeatPumpSample {
+            samples[1]
+                .heaters()
+                .find(|(id, _)| id.as_str() == "living_room")
+                .map(|(_, h)| *h),
+            Some(HeaterSample {
                 base: Some(Celsius::new(24.0)),
+                reported: None,
                 decision: Some(Celsius::new(20.0)),
+                power: None,
                 shed: true,
                 overridden: true,
             })
@@ -2003,11 +2057,11 @@ mod tests {
             let mut st = status(t);
             st.mode = mode;
             st.devices.push(fixtures::charger("car", charger_status()));
-            st.devices.push(fixtures::heat_pump(
+            st.devices.push(fixtures::write_only(
                 "living_room",
-                HeatPumpStatus {
+                HeaterStatus {
                     shed: true,
-                    ..fixtures::heat_pump_status()
+                    ..fixtures::write_only_status()
                 },
             ));
             st
@@ -2168,11 +2222,11 @@ mod tests {
         let path = dir.path().join("eb.db");
         {
             let mut s = SqliteStore::open(&path).unwrap();
-            assert_eq!(s.schema_version().unwrap(), 6);
+            assert_eq!(s.schema_version().unwrap(), 7);
             s.apply(&outputs()).unwrap();
         }
         let s = SqliteStore::open(&path).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 6);
+        assert_eq!(s.schema_version().unwrap(), 7);
         assert_eq!(s.load(ts(SINCE)).unwrap(), expected(ts(SINCE)));
     }
 
@@ -2214,7 +2268,7 @@ mod tests {
         let err = SqliteStore::open(&path).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "database schema version 99 is newer than this build knows (6)"
+            "database schema version 99 is newer than this build knows (7)"
         );
     }
 
@@ -2374,13 +2428,13 @@ mod tests {
             "corrupt store: guard \"busy\""
         );
         assert!(corrupt_sample(&format!(
-            "{} INSERT INTO device_samples VALUES (1794848400, 'Bad Zone', 0, 'floor', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0)",
+            "{} INSERT INTO device_samples VALUES (1794848400, 'Bad Zone', 0, 'heater', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0)",
             sample("observe", "idle")
         ))
         .starts_with("corrupt store: device id"));
         assert_eq!(
             corrupt_sample(&format!(
-                "{} INSERT INTO device_samples VALUES (1794848460, 'bathroom', 0, 'floor', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0)",
+                "{} INSERT INTO device_samples VALUES (1794848460, 'bathroom', 0, 'heater', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0)",
                 sample("observe", "idle")
             )),
             "corrupt store: device sample at 1794848460 has no sample"
@@ -2430,8 +2484,6 @@ mod tests {
                 o,
                 Output::WriteSetpoint { .. }
                     | Output::WouldWriteSetpoint { .. }
-                    | Output::WriteHeatPump { .. }
-                    | Output::WouldWriteHeatPump { .. }
                     | Output::WriteCharger { .. }
                     | Output::WouldWriteCharger { .. }
                     | Output::PublishStatus(_)
@@ -2484,7 +2536,7 @@ mod tests {
         s.conn
             .execute_batch(
                 "INSERT INTO samples VALUES (1794848400, 'active', 'idle', NULL, 1, NULL, 5, 4.7);
-                 INSERT INTO device_samples VALUES (1794848400, 'Bad Zone', 0, 'floor', NULL,
+                 INSERT INTO device_samples VALUES (1794848400, 'Bad Zone', 0, 'heater', NULL,
                      NULL, NULL, NULL, NULL, NULL, NULL, 1, 0);",
             )
             .unwrap();

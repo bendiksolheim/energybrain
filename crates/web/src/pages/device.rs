@@ -3,8 +3,9 @@
 
 use std::sync::Arc;
 
-use energybrain_view::day::{EvSamples, FloorSamples, HeatPumpSamples, KindSamples};
+use energybrain_view::day::{EvSamples, HeaterSamples, KindSamples};
 use energybrain_view::device::DevicePage as Device;
+use energybrain_view::history::DeviceKind;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_params_map, use_query_map};
 
@@ -78,8 +79,7 @@ fn DeviceView(page: Device) -> impl IntoView {
     };
     let chart = match page.samples.clone() {
         Some(_) if page.at.is_empty() => None,
-        Some(KindSamples::Floor(f)) => Some(view! { <FloorChart m f/> }.into_any()),
-        Some(KindSamples::HeatPump(h)) => Some(view! { <HeatPumpChart m h/> }.into_any()),
+        Some(KindSamples::Heater(h)) => Some(view! { <HeaterChart m h/> }.into_any()),
         Some(KindSamples::EvCharger(ev)) => Some(view! { <EvChart m ev/> }.into_any()),
         Some(KindSamples::Monitor { power, drawing }) => {
             let lines = vec![Series::of("Power", "s1", Kind::Line, &power, "kW", 2)];
@@ -94,15 +94,15 @@ fn DeviceView(page: Device) -> impl IntoView {
         None => None,
     }
     .unwrap_or_else(|| view! { <p class="empty">"No samples this day."</p> }.into_any());
-    // Floors and heat pumps also show how long they were shed lately.
-    let shed = page.kind.thermostat().then(|| {
+    // Heaters also show how long they were shed lately.
+    let shed = (page.kind == DeviceKind::Heater).then(|| {
         let id = page.id.clone();
         let shed = Resource::new(move || live.resumed(), |_| load_shed_time());
         view! {
             <Transition fallback=|| ()>
                 {move || shed.get().and_then(Result::ok)
-                    .and_then(|s| s.floor(&id).cloned())
-                    .map(|f| view! { <ShedDays floor=f/> })}
+                    .and_then(|s| s.heater(&id).cloned())
+                    .map(|h| view! { <ShedDays heater=h/> })}
             </Transition>
         }
     });
@@ -138,39 +138,59 @@ fn DeviceView(page: Device) -> impl IntoView {
     }
 }
 
+/// A heater's setpoints. What it reports, and its power, only for a heater that sends them.
 #[component]
-fn FloorChart(m: Minutes, f: FloorSamples) -> impl IntoView {
-    let lines = vec![
-        Series::of("Reported", "s1", Kind::Step, &f.reported, "°C", 1),
-        Series::of("Decision", "s2", Kind::Step, &f.decision, "°C", 1),
-        Series::of("Base", "muted", Kind::Step, &f.base, "°C", 1),
-        Series::of("Power", "muted", Kind::Readout, &f.power, "kW", 2),
-    ];
+fn HeaterChart(m: Minutes, h: HeaterSamples) -> impl IntoView {
+    let reports = h.reported.iter().any(Option::is_some);
+    let metered = h.power.iter().any(Option::is_some);
+    let mut lines = Vec::new();
+    if reports {
+        lines.push(Series::of(
+            "Reported",
+            "s1",
+            Kind::Step,
+            &h.reported,
+            "°C",
+            1,
+        ));
+    }
+    lines.push(Series::of(
+        "Decision",
+        "s2",
+        Kind::Step,
+        &h.decision,
+        "°C",
+        1,
+    ));
+    lines.push(Series::of("Base", "muted", Kind::Step, &h.base, "°C", 1));
+    if metered {
+        lines.push(Series::of(
+            "Power",
+            "muted",
+            Kind::Readout,
+            &h.power,
+            "kW",
+            2,
+        ));
+    }
+    let mut shades = vec![Shade::band("shed", h.shed)];
+    if metered {
+        shades.push(Shade::strip("heating", h.heating));
+    }
+    let sub = if metered {
+        "Shaded where the guard shed it (in observe mode: would have); the strip along the bottom marks when it drew power."
+    } else {
+        "Shaded where the guard shed it (in observe mode: would have)."
+    };
     view! {
         <h2>"Setpoint"</h2>
-        <p class="sub">"Shaded where the guard shed the floor (in observe mode: would have); the strip along the bottom marks when it drew power."</p>
+        <p class="sub">{sub}</p>
         <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock series=lines
-            shades=vec![Shade::band("shed", f.shed), Shade::strip("heating", f.heating)]
-            unit="°C" min_top=10.0/>
+            shades unit="°C" min_top=10.0/>
         <div class="bands">
             <span><i class="sw shed"></i>"Shed"</span>
-            <span><i class="sw heating"></i>"Heating"</span>
+            {metered.then(|| view! { <span><i class="sw heating"></i>"Heating"</span> })}
         </div>
-    }
-}
-
-#[component]
-fn HeatPumpChart(m: Minutes, h: HeatPumpSamples) -> impl IntoView {
-    let lines = vec![
-        Series::of("Decision", "s2", Kind::Step, &h.decision, "°C", 1),
-        Series::of("Base", "muted", Kind::Step, &h.base, "°C", 1),
-    ];
-    view! {
-        <h2>"Setpoint"</h2>
-        <p class="sub">"What energybrain sends the heat pump, and its normal setpoint. The unit reports nothing back. Shaded where the guard set it back (in observe mode: would have)."</p>
-        <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock series=lines
-            shades=vec![Shade::band("shed", h.shed)] unit="°C" min_top=10.0/>
-        <div class="bands"><span><i class="sw shed"></i>"Shed"</span></div>
     }
 }
 

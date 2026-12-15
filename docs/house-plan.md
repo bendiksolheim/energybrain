@@ -33,8 +33,8 @@ in the database.
 ## 4. Put devices in their rooms
 
 In `energybrain.toml`, add `room = "<room id>"` to each `[[device]]` (the skill gives you the
-lines), optionally `position = [x, y]` in metres, and restart energybrain. A floor tints its
-whole room; other devices are icons in the room's centre or at their position. Devices
+lines), optionally `position = [x, y]` in metres, and restart energybrain. A heater (floor
+heating, a heat pump) tints its whole room; other devices are icons in the room's centre or at their position. Devices
 without a room stay in the device list only.
 
 ## Changing the angle or the first storey

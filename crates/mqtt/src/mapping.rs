@@ -1,10 +1,10 @@
-//! Mapped properties ([`energybrain_config::mapping`]): a number read from a payload, a heat
-//! pump's remote, a charger's reading, and the payload of a write.
+//! Mapped properties ([`energybrain_config::mapping`]): a number read from a payload, a
+//! write-only heater's remote, a charger's reading, and the payload of a write.
 
 use energybrain_config::mapping::{UNTIL, VALUE};
 use energybrain_config::{ChargerRead, Condition, Field, Get, JsonPath, Read, Scalar, Set};
 use energybrain_core::charger::{ChargerReading, ChargerWrite};
-use energybrain_core::heat_pump::HeatPumpState;
+use energybrain_core::heater::HeatingState;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
 use jiff::Timestamp;
 use serde_json::Value;
@@ -55,18 +55,18 @@ pub(crate) fn read(get: &Get, payload: &[u8]) -> Result<Option<f64>, String> {
     Ok(Some(value * get.unit.to_core()))
 }
 
-/// What a heat pump's remote set, read through `remote`'s mapping; `None` when the payload
+/// What a write-only heater's remote set, read through `remote`'s mapping; `None` when the payload
 /// fails its `match` (another remote, or another message).
-pub(crate) fn remote(remote: &Read, payload: &[u8]) -> Result<Option<HeatPumpState>, String> {
+pub(crate) fn remote(remote: &Read, payload: &[u8]) -> Result<Option<HeatingState>, String> {
     let json = json(payload)?;
     if !holds(&remote.get.matches, &json) {
         return Ok(None);
     }
     if !holds(&remote.heating, &json) {
-        return Ok(Some(HeatPumpState::NotHeating));
+        return Ok(Some(HeatingState::NotHeating));
     }
     let setpoint = read(&remote.get, payload)?;
-    Ok(setpoint.map(|t| HeatPumpState::Heating(Celsius::new(t))))
+    Ok(setpoint.map(|t| HeatingState::Heating(Celsius::new(t))))
 }
 
 /// A charger's reading from `payload`, received at `now`; `None` when the payload fails the
@@ -268,9 +268,14 @@ pub(crate) mod tests {
             .topics
             .reads
             .into_iter()
-            .find(|r| r.reading == energybrain_config::Reading::HeatPumpRemote)
+            .find(|r| r.reading == energybrain_config::Reading::HeaterRemote)
             .unwrap();
-        let (_, command) = c.topics.commands.into_iter().next().unwrap();
+        let (_, command) = c
+            .topics
+            .setpoints
+            .into_iter()
+            .find(|(id, _)| id == &remote.device)
+            .unwrap();
         (remote, command)
     }
 
@@ -314,7 +319,7 @@ pub(crate) mod tests {
         for (name, t) in [("mitsubishi_heat_23", 23.0), ("mitsubishi_heat_24", 24.0)] {
             assert_eq!(
                 remote(&r, &fixture(name)),
-                Ok(Some(HeatPumpState::Heating(Celsius::new(t))))
+                Ok(Some(HeatingState::Heating(Celsius::new(t))))
             );
         }
     }
@@ -329,7 +334,7 @@ pub(crate) mod tests {
         ] {
             assert_eq!(
                 remote(&r, &hvac(fields)),
-                Ok(Some(HeatPumpState::NotHeating)),
+                Ok(Some(HeatingState::NotHeating)),
                 "{fields}"
             );
         }

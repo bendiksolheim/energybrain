@@ -18,9 +18,10 @@ use energybrain_core::charger::ChargerConfig;
 use energybrain_core::device::DeviceConfig;
 use energybrain_core::energy::MeterConfig;
 use energybrain_core::engine::EngineConfig;
-use energybrain_core::floor::{FloorConfig, FloorSettings};
 use energybrain_core::guard::GuardConfig;
-use energybrain_core::heat_pump::{HeatPumpConfig, HeatPumpSettings};
+use energybrain_core::heater::{
+    Access, HeaterConfig, HeaterSettings, ReadBackSettings, WriteOnlySettings,
+};
 use energybrain_core::ids::DeviceId;
 use energybrain_core::monitor::MonitorConfig;
 use energybrain_core::tariff::{CapacityTariff, Step, TariffError};
@@ -115,10 +116,8 @@ pub struct TopicConfig {
     pub prefix: String,
     /// Every mapped property that is read, in configuration order.
     pub reads: Vec<Read>,
-    /// Where each floor's setpoint is written, in configuration order.
+    /// Where each heater's setpoint is written, in configuration order.
     pub setpoints: Vec<(DeviceId, Set)>,
-    /// Where each heat pump's command is written, in configuration order.
-    pub commands: Vec<(DeviceId, Set)>,
     /// Every charger, in configuration order.
     pub chargers: Vec<ChargerTopics>,
     /// Every device that can be shed, in configuration order: each gets
@@ -217,10 +216,9 @@ impl Default for RawGuard {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum RawDevice {
-    Floor(RawFloor),
-    HeatPump(RawHeatPump),
+    Heater(Box<RawHeater>),
     EvCharger(Box<RawCharger>),
-    Monitor(RawMonitor),
+    Monitor(Box<RawMonitor>),
 }
 
 #[derive(Deserialize)]
@@ -234,65 +232,41 @@ struct RawMonitor {
     energy: Option<RawGet>,
 }
 
+/// A heater. The keys that hold only for one access path or with a power reading are
+/// `Option`s without a serde default, so one given in the wrong place can be rejected; their
+/// defaults are applied in [`RawHeater::validate`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawFloor {
+struct RawHeater {
     id: String,
     name: Option<String>,
     room: Option<String>,
     position: Option<[f64; 2]>,
     priority: u8,
+    min_setpoint: f64,
+    max_setpoint: f64,
+    nominal_kw: f64,
+    min_shed_minutes: u32,
+    settle_secs: u32,
+    base_setpoint: Option<f64>,
     #[serde(default = "yes")]
     shed_allowed: bool,
     #[serde(default = "default_shed_delta")]
     shed_delta: f64,
-    min_setpoint: f64,
-    max_setpoint: f64,
-    nominal_kw: f64,
-    #[serde(default = "default_echo_tolerance")]
-    echo_tolerance: f64,
     #[serde(default = "default_override_minutes")]
     override_minutes: u32,
-    #[serde(default = "default_heating_threshold")]
-    heating_threshold_kw: f64,
-    #[serde(default = "default_learn_rate")]
-    learn_rate: f64,
-    min_shed_minutes: u32,
-    settle_secs: u32,
+    #[serde(default = "default_echo_tolerance")]
+    echo_tolerance: f64,
     #[serde(default = "default_deadband")]
     deadband: f64,
-    #[serde(default = "default_min_interval")]
-    min_interval_secs: u32,
+    heating_threshold_kw: Option<f64>,
+    learn_rate: Option<f64>,
+    min_interval_secs: Option<u32>,
+    repeat_after_secs: Option<u32>,
+    resend_minutes: Option<u32>,
     setpoint: RawGetSet,
     power: Option<RawGet>,
     energy: Option<RawGet>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawHeatPump {
-    id: String,
-    name: Option<String>,
-    room: Option<String>,
-    position: Option<[f64; 2]>,
-    priority: u8,
-    setpoint: f64,
-    #[serde(default = "yes")]
-    shed_allowed: bool,
-    #[serde(default = "default_shed_delta")]
-    shed_delta: f64,
-    min_setpoint: f64,
-    max_setpoint: f64,
-    nominal_kw: f64,
-    #[serde(default = "default_override_minutes")]
-    override_minutes: u32,
-    min_shed_minutes: u32,
-    settle_secs: u32,
-    #[serde(default = "default_repeat_after")]
-    repeat_after_secs: u32,
-    #[serde(default = "default_resend")]
-    resend_minutes: u32,
-    command: RawSet,
     remote: Option<RawRemote>,
 }
 
@@ -588,7 +562,6 @@ impl Raw {
             devices,
             reads,
             setpoints,
-            commands,
             chargers,
             placements,
         } = validate_devices(self.devices)?;
@@ -599,7 +572,6 @@ impl Raw {
                 prefix: mqtt.1,
                 reads,
                 setpoints,
-                commands,
                 chargers,
                 sheddable: devices
                     .iter()
@@ -631,7 +603,6 @@ struct DeviceList {
     devices: Vec<DeviceConfig>,
     reads: Vec<Read>,
     setpoints: Vec<(DeviceId, Set)>,
-    commands: Vec<(DeviceId, Set)>,
     chargers: Vec<ChargerTopics>,
     placements: Vec<Placement>,
 }
@@ -640,8 +611,7 @@ impl RawDevice {
     /// The `room` and `position` keys, which every kind has.
     fn place(&mut self) -> (Option<String>, Option<[f64; 2]>) {
         let (room, position) = match self {
-            Self::Floor(f) => (&mut f.room, &mut f.position),
-            Self::HeatPump(h) => (&mut h.room, &mut h.position),
+            Self::Heater(h) => (&mut h.room, &mut h.position),
             Self::EvCharger(c) => (&mut c.room, &mut c.position),
             Self::Monitor(m) => (&mut m.room, &mut m.position),
         };
@@ -683,24 +653,17 @@ fn validate_devices(raw: Vec<RawDevice>) -> Result<DeviceList, ConfigError> {
     let mut devices = Vec::new();
     let mut reads = Vec::new();
     let mut setpoints = Vec::new();
-    let mut commands = Vec::new();
     let mut chargers = Vec::new();
     let mut placements = Vec::new();
     for (i, mut raw) in raw.into_iter().enumerate() {
         let key = |k: &str| format!("device[{i}].{k}");
         let place = raw.place();
         let device = match raw {
-            RawDevice::Floor(f) => {
-                let (cfg, read, set) = f.validate(&key)?;
+            RawDevice::Heater(h) => {
+                let (cfg, read, set) = h.validate(&key)?;
                 reads.extend(read);
                 setpoints.push((cfg.id.clone(), set));
-                DeviceConfig::Floor(cfg)
-            }
-            RawDevice::HeatPump(h) => {
-                let (cfg, remote, command) = h.validate(&key)?;
-                reads.extend(remote);
-                commands.push((cfg.id.clone(), command));
-                DeviceConfig::HeatPump(cfg)
+                DeviceConfig::Heater(cfg)
             }
             RawDevice::EvCharger(c) => {
                 let (topics, cfg) = c.validate(&key)?;
@@ -727,7 +690,6 @@ fn validate_devices(raw: Vec<RawDevice>) -> Result<DeviceList, ConfigError> {
         devices,
         reads,
         setpoints,
-        commands,
         chargers,
         placements,
     })
@@ -737,26 +699,20 @@ fn device_id(key: &dyn Fn(&str) -> String, id: &str) -> Result<DeviceId, ConfigE
     DeviceId::new(id).map_err(|e| invalid(key("id"), e.to_string()))
 }
 
-impl RawFloor {
+/// Rejects the first of `keys` that is given: `why` says where it belongs.
+fn only(key: &dyn Fn(&str) -> String, keys: &[(&str, bool)], why: &str) -> Result<(), ConfigError> {
+    match keys.iter().find(|(_, given)| *given) {
+        Some((k, _)) => Err(invalid(key(k), why)),
+        None => Ok(()),
+    }
+}
+
+impl RawHeater {
     fn validate(
         self,
         key: &dyn Fn(&str) -> String,
-    ) -> Result<(FloorConfig, Vec<Read>, Set), ConfigError> {
+    ) -> Result<(HeaterConfig, Vec<Read>, Set), ConfigError> {
         let id = device_id(key, &self.id)?;
-        let (setpoint, set) = self.setpoint.validate(
-            &|k| key(&format!("setpoint.{k}")),
-            &id,
-            Reading::FloorSetpoint,
-        )?;
-        let mut reads = vec![setpoint];
-        reads.extend(readings(
-            key,
-            &id,
-            [
-                (self.power, Reading::FloorPower),
-                (self.energy, Reading::FloorEnergy),
-            ],
-        )?);
         let min = non_negative(&key("min_setpoint"), self.min_setpoint)?;
         let max = non_negative(&key("max_setpoint"), self.max_setpoint)?;
         if min > max {
@@ -765,25 +721,29 @@ impl RawFloor {
                 format!("{min} is above max_setpoint {max}"),
             ));
         }
-        let learn_rate = positive(&key("learn_rate"), self.learn_rate)?;
-        if learn_rate > 1.0 {
-            return Err(invalid(key("learn_rate"), "must be at most 1"));
-        }
-        let settings = FloorSettings {
-            echo_tolerance: CelsiusDelta::new(non_negative(
-                &key("echo_tolerance"),
-                self.echo_tolerance,
-            )?),
-            override_duration: minutes(self.override_minutes),
-            heating_threshold: Kw::new(non_negative(
-                &key("heating_threshold_kw"),
-                self.heating_threshold_kw,
-            )?),
-            learn_rate,
-            deadband: CelsiusDelta::new(non_negative(&key("deadband"), self.deadband)?),
-            min_interval: secs(self.min_interval_secs),
-        };
-        let cfg = FloorConfig {
+        let access = self.access(key, self.setpoint.is_read(), (min, max))?;
+        let metered = self.power.is_some();
+        let settings = self.settings(key, metered)?;
+        let (setpoint, set) = self.setpoint.validate(
+            &|k| key(&format!("setpoint.{k}")),
+            &id,
+            Reading::HeaterSetpoint,
+        )?;
+        let mut reads: Vec<Read> = setpoint.into_iter().collect();
+        reads.extend(readings(
+            key,
+            &id,
+            [
+                (self.power, Reading::HeaterPower),
+                (self.energy, Reading::HeaterEnergy),
+            ],
+        )?);
+        reads.extend(
+            self.remote
+                .map(|r| r.validate(&|k| key(&format!("remote.{k}")), &id))
+                .transpose()?,
+        );
+        let cfg = HeaterConfig {
             name: self.name.unwrap_or_else(|| self.id.clone()),
             id,
             priority: self.priority,
@@ -794,9 +754,109 @@ impl RawFloor {
             nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
             min_shed_duration: minutes(self.min_shed_minutes),
             settle: secs(self.settle_secs),
+            metered,
+            access,
             settings,
         };
         Ok((cfg, reads, set))
+    }
+
+    /// How the setpoint is reached: read back when it has `get`, else write-only. The keys
+    /// of the other path are rejected.
+    fn access(
+        &self,
+        key: &dyn Fn(&str) -> String,
+        read_back: bool,
+        (min, max): (f64, f64),
+    ) -> Result<Access, ConfigError> {
+        if read_back {
+            only(
+                key,
+                &[
+                    ("base_setpoint", self.base_setpoint.is_some()),
+                    ("repeat_after_secs", self.repeat_after_secs.is_some()),
+                    ("resend_minutes", self.resend_minutes.is_some()),
+                    ("remote", self.remote.is_some()),
+                ],
+                "only for a write-only heater (a setpoint without get)",
+            )?;
+            return Ok(Access::ReadBack(ReadBackSettings {
+                min_interval: secs(self.min_interval_secs.unwrap_or_else(default_min_interval)),
+            }));
+        }
+        only(
+            key,
+            &[("min_interval_secs", self.min_interval_secs.is_some())],
+            "only for a heater that reports its setpoint (a setpoint with get)",
+        )?;
+        let base = self.base_setpoint.ok_or_else(|| {
+            invalid(
+                key("base_setpoint"),
+                "required when the setpoint has no get",
+            )
+        })?;
+        let base = non_negative(&key("base_setpoint"), base)?;
+        if !(min <= base && base <= max) {
+            return Err(invalid(
+                key("base_setpoint"),
+                format!("{base} is outside min_setpoint {min} – max_setpoint {max}"),
+            ));
+        }
+        let repeat_after = self.repeat_after_secs.unwrap_or_else(default_repeat_after);
+        let resend = self.resend_minutes.unwrap_or_else(default_resend);
+        if repeat_after == 0 {
+            return Err(invalid(key("repeat_after_secs"), "must be at least 1"));
+        }
+        if u64::from(repeat_after) >= u64::from(resend) * 60 {
+            return Err(invalid(
+                key("repeat_after_secs"),
+                "must be shorter than resend_minutes",
+            ));
+        }
+        Ok(Access::WriteOnly(WriteOnlySettings {
+            base_setpoint: Celsius::new(base),
+            repeat_after: secs(repeat_after),
+            resend_interval: minutes(resend),
+        }))
+    }
+
+    /// The tuning, with the keys that need a power reading rejected without one.
+    fn settings(
+        &self,
+        key: &dyn Fn(&str) -> String,
+        metered: bool,
+    ) -> Result<HeaterSettings, ConfigError> {
+        if !metered {
+            only(
+                key,
+                &[
+                    ("heating_threshold_kw", self.heating_threshold_kw.is_some()),
+                    ("learn_rate", self.learn_rate.is_some()),
+                ],
+                "only with [device.power]",
+            )?;
+        }
+        let learn_rate = positive(
+            &key("learn_rate"),
+            self.learn_rate.unwrap_or_else(default_learn_rate),
+        )?;
+        if learn_rate > 1.0 {
+            return Err(invalid(key("learn_rate"), "must be at most 1"));
+        }
+        Ok(HeaterSettings {
+            echo_tolerance: CelsiusDelta::new(non_negative(
+                &key("echo_tolerance"),
+                self.echo_tolerance,
+            )?),
+            override_duration: minutes(self.override_minutes),
+            heating_threshold: Kw::new(non_negative(
+                &key("heating_threshold_kw"),
+                self.heating_threshold_kw
+                    .unwrap_or_else(default_heating_threshold),
+            )?),
+            learn_rate,
+            deadband: CelsiusDelta::new(non_negative(&key("deadband"), self.deadband)?),
+        })
     }
 }
 
@@ -817,58 +877,6 @@ fn readings<const N: usize>(
             )
         })
         .collect()
-}
-
-impl RawHeatPump {
-    fn validate(
-        self,
-        key: &dyn Fn(&str) -> String,
-    ) -> Result<(HeatPumpConfig, Option<Read>, Set), ConfigError> {
-        let id = device_id(key, &self.id)?;
-        let command = self.command.validate(&|k| key(&format!("command.{k}")))?;
-        let remote = self
-            .remote
-            .map(|r| r.validate(&|k| key(&format!("remote.{k}")), &id))
-            .transpose()?;
-        let min = non_negative(&key("min_setpoint"), self.min_setpoint)?;
-        let max = non_negative(&key("max_setpoint"), self.max_setpoint)?;
-        let setpoint = non_negative(&key("setpoint"), self.setpoint)?;
-        if !(min <= setpoint && setpoint <= max) {
-            return Err(invalid(
-                key("setpoint"),
-                format!("{setpoint} is outside min_setpoint {min} – max_setpoint {max}"),
-            ));
-        }
-        if self.repeat_after_secs == 0 {
-            return Err(invalid(key("repeat_after_secs"), "must be at least 1"));
-        }
-        if u64::from(self.repeat_after_secs) >= u64::from(self.resend_minutes) * 60 {
-            return Err(invalid(
-                key("repeat_after_secs"),
-                "must be shorter than resend_minutes",
-            ));
-        }
-        let settings = HeatPumpSettings {
-            override_duration: minutes(self.override_minutes),
-            repeat_after: secs(self.repeat_after_secs),
-            resend_interval: minutes(self.resend_minutes),
-        };
-        let cfg = HeatPumpConfig {
-            name: self.name.unwrap_or_else(|| self.id.clone()),
-            id,
-            priority: self.priority,
-            setpoint: Celsius::new(setpoint),
-            shed_delta: CelsiusDelta::new(non_negative(&key("shed_delta"), self.shed_delta)?),
-            min_setpoint: Celsius::new(min),
-            max_setpoint: Celsius::new(max),
-            shed_allowed: self.shed_allowed,
-            nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
-            min_shed_duration: minutes(self.min_shed_minutes),
-            settle: secs(self.settle_secs),
-            settings,
-        };
-        Ok((cfg, remote, command))
-    }
 }
 
 impl RawMonitor {
@@ -1043,10 +1051,10 @@ mod tests {
         None
     }
 
-    fn floors(e: &EngineConfig) -> Vec<&FloorConfig> {
+    fn heaters(e: &EngineConfig) -> Vec<&HeaterConfig> {
         e.devices
             .iter()
-            .filter_map(DeviceConfig::as_floor)
+            .filter_map(DeviceConfig::as_heater)
             .collect()
     }
 
@@ -1087,7 +1095,7 @@ mod tests {
     const FLOOR: &str = r#"
         [[device]]
         id = "z"
-        kind = "floor"
+        kind = "heater"
         priority = 1
         min_setpoint = 5
         max_setpoint = 35
@@ -1150,11 +1158,11 @@ mod tests {
         assert_eq!(e.meter, MeterConfig::default());
         assert_eq!(e.guard, GuardConfig::default());
         assert!(
-            floors(e)
+            heaters(e)
                 .iter()
-                .all(|z| z.settings == FloorSettings::default())
+                .all(|z| z.settings == HeaterSettings::default())
         );
-        let order: Vec<_> = floors(e)
+        let order: Vec<_> = heaters(e)
             .iter()
             .map(|z| (z.id.as_str(), z.priority))
             .collect();
@@ -1166,14 +1174,19 @@ mod tests {
                 ("hallway", 3),
                 ("guest_1", 4),
                 ("guest_2", 5),
-                ("basement", 6)
+                ("basement", 6),
+                ("heat_pump", 7)
             ]
         );
-        let bathroom = floors(e)[0];
+        let bathroom = heaters(e)[0];
         assert_eq!(bathroom.name, "Bathroom");
         assert_eq!(bathroom.shed_delta, CelsiusDelta::new(4.0));
-        assert!(bathroom.shed_allowed);
-        assert_eq!(floors(e)[1].nominal_kw, Kw::new(0.6));
+        assert!(bathroom.shed_allowed && bathroom.metered);
+        assert_eq!(
+            bathroom.access,
+            Access::ReadBack(ReadBackSettings::default())
+        );
+        assert_eq!(heaters(e)[1].nominal_kw, Kw::new(0.6));
         let bathroom = DeviceId::new("bathroom").unwrap();
         let get = |suffix: &str, unit| Get {
             topic: format!("zwave/Bathroom/Floor_bathroom/{suffix}"),
@@ -1191,11 +1204,11 @@ mod tests {
             c.topics.reads[..3],
             [
                 read(
-                    Reading::FloorSetpoint,
+                    Reading::HeaterSetpoint,
                     get("67/1/setpoint/1", Unit::Celsius)
                 ),
-                read(Reading::FloorPower, get("50/1/value/66049", Unit::W)),
-                read(Reading::FloorEnergy, get("50/1/value/65537", Unit::Kwh)),
+                read(Reading::HeaterPower, get("50/1/value/66049", Unit::W)),
+                read(Reading::HeaterEnergy, get("50/1/value/65537", Unit::Kwh)),
             ]
         );
         assert_eq!(c.topics.reads.len(), 19);
@@ -1209,7 +1222,7 @@ mod tests {
                 }
             )
         );
-        assert_eq!(c.topics.setpoints.len(), 6);
+        assert_eq!(c.topics.setpoints.len(), 7);
         assert_eq!(charger(e), None);
         assert_eq!(c.topics.sheddable.len(), 7);
     }
@@ -1305,18 +1318,19 @@ mod tests {
             Some("Europe/Oslo")
         );
         assert_eq!(c.engine.guard, GuardConfig::default());
-        let z = floors(&c.engine)[0];
+        let z = heaters(&c.engine)[0];
         assert_eq!(z.name, "z");
         assert_eq!(z.min_setpoint, Celsius::new(5.0));
         assert_eq!(z.max_setpoint, Celsius::new(35.0));
         assert_eq!(z.nominal_kw, Kw::new(1.0));
-        assert_eq!(z.settings, FloorSettings::default());
+        assert_eq!(z.settings, HeaterSettings::default());
+        assert!(!z.metered, "no power property");
         let z = DeviceId::new("z").unwrap();
         assert_eq!(
             c.topics.reads,
             [Read {
                 device: z.clone(),
-                reading: Reading::FloorSetpoint,
+                reading: Reading::HeaterSetpoint,
                 get: Get {
                     topic: "own/setpoint".to_owned(),
                     json: None,
@@ -1341,12 +1355,12 @@ mod tests {
     }
 
     #[test]
-    fn every_floor_has_its_own_settings() {
+    fn every_heater_has_its_own_settings() {
         let c = ok(&minimal(
             r#"
             [[device]]
             id = "z"
-            kind = "floor"
+            kind = "heater"
             priority = 1
             min_setpoint = 5
             max_setpoint = 35
@@ -1362,9 +1376,12 @@ mod tests {
             [device.setpoint]
             get = "s"
             set = "s/set"
+            [device.power]
+            get = "p"
+            unit = "W"
             [[device]]
             id = "y"
-            kind = "floor"
+            kind = "heater"
             priority = 1
             min_setpoint = 5
             max_setpoint = 35
@@ -1376,19 +1393,24 @@ mod tests {
             set = "t/set"
             "#,
         ));
-        let f = floors(&c.engine);
+        let f = heaters(&c.engine);
         assert_eq!(
             f[0].settings,
-            FloorSettings {
+            HeaterSettings {
                 echo_tolerance: CelsiusDelta::new(0.4),
                 override_duration: SignedDuration::from_mins(30),
                 heating_threshold: Kw::new(0.1),
                 learn_rate: 0.5,
                 deadband: CelsiusDelta::new(0.5),
-                min_interval: SignedDuration::from_secs(120),
             }
         );
-        assert_eq!(f[1].settings, FloorSettings::default());
+        assert_eq!(
+            f[0].access,
+            Access::ReadBack(ReadBackSettings {
+                min_interval: SignedDuration::from_secs(120),
+            })
+        );
+        assert_eq!(f[1].settings, HeaterSettings::default());
         assert_eq!(
             (f[0].min_shed_duration, f[0].settle),
             (SignedDuration::from_mins(10), SignedDuration::from_secs(60))
@@ -1446,11 +1468,11 @@ mod tests {
         let cases = [
             // An unknown kind, or none.
             (
-                FLOOR.replace("\"floor\"", "\"sauna\""),
+                FLOOR.replace("\"heater\"", "\"sauna\""),
                 "unknown variant `sauna`",
             ),
             (
-                FLOOR.replace("kind = \"floor\"\n", ""),
+                FLOOR.replace("kind = \"heater\"\n", ""),
                 "missing field `kind`",
             ),
             // The old sections are gone.
@@ -1938,21 +1960,21 @@ mod tests {
     }
 
     #[test]
-    fn the_example_heat_pump_maps_its_command_and_remote() {
+    fn the_example_heat_pump_is_a_write_only_heater_with_a_remote() {
         let c = ok(EXAMPLE);
         let h = c
             .engine
             .devices
             .iter()
-            .find_map(DeviceConfig::as_heat_pump)
+            .filter_map(DeviceConfig::as_heater)
+            .find(|h| h.id.as_str() == "heat_pump")
             .unwrap();
         assert_eq!(
             *h,
-            HeatPumpConfig {
+            HeaterConfig {
                 id: DeviceId::new("heat_pump").unwrap(),
                 name: "Heat pump".to_owned(),
                 priority: 7,
-                setpoint: Celsius::new(24.0),
                 shed_delta: CelsiusDelta::new(4.0),
                 min_setpoint: Celsius::new(18.0),
                 max_setpoint: Celsius::new(30.0),
@@ -1960,11 +1982,21 @@ mod tests {
                 nominal_kw: Kw::new(1.0),
                 min_shed_duration: SignedDuration::from_mins(10),
                 settle: SignedDuration::from_secs(120),
-                settings: HeatPumpSettings::default(),
+                metered: false,
+                access: Access::WriteOnly(WriteOnlySettings {
+                    base_setpoint: Celsius::new(24.0),
+                    repeat_after: SignedDuration::from_secs(60),
+                    resend_interval: SignedDuration::from_mins(10),
+                }),
+                settings: HeaterSettings::default(),
             }
         );
-        let (id, command) = &c.topics.commands[0];
-        assert_eq!(id, &h.id);
+        let (_, command) = c
+            .topics
+            .setpoints
+            .iter()
+            .find(|(id, _)| id == &h.id)
+            .unwrap();
         assert_eq!(command.topic, "cmnd/varmepumpe/IRhvac");
         assert!(
             command
@@ -1977,17 +2009,12 @@ mod tests {
             path: JsonPath::parse(path).unwrap(),
             value: Scalar::Text(value.to_owned()),
         };
-        let remote = c
-            .topics
-            .reads
-            .iter()
-            .find(|r| r.reading == Reading::HeatPumpRemote)
-            .unwrap();
+        let reads: Vec<_> = c.topics.reads.iter().filter(|r| r.device == h.id).collect();
         assert_eq!(
-            *remote,
-            Read {
+            reads,
+            [&Read {
                 device: h.id.clone(),
-                reading: Reading::HeatPumpRemote,
+                reading: Reading::HeaterRemote,
                 get: Get {
                     topic: "tele/varmepumpe/RESULT".to_owned(),
                     json: Some(JsonPath::parse("IrReceived.IRHVAC.Temp").unwrap()),
@@ -2001,23 +2028,23 @@ mod tests {
                     condition("IrReceived.IRHVAC.Mode", "Heat"),
                     condition("IrReceived.IRHVAC.Power", "On"),
                 ],
-            }
+            }]
         );
         assert!(c.topics.sheddable.contains(&h.id));
     }
 
-    const HEAT_PUMP: &str = r#"
+    const WRITE_ONLY: &str = r#"
         [[device]]
         id = "hp"
-        kind = "heat_pump"
+        kind = "heater"
         priority = 1
-        setpoint = 22
+        base_setpoint = 22
         min_setpoint = 18
         max_setpoint = 30
         nominal_kw = 1
         min_shed_minutes = 10
         settle_secs = 120
-        [device.command]
+        [device.setpoint]
         set = "cmnd/hp/IRhvac"
         template = '{"Temp":{value}}'
         [device.remote]
@@ -2028,9 +2055,9 @@ mod tests {
     "#;
 
     #[test]
-    fn heat_pump_defaults_and_settings() {
-        let c = ok(&minimal(HEAT_PUMP));
-        let h = c.engine.devices[0].as_heat_pump().unwrap();
+    fn write_only_defaults_and_settings() {
+        let c = ok(&minimal(WRITE_ONLY));
+        let h = c.engine.devices[0].as_heater().unwrap();
         assert_eq!((h.name.as_str(), h.shed_allowed), ("hp", true));
         assert_eq!(
             (h.min_setpoint, h.max_setpoint, h.nominal_kw),
@@ -2043,7 +2070,7 @@ mod tests {
                 SignedDuration::from_secs(120)
             )
         );
-        assert_eq!(h.settings, HeatPumpSettings::default());
+        assert_eq!(h.settings, HeaterSettings::default());
         assert_eq!(
             c.topics.reads[0].get.matches,
             [Condition {
@@ -2051,18 +2078,18 @@ mod tests {
                 value: Scalar::Integer(-1),
             }]
         );
-        // The remote is optional, and so is a command's template.
-        let bare = HEAT_PUMP.split("[device.remote]").next().unwrap();
+        // The remote is optional, and so is the template.
+        let bare = WRITE_ONLY.split("[device.remote]").next().unwrap();
         let c = ok(&minimal(
             &bare.replace("template = '{\"Temp\":{value}}'", "").replace(
-                "setpoint = 22",
-                "setpoint = 22\nname = \"Stue\"\nshed_allowed = false\nroom = \"living\"\n\
+                "base_setpoint = 22",
+                "base_setpoint = 22\nname = \"Stue\"\nshed_allowed = false\nroom = \"living\"\n\
              override_minutes = 30\nrepeat_after_secs = 30\nresend_minutes = 5",
             ),
         ));
         assert_eq!(c.topics.reads, []);
         assert_eq!(
-            c.topics.commands,
+            c.topics.setpoints,
             [(
                 DeviceId::new("hp").unwrap(),
                 Set {
@@ -2071,15 +2098,16 @@ mod tests {
                 }
             )]
         );
-        let h = c.engine.devices[0].as_heat_pump().unwrap();
+        let h = c.engine.devices[0].as_heater().unwrap();
         assert_eq!((h.name.as_str(), h.shed_allowed), ("Stue", false));
+        assert_eq!(h.settings.override_duration, SignedDuration::from_mins(30));
         assert_eq!(
-            h.settings,
-            HeatPumpSettings {
-                override_duration: SignedDuration::from_mins(30),
+            h.access,
+            Access::WriteOnly(WriteOnlySettings {
+                base_setpoint: Celsius::new(22.0),
                 repeat_after: SignedDuration::from_secs(30),
                 resend_interval: SignedDuration::from_mins(5),
-            }
+            })
         );
         assert_eq!(c.placements[0].room.as_str(), "living");
     }
@@ -2093,7 +2121,7 @@ mod tests {
             "min_shed_minutes",
             "settle_secs",
         ];
-        for device in [FLOOR, HEAT_PUMP] {
+        for device in [FLOOR, WRITE_ONLY] {
             for key in keys {
                 let without: String = device
                     .lines()
@@ -2106,29 +2134,99 @@ mod tests {
         }
     }
 
-    /// `HEAT_PUMP` with one substitution, and its error.
-    fn heat_pump_err(from: &str, to: &str) -> String {
-        assert!(HEAT_PUMP.contains(from), "{from}");
-        err(&minimal(&HEAT_PUMP.replacen(from, to, 1)))
+    #[test]
+    fn keys_must_fit_the_access_path() {
+        let with = |device: &str, keys: &str| {
+            err(&minimal(&device.replacen(
+                "priority = 1",
+                &format!("priority = 1\n{keys}"),
+                1,
+            )))
+        };
+        let write_only = "only for a write-only heater (a setpoint without get)";
+        let read_back = "only for a heater that reports its setpoint (a setpoint with get)";
+        let cases = [
+            (FLOOR, "base_setpoint = 20", "base_setpoint", write_only),
+            (
+                FLOOR,
+                "repeat_after_secs = 30",
+                "repeat_after_secs",
+                write_only,
+            ),
+            (FLOOR, "resend_minutes = 5", "resend_minutes", write_only),
+            (
+                WRITE_ONLY,
+                "min_interval_secs = 30",
+                "min_interval_secs",
+                read_back,
+            ),
+            (
+                FLOOR,
+                "heating_threshold_kw = 0.1",
+                "heating_threshold_kw",
+                "only with [device.power]",
+            ),
+            (
+                WRITE_ONLY,
+                "learn_rate = 0.5",
+                "learn_rate",
+                "only with [device.power]",
+            ),
+        ];
+        for (device, keys, key, why) in cases {
+            assert_eq!(with(device, keys), format!("device[0].{key}: {why}"));
+        }
+        let remote = format!("{FLOOR}[device.remote]\nget = \"r\"\njson = \"t\"\n");
+        assert_eq!(
+            err(&minimal(&remote)),
+            format!("device[0].remote: {write_only}")
+        );
+        let no_base = WRITE_ONLY.replace("base_setpoint = 22\n", "");
+        assert_eq!(
+            err(&minimal(&no_base)),
+            "device[0].base_setpoint: required when the setpoint has no get"
+        );
+        // Without get, nothing says how to read the setpoint.
+        for (k, line) in [
+            ("json", "json = \"Temp\""),
+            ("unit", "unit = \"°C\""),
+            ("match", "match = { \"a\" = 1 }"),
+        ] {
+            let e = err(&minimal(&WRITE_ONLY.replacen(
+                "set = \"cmnd/hp/IRhvac\"",
+                &format!("set = \"cmnd/hp/IRhvac\"\n{line}"),
+                1,
+            )));
+            assert_eq!(
+                e,
+                format!("device[0].setpoint.{k}: needs get: the property is not read")
+            );
+        }
+    }
+
+    /// `WRITE_ONLY` with one substitution, and its error.
+    fn write_only_err(from: &str, to: &str) -> String {
+        assert!(WRITE_ONLY.contains(from), "{from}");
+        err(&minimal(&WRITE_ONLY.replacen(from, to, 1)))
     }
 
     #[test]
-    fn invalid_heat_pump_settings_name_their_key() {
+    fn invalid_write_only_settings_name_their_key() {
         let cases = [
             (
-                "setpoint = 22",
-                "setpoint = 31",
-                "device[0].setpoint: 31 is outside min_setpoint 18 – max_setpoint 30",
+                "base_setpoint = 22",
+                "base_setpoint = 31",
+                "device[0].base_setpoint: 31 is outside min_setpoint 18 – max_setpoint 30",
             ),
             (
                 "min_setpoint = 18",
                 "min_setpoint = 25",
-                "device[0].setpoint: 22 is outside min_setpoint 25 – max_setpoint 30",
+                "device[0].base_setpoint: 22 is outside min_setpoint 25 – max_setpoint 30",
             ),
             (
-                "setpoint = 22",
-                "setpoint = -1",
-                "device[0].setpoint: must be a finite number ≥ 0, got -1",
+                "base_setpoint = 22",
+                "base_setpoint = -1",
+                "device[0].base_setpoint: must be a finite number ≥ 0, got -1",
             ),
             (
                 "min_setpoint = 18",
@@ -2141,25 +2239,25 @@ mod tests {
                 "device[0].max_setpoint: ",
             ),
             (
-                "setpoint = 22",
-                "setpoint = 22\nshed_delta = -1",
+                "base_setpoint = 22",
+                "base_setpoint = 22\nshed_delta = -1",
                 "device[0].shed_delta: ",
             ),
             ("nominal_kw = 1", "nominal_kw = 0", "device[0].nominal_kw: "),
             (
-                "setpoint = 22",
-                "setpoint = 22\nrepeat_after_secs = 0",
+                "base_setpoint = 22",
+                "base_setpoint = 22\nrepeat_after_secs = 0",
                 "device[0].repeat_after_secs: must be at least 1",
             ),
             (
-                "setpoint = 22",
-                "setpoint = 22\nrepeat_after_secs = 600",
+                "base_setpoint = 22",
+                "base_setpoint = 22\nrepeat_after_secs = 600",
                 "device[0].repeat_after_secs: must be shorter than resend_minutes",
             ),
             ("id = \"hp\"", "id = \"HP\"", "device[0].id: "),
         ];
         for (from, to, expected) in cases {
-            let e = heat_pump_err(from, to);
+            let e = write_only_err(from, to);
             assert!(
                 e.starts_with(expected),
                 "{e} does not start with {expected}"
@@ -2168,13 +2266,17 @@ mod tests {
     }
 
     #[test]
-    fn invalid_heat_pump_properties_name_their_key() {
+    fn invalid_write_only_properties_name_their_key() {
         let cases = [
-            ("cmnd/hp/IRhvac", "cmnd/+/IRhvac", "device[0].command.set: "),
+            (
+                "cmnd/hp/IRhvac",
+                "cmnd/+/IRhvac",
+                "device[0].setpoint.set: ",
+            ),
             (
                 "'{\"Temp\":{value}}'",
                 "'{\"Temp\":20}'",
-                "device[0].command.template: must contain {value}",
+                "device[0].setpoint.template: must contain {value}",
             ),
             ("tele/hp/RESULT", "", "device[0].remote.get: "),
             (
@@ -2199,7 +2301,7 @@ mod tests {
             ),
         ];
         for (from, to, expected) in cases {
-            let e = heat_pump_err(from, to);
+            let e = write_only_err(from, to);
             assert!(
                 e.starts_with(expected),
                 "{e} does not start with {expected}"
@@ -2208,27 +2310,25 @@ mod tests {
         for (from, to) in [
             // A remote is required to say where its temperature is.
             ("json = \"IRHVAC.Temp\"\n", ""),
-            // A command is only written, and a remote only read.
-            (
-                "set = \"cmnd/hp/IRhvac\"",
-                "set = \"cmnd/hp/IRhvac\"\nget = \"x\"",
-            ),
+            // A remote is only read.
             (
                 "get = \"tele/hp/RESULT\"",
                 "get = \"tele/hp/RESULT\"\nset = \"x\"",
             ),
             // Condition values are strings or whole numbers.
             ("\"IRHVAC.Model\" = -1", "\"IRHVAC.Model\" = 1.5"),
-            ("[device.command]", "[device.tasmota_ir]"),
+            // The old write-only property, and an old driver table.
+            ("[device.setpoint]", "[device.command]"),
+            ("[device.setpoint]", "[device.tasmota_ir]"),
         ] {
-            let e = heat_pump_err(from, to);
+            let e = write_only_err(from, to);
             assert!(e.contains("TOML parse error"), "{to}: {e}");
         }
-        let no_command = HEAT_PUMP.replace(
-            "[device.command]\n        set = \"cmnd/hp/IRhvac\"\n        template = '{\"Temp\":{value}}'",
+        let no_setpoint = WRITE_ONLY.replace(
+            "[device.setpoint]\n        set = \"cmnd/hp/IRhvac\"\n        template = '{\"Temp\":{value}}'",
             "",
         );
-        assert!(err(&minimal(&no_command)).contains("missing field `command`"));
+        assert!(err(&minimal(&no_setpoint)).contains("missing field `setpoint`"));
     }
 
     #[test]
@@ -2345,7 +2445,7 @@ mod tests {
             r#"
             [[device]]
             id = "z"
-            kind = "floor"
+            kind = "heater"
             priority = 1
             min_setpoint = 5
             max_setpoint = 35

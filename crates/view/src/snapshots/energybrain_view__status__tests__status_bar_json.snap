@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/status.rs
-assertion_line: 461
+assertion_line: 468
 expression: "serde_json::to_string_pretty(&bar).unwrap()"
 ---
 {
@@ -84,7 +84,7 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
     {
       "id": "bathroom",
       "name": "bathroom",
-      "kind": "floor",
+      "kind": "heater",
       "state": "shed",
       "label": "shed",
       "setpoint": "22.5 °C",
@@ -95,7 +95,7 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
     {
       "id": "laundry",
       "name": "laundry",
-      "kind": "floor",
+      "kind": "heater",
       "state": "drawing",
       "label": "heating",
       "setpoint": "26.5 °C",
@@ -106,7 +106,7 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
     {
       "id": "hallway",
       "name": "hallway",
-      "kind": "floor",
+      "kind": "heater",
       "state": "overridden",
       "label": "override",
       "setpoint": "26.5 °C",
@@ -117,7 +117,7 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
     {
       "id": "basement",
       "name": "basement",
-      "kind": "floor",
+      "kind": "heater",
       "state": "idle",
       "label": "idle",
       "setpoint": "26.5 °C",

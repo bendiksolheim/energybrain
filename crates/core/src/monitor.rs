@@ -22,7 +22,7 @@ pub struct MonitorConfig {
 pub struct Monitor {
     /// Static configuration.
     pub config: MonitorConfig,
-    /// Last power reading (a last-known value, like a floor's).
+    /// Last power reading (a last-known value, like a heater's).
     pub power: Option<(Kw, Timestamp)>,
     energy: HourlyCounter,
 }
@@ -63,7 +63,7 @@ pub struct MonitorStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::floor::tests::ts;
+    use crate::heater::tests::ts;
 
     #[test]
     fn keeps_the_last_power_and_closes_hours() {

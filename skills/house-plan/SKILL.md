@@ -95,8 +95,8 @@ energybrain will, and draws a preview.
          room = "bad"
 
      Optionally `position = [x, y]` (metres on that room's storey) puts a device's icon at
-     that spot, e.g. the EV charger by the driveway's edge. A floor always tints its whole
-     room.
+     that spot, e.g. the EV charger by the driveway's edge. A heater (floor heating, a heat
+     pump) always tints its whole room.
 
 ## If it doesn't work out
 

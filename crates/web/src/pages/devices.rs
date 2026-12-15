@@ -1,7 +1,7 @@
 //! The device list (`/devices`): every device, live, grouped by kind, and how long
-//! each floor was shed lately (§15).
+//! each heater was shed lately (§15).
 
-use energybrain_view::shed::{FloorShed, ShedTime};
+use energybrain_view::shed::{HeaterShed, ShedTime};
 use energybrain_view::status::DeviceChip;
 use leptos::prelude::*;
 
@@ -11,7 +11,7 @@ use crate::parts::{DeviceRow, loaded};
 
 /// The groups, in order: kind, heading.
 const GROUPS: [(&str, &str); 3] = [
-    ("floor", "Floors"),
+    ("heater", "Heating"),
     ("ev_charger", "EV charger"),
     ("monitor", "Monitors"),
 ];
@@ -26,7 +26,7 @@ pub fn DevicesPage() -> impl IntoView {
             {move || loaded(live.status(), "status", |s| view! { <Groups devices=s.devices/> })}
         </Transition>
         <Transition fallback=|| ()>
-            {move || shed.get().and_then(Result::ok).filter(|s| !s.floors.is_empty())
+            {move || shed.get().and_then(Result::ok).filter(|s| !s.heaters.is_empty())
                 .map(|s| view! { <ShedWeek shed=s/> })}
         </Transition>
     }
@@ -52,15 +52,15 @@ fn Groups(devices: Vec<DeviceChip>) -> impl IntoView {
         .collect_view()
 }
 
-/// Every floor's shed time over the last week, with a bar for its share of the time.
+/// Every heater's shed time over the last week, with a bar for its share of the time.
 #[component]
 fn ShedWeek(shed: ShedTime) -> impl IntoView {
     view! {
         <section class="card group">
             <h2>"Shed time · last 7 days"</h2>
-            <p class="sub">"How long the guard held each floor below its setpoint (Active mode)."</p>
+            <p class="sub">"How long the guard held each heater below its setpoint (Active mode)."</p>
             <ul class="shed-week">
-                {shed.floors.into_iter().map(|f| view! {
+                {shed.heaters.into_iter().map(|f| view! {
                     <li>
                         <a href=format!("/devices/{}", f.id)>{f.name}</a>
                         <span class="bar" aria-hidden="true">
@@ -74,15 +74,15 @@ fn ShedWeek(shed: ShedTime) -> impl IntoView {
     }
 }
 
-/// One floor's shed hours per day over the last two weeks.
+/// One heater's shed hours per day over the last two weeks.
 #[component]
-pub fn ShedDays(floor: FloorShed) -> impl IntoView {
+pub fn ShedDays(heater: HeaterShed) -> impl IntoView {
     view! {
         <section class="card">
             <h2>"Shed per day"</h2>
-            <p class="sub">{format!("Last 7 days: {} shed, {} of the time.", floor.week, floor.share)}</p>
+            <p class="sub">{format!("Last 7 days: {} shed, {} of the time.", heater.week, heater.share)}</p>
             <ol class="shed-days">
-                {floor.days.into_iter().map(|d| view! {
+                {heater.days.into_iter().map(|d| view! {
                     <li title=d.text.clone() aria-label=d.text>
                         <span class="col">
                             <i class:none=d.hours.is_none()

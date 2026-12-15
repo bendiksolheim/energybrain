@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/history.rs
-assertion_line: 936
+assertion_line: 1112
 expression: json(&view)
 ---
 {
@@ -283,7 +283,7 @@ expression: json(&view)
         6.0
       ]
     },
-    "floors": {
+    "heaters": {
       "unit": "kW",
       "values": [
         1.4,
@@ -357,7 +357,7 @@ expression: json(&view)
       {
         "id": "bathroom",
         "name": "Bathroom",
-        "kind": "floor",
+        "kind": "heater",
         "base": {
           "unit": "°C",
           "values": [
@@ -416,7 +416,7 @@ expression: json(&view)
       {
         "id": "basement",
         "name": "Basement",
-        "kind": "floor",
+        "kind": "heater",
         "base": {
           "unit": "°C",
           "values": [

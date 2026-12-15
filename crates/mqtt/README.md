@@ -21,18 +21,17 @@ tables), and our own topics sit under `mqtt.prefix` (default `energybrain`).
 | Topic | Direction | Payload |
 |---|---|---|
 | `meter.topic` | in | One Kaifa HDLC frame per message, decoded by [`energybrain-han`](../han/README.md). Anything that isn't HDLC (the Pulse's own JSON status) is ignored. |
-| a floor's `setpoint.get` | in | Reported setpoint |
-| a floor's `setpoint.set` | **out** | Setpoint we write (below): QoS 1, not retained, `Active` only |
-| a floor's or monitor's `power.get` / `energy.get` | in | Power / cumulative energy |
-| a heat pump's `remote.get` | in | What its own remote set, when seen |
-| a heat pump's `command.set` | **out** | Command we send: QoS 1, not retained, `Active` only, plus the final restore's repeat |
+| a heater's `setpoint.get` | in | Reported setpoint (a heater that reports it) |
+| a heater's `setpoint.set` | **out** | Setpoint we write (below): QoS 1, not retained, `Active` only, plus a write-only heater's final restore repeat |
+| a heater's or monitor's `power.get` / `energy.get` | in | Power / cumulative energy |
+| a write-only heater's `remote.get` | in | What its own remote set, when seen |
 | a charger's `reading.get` | in | Its whole reading, one JSON object (below) |
 | a charger's `availability.get` | in | Its `online` or `offline` payload |
 | a charger's `limit.set` | **out** | The limit we write, with its end time: QoS 1, not retained, `Active` only |
 | `<prefix>/mode` · `/set` | out · in | `off` \| `observe` \| `active` |
 | `<prefix>/active` · `/set` | out · in | `1` = active, `0` = observe (for a HomeKit switch) |
 | `<prefix>/peakguard/active` | out | `1` while the guard is shedding or the limit is unreachable |
-| `<prefix>/device/<id>/shed` | out | `1` while that device is shed (a floor or heat pump set back, a charger limited) |
+| `<prefix>/device/<id>/shed` | out | `1` while that device is shed (a heater set back, a charger limited) |
 | `<prefix>/device/<id>/shed_allowed` · `/set` | out · in | `1`/`0`; the runtime permission, persisted, wins over the config |
 | `<prefix>/status` | out | The full `Status` JSON, the same as `GET /api/state` |
 
@@ -60,7 +59,7 @@ A device's properties are read and written as its config maps them
   unit by its `unit` (W → kW, Wh → kWh).
 - **`match`.** A JSON payload that fails one of the property's `match` conditions is
   ignored, without a warning.
-- **A heat pump's remote.** A matching message that fails a `heating` condition is read as
+- **A write-only heater's remote.** A matching message that fails a `heating` condition is read as
   not heating. Otherwise it is heating at the number at `json`, and a missing number is
   invalid.
 - **Several properties on one topic** each get their own reading from the same message. One
@@ -104,12 +103,12 @@ number. A Z-TRM3 under `zwave/<Room>/<Device>/` has these topics:
 | `49/2` / `49/4` `Air_temperature` | Room / floor sensor (not used) |
 | `status` | `true` while the node is alive (not used) |
 
-## Tasmota IR blaster (heat pumps)
+## Tasmota IR blaster (a write-only heater)
 
 This house's heat pump, a Mitsubishi MSZ-FD35VA, is mapped to an ESP32 IR blaster running
 Tasmota's IR firmware (`tasmota-ir`) under the Tasmota topic `<topic>`:
 
-- **The command** goes to `cmnd/<topic>/IRhvac` (`command.set`) as one JSON object holding
+- **The command** goes to `cmnd/<topic>/IRhvac` (`setpoint.set`) as one JSON object holding
   the unit's whole state, since an IR frame always carries all of it. The `template` sets
   `Vendor`, `Power` `On`, `Mode` `Heat`, `Celsius` `On`, `Temp` `{value}`, `Beep`, the fan
   and the vanes; a protocol that needs one also takes `Model`. The unit honours `Beep`. A

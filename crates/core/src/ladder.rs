@@ -4,16 +4,15 @@
 //! its credit while held, what it saved that the meter never saw, what going down its ladder
 //! from where it is would save and whether it may step down now, and the extra load of its
 //! next step up and whether it may step up now. The rules behind each answer live in the
-//! kind's own module ([`crate::floor`], [`crate::heat_pump`], [`crate::charger`]); this
+//! kind's own module ([`crate::heater`], [`crate::charger`]); this
 //! module only dispatches, so the guard is written once over [`Lever`].
 
 use jiff::{SignedDuration, Timestamp};
 
 use crate::charger::{Charger, ChargerTarget};
 use crate::device::Device;
-use crate::floor::Floor;
 use crate::guard::{GuardEvent, ReleaseReason};
-use crate::heat_pump::HeatPump;
+use crate::heater::Heater;
 use crate::ids::DeviceId;
 use crate::time::HourStart;
 use crate::units::{Kw, Kwh};
@@ -21,7 +20,7 @@ use crate::units::{Kw, Kwh};
 /// How the guard holds a device below its normal level.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Hold {
-    /// A thermostat (a floor or a heat pump) at its shed cap.
+    /// A heater at its shed cap.
     Setpoint {
         /// Its load estimate when shed: the expected saving and the load that comes back.
         load: Kw,
@@ -36,7 +35,7 @@ pub enum Hold {
 }
 
 impl Hold {
-    /// A thermostat's hold: its load when shed.
+    /// A heater's hold: its load when shed.
     pub fn setpoint(self) -> Option<Kw> {
         match self {
             Self::Setpoint { load } => Some(load),
@@ -156,10 +155,8 @@ pub enum Up {
 /// A sheddable device, as the guard sees it.
 #[derive(Debug, Clone, Copy)]
 pub enum Lever<'a> {
-    /// A floor.
-    Floor(&'a Floor),
-    /// A heat pump.
-    HeatPump(&'a HeatPump),
+    /// A heater.
+    Heater(&'a Heater),
     /// A charger.
     Charger(&'a Charger),
 }
@@ -168,8 +165,7 @@ impl<'a> Lever<'a> {
     /// The device's lever, if it can be shed.
     pub fn of(device: &'a Device) -> Option<Self> {
         match device {
-            Device::Floor(f) => Some(Self::Floor(f)),
-            Device::HeatPump(h) => Some(Self::HeatPump(h)),
+            Device::Heater(h) => Some(Self::Heater(h)),
             Device::Charger(c) => Some(Self::Charger(c)),
             Device::Monitor(_) => None,
         }
@@ -178,8 +174,7 @@ impl<'a> Lever<'a> {
     /// The device id.
     pub fn id(self) -> &'a DeviceId {
         match self {
-            Self::Floor(f) => f.id(),
-            Self::HeatPump(h) => h.id(),
+            Self::Heater(h) => h.id(),
             Self::Charger(c) => c.id(),
         }
     }
@@ -187,8 +182,7 @@ impl<'a> Lever<'a> {
     /// Shed order: priority, then id.
     pub fn order(self) -> (u8, &'a DeviceId) {
         match self {
-            Self::Floor(f) => (f.config.priority, f.id()),
-            Self::HeatPump(h) => (h.config.priority, h.id()),
+            Self::Heater(h) => (h.config.priority, h.id()),
             Self::Charger(c) => (c.config.priority, c.id()),
         }
     }
@@ -196,8 +190,7 @@ impl<'a> Lever<'a> {
     /// Why a held device must be let go now (it may no longer be shed), if it must.
     pub fn drop_reason(self, now: Timestamp) -> Option<ReleaseReason> {
         match self {
-            Self::Floor(f) => f.drop_reason(now),
-            Self::HeatPump(h) => h.drop_reason(now),
+            Self::Heater(h) => h.drop_reason(now),
             Self::Charger(c) => c.drop_reason(now),
         }
     }
@@ -206,7 +199,7 @@ impl<'a> Lever<'a> {
     /// are only made by the kind itself) is let go.
     pub fn holds(self, shed: &Shed) -> bool {
         match self {
-            Self::Floor(_) | Self::HeatPump(_) => shed.hold.setpoint().is_some(),
+            Self::Heater(_) => shed.hold.setpoint().is_some(),
             Self::Charger(_) => shed.hold.charger().is_some(),
         }
     }
@@ -214,11 +207,7 @@ impl<'a> Lever<'a> {
     /// The credit for a held device's saving that the meter can't show yet.
     pub fn credit(self, shed: &Shed, at: &Moment) -> Kwh {
         match self {
-            Self::Floor(f) => shed
-                .hold
-                .setpoint()
-                .map_or(Kwh::ZERO, |load| f.credit(shed, load, at)),
-            Self::HeatPump(h) => shed
+            Self::Heater(h) => shed
                 .hold
                 .setpoint()
                 .map_or(Kwh::ZERO, |load| h.credit(shed, load, at)),
@@ -233,14 +222,10 @@ impl<'a> Lever<'a> {
     /// rest of the hour when the hold changes or ends).
     pub fn unseen(self, shed: &Shed, at: &Moment) -> Kwh {
         match self {
-            Self::Floor(f) => shed
+            Self::Heater(h) => shed
                 .hold
                 .setpoint()
-                .map_or(Kwh::ZERO, |load| f.unseen(shed, load, at)),
-            Self::HeatPump(_) => shed
-                .hold
-                .setpoint()
-                .map_or(Kwh::ZERO, |load| HeatPump::unseen(shed, load, at)),
+                .map_or(Kwh::ZERO, |load| h.unseen(shed, load, at)),
             Self::Charger(c) => shed
                 .hold
                 .charger()
@@ -252,8 +237,7 @@ impl<'a> Lever<'a> {
     /// how often the device was taken to zero this hour.
     pub fn down(self, shed: Option<&Shed>, at: &Moment, excess: Kwh, pauses: u8) -> Down {
         match self {
-            Self::Floor(f) => f.down(shed.is_some(), at, excess),
-            Self::HeatPump(h) => h.down(shed.is_some(), at, excess),
+            Self::Heater(h) => h.down(shed.is_some(), at, excess),
             Self::Charger(c) => {
                 let held = shed.and_then(|s| s.hold.charger().map(|h| (s, h)));
                 c.down(held, at, excess, pauses)
@@ -265,11 +249,7 @@ impl<'a> Lever<'a> {
     /// `limit − release_margin`.
     pub fn up(self, shed: &Shed, at: &Moment, room: Kwh) -> Up {
         match self {
-            Self::Floor(f) => shed
-                .hold
-                .setpoint()
-                .map_or(Up::Release, |load| f.up(shed, load, at, room)),
-            Self::HeatPump(h) => shed
+            Self::Heater(h) => shed
                 .hold
                 .setpoint()
                 .map_or(Up::Release, |load| h.up(shed, load, at, room)),
@@ -284,22 +264,22 @@ impl<'a> Lever<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::floor::tests::ts;
+    use crate::heater::tests::ts;
 
     #[test]
     fn releases_are_reported_per_kind() {
         let id = DeviceId::new("x").unwrap();
-        let floor = Hold::Setpoint { load: Kw::new(1.0) };
+        let heater = Hold::Setpoint { load: Kw::new(1.0) };
         let charger = Hold::Charger {
             target: ChargerTarget::Pause,
             step: Kw::ZERO,
         };
-        assert_eq!(floor.setpoint(), Some(Kw::new(1.0)));
-        assert_eq!(floor.charger(), None);
+        assert_eq!(heater.setpoint(), Some(Kw::new(1.0)));
+        assert_eq!(heater.charger(), None);
         assert_eq!(charger.setpoint(), None);
         assert_eq!(charger.charger(), Some((ChargerTarget::Pause, Kw::ZERO)));
         assert_eq!(
-            floor.released(id.clone(), ReleaseReason::BelowLimit),
+            heater.released(id.clone(), ReleaseReason::BelowLimit),
             GuardEvent::Release {
                 device: id.clone(),
                 reason: ReleaseReason::BelowLimit

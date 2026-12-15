@@ -117,9 +117,9 @@ pub enum ReleaseReason {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GuardEvent {
-    /// A floor was shed.
+    /// A heater was shed.
     Shed {
-        /// The floor.
+        /// The heater.
         device: DeviceId,
         /// Its load estimate.
         load: Kw,
@@ -128,9 +128,9 @@ pub enum GuardEvent {
         /// Effective limit.
         limit: Kwh,
     },
-    /// A floor was released.
+    /// A heater was released.
     Release {
-        /// The floor.
+        /// The heater.
         device: DeviceId,
         /// Why.
         reason: ReleaseReason,
@@ -213,7 +213,7 @@ pub struct GuardState {
 }
 
 impl GuardState {
-    /// Whether `device` is currently held as a floor (at its shed cap).
+    /// Whether `device` is currently held as a heater (at its shed cap).
     pub fn is_shed(&self, device: &DeviceId) -> bool {
         self.hold(device).is_some_and(|h| h.setpoint().is_some())
     }
@@ -463,9 +463,9 @@ mod tests {
     use super::*;
     use crate::charger::{Charger, ChargerReading, ChargerState};
     use crate::energy::Basis;
-    use crate::floor::Floor;
-    use crate::floor::Override;
-    use crate::floor::tests::{config, ts};
+    use crate::heater::Heater;
+    use crate::heater::Override;
+    use crate::heater::tests::{config, ts};
     use crate::peaks::LimitBasis;
     use crate::units::Celsius;
 
@@ -495,14 +495,14 @@ mod tests {
         }
     }
 
-    /// Floors heating at `kw` each, with a base of 22 °C.
+    /// Metered heaters drawing `kw` each, with a base of 22 °C.
     fn zones(spec: &[(&str, u8, f64)]) -> BTreeMap<DeviceId, Device> {
         spec.iter()
             .map(|&(id, prio, kw)| {
-                let mut z = Floor::new(config(id, prio));
+                let mut z = Heater::new(config(id, prio));
                 z.base = Some(Celsius::new(22.0));
                 z.power = Some((Kw::new(kw), ts(HOUR)));
-                (z.id().clone(), Device::Floor(z))
+                (z.id().clone(), Device::Heater(z))
             })
             .collect()
     }
@@ -524,16 +524,16 @@ mod tests {
             }
         }
 
-        fn zone_mut(&mut self, id: &str) -> &mut Floor {
+        fn zone_mut(&mut self, id: &str) -> &mut Heater {
             self.zones
                 .get_mut(&DeviceId::new(id).unwrap())
                 .unwrap()
-                .as_floor_mut()
+                .as_heater_mut()
                 .unwrap()
         }
 
-        fn zone(&self, id: &DeviceId) -> &Floor {
-            self.zones[id].as_floor().unwrap()
+        fn zone(&self, id: &DeviceId) -> &Heater {
+            self.zones[id].as_heater().unwrap()
         }
 
         fn set_charger(&mut self, c: Option<Charger>) {

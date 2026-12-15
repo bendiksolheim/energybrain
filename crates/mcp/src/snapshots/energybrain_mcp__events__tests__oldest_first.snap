@@ -4,7 +4,7 @@ expression: "table_of(&Request::default(), &events(), 1000)"
 ---
 # Events, 2026-10-24 to 2026-10-26 (Europe/Oslo local time), oldest first: 7.
 # mode: active (the guard acts) or observe (it only says what it would have done, "Would shed").
-# kind: shed (a floor shed, or the charger limited or paused), release, override (the user's own setpoint or charger limit, and its end), limit (shedding could not keep the hour within its limit), mode.
+# kind: shed (a heater shed, or the charger limited or paused), release, override (the user's own setpoint or charger limit, and its end), limit (shedding could not keep the hour within its limit), mode.
 time,mode,kind,device,event,detail
 2026-10-24 17:20:00,observe,override,basement,Override,18.0 °C until 19:20
 2026-10-24 17:50:00,observe,limit,,Limit unreachable,"projected 6.10 kWh, limit 4.70 kWh, shedding saves 0.40 kWh"

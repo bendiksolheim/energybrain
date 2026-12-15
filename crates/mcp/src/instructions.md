@@ -1,5 +1,6 @@
 energybrain keeps a Norwegian house's hourly electricity use within a capacity tier. It reads
-the electricity meter (HAN port) and controls floor-heating thermostats and an EV charger.
+the electricity meter (HAN port) and controls heaters (floor-heating thermostats, a heat pump)
+and an EV charger.
 These tools are read-only; nothing here changes the house.
 
 Concepts:
@@ -14,14 +15,15 @@ Concepts:
   hour's limit (allowed energy minus a safety margin), it sheds devices in priority order
   (lowest number first) and releases them in reverse once there is room, one per
   `restore_stagger_min`.
-- Shedding a floor sets its thermostat `shed_delta_c` below the user's setpoint (never under
+- Shedding a heater sets its setpoint `shed_delta_c` below the user's setpoint (never under
   `min_setpoint_c`) so it stops heating; shedding the EV charger lowers its current (6 A
-  minimum) or pauses it. A user who raises a shed floor's setpoint overrides the guard for a
+  minimum) or pauses it. A user who raises a shed heater's setpoint overrides the guard for a
   while.
 - Modes: Active writes setpoints; Observe only computes what it would do (its "would-be"
   sheds denied nothing); Off does nothing.
-- Tracked vs not measured: floors, the EV charger and monitors have their own meters. The
-  rest of the meter's energy is "not measured" (the heat pump, lights, kitchen, …).
+- Tracked vs not measured: metered heaters, the EV charger and monitors have their own
+  meters. The rest of the meter's energy is "not measured" (unmetered heaters such as the
+  heat pump, lights, kitchen, …).
 
 Times: stored in UTC; tool results give local times in the setup's `time_zone`. Days and
 hours are local. Units are in the key or column name (kwh, kw, c, min, a).
@@ -33,9 +35,9 @@ Tools:
   grouped by day, hour of day or weekday. Start here for "where does the energy go" and
   "what would it take to stay within the target"; hourly energy goes back to the first day
   energybrain ran.
-- `shedding`: minutes each floor was shed (Active mode) out of the minutes sampled, per hour
-  or added up by day, hour of day or weekday, with each floor's total share. Use it with
-  `hours` (the same hours' energy) to judge whether the shed order works: a floor shed most
+- `shedding`: minutes each heater was shed (Active mode) out of the minutes sampled, per hour
+  or added up by day, hour of day or weekday, with each heater's total share. Use it with
+  `hours` (the same hours' energy) to judge whether the shed order works: a heater shed most
   of the evening that still uses little energy gains less than one shed less often. Samples
   are kept 90 days by default, so shed time doesn't reach further back.
 - `events`: the guard's decisions one by one (shed, release, charger limit), overrides,

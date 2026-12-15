@@ -4,8 +4,7 @@
 use energybrain_config::Config;
 use energybrain_core::charger::ChargerConfig;
 use energybrain_core::device::DeviceConfig;
-use energybrain_core::floor::FloorConfig;
-use energybrain_core::heat_pump::HeatPumpConfig;
+use energybrain_core::heater::{self, HeaterConfig};
 use energybrain_core::peaks::TOP_DAYS;
 use jiff::SignedDuration;
 use serde::Serialize;
@@ -75,49 +74,29 @@ pub struct Device {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Kind {
-    /// A floor-heating thermostat.
-    Floor {
+    /// A heater (floor heating, a heat pump, …), shed by setting its setpoint back.
+    Heater {
         /// Shed order across all devices: lower sheds first, restored last.
         priority: u8,
         /// Whether the guard may shed it (at startup; HomeKit can change it).
         shed_allowed: bool,
-        /// How far below the user's setpoint it's set while shed.
+        /// How far below its base (the user's setpoint) it's set while shed.
         shed_delta_c: f64,
         /// Lowest setpoint ever written.
         min_setpoint_c: f64,
         /// Highest setpoint ever written.
         max_setpoint_c: f64,
-        /// Load assumed until power is measured.
+        /// Whether its power is measured. Without, it is assumed to draw `nominal_kw`
+        /// whenever its base is known.
+        metered: bool,
+        /// Load assumed until power is measured, or always when not metered.
         nominal_kw: f64,
         /// Stays shed at least this long.
         min_shed_duration_min: f64,
         /// How long a user's change while shed keeps it out of shedding.
         override_duration_min: f64,
-    },
-    /// A heat pump, set back through its setpoint, with no readings.
-    HeatPump {
-        /// Shed order across all devices.
-        priority: u8,
-        /// Whether the guard may shed it (at startup; HomeKit can change it).
-        shed_allowed: bool,
-        /// The normal heating setpoint, until its remote is seen setting another.
-        setpoint_c: f64,
-        /// How far below its base it's set while shed.
-        shed_delta_c: f64,
-        /// Lowest setpoint ever written.
-        min_setpoint_c: f64,
-        /// Highest setpoint ever written.
-        max_setpoint_c: f64,
-        /// Assumed draw while heating, and the saving of a shed.
-        nominal_kw: f64,
-        /// Stays shed at least this long.
-        min_shed_duration_min: f64,
-        /// How long its remote, seen while shed, keeps it out of shedding.
-        override_duration_min: f64,
-        /// Every command is sent again after this long.
-        repeat_after_s: f64,
-        /// While shed, the held setpoint is sent again this often.
-        resend_interval_min: f64,
+        /// How its setpoint is reached.
+        access: Access,
     },
     /// An EV charger, limited through its dynamic current.
     EvCharger {
@@ -140,6 +119,26 @@ pub enum Kind {
     },
     /// A load that is only measured, never controlled.
     Monitor,
+}
+
+/// How a heater's setpoint is reached.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Access {
+    /// It reports its setpoint: a change the user makes on it becomes its base.
+    ReadBack {
+        /// Minimum time between two writes that lower it.
+        min_interval_s: f64,
+    },
+    /// Written only, with no confirmation: every command is sent twice.
+    WriteOnly {
+        /// The normal heating setpoint, until its remote is seen setting another.
+        base_setpoint_c: f64,
+        /// Every command is sent again after this long.
+        repeat_after_s: f64,
+        /// While shed, the held setpoint is sent again this often.
+        resend_interval_min: f64,
+    },
 }
 
 /// The setup from a validated configuration.
@@ -195,39 +194,33 @@ pub fn setup(config: &Config) -> Setup {
 
 fn kind(device: &DeviceConfig) -> Kind {
     match device {
-        DeviceConfig::Floor(f) => floor(f),
-        DeviceConfig::HeatPump(h) => heat_pump(h),
+        DeviceConfig::Heater(h) => heater(h),
         DeviceConfig::Charger(c) => charger(c),
         DeviceConfig::Monitor(_) => Kind::Monitor,
     }
 }
 
-fn floor(f: &FloorConfig) -> Kind {
-    Kind::Floor {
-        priority: f.priority,
-        shed_allowed: f.shed_allowed,
-        shed_delta_c: f.shed_delta.value(),
-        min_setpoint_c: f.min_setpoint.value(),
-        max_setpoint_c: f.max_setpoint.value(),
-        nominal_kw: f.nominal_kw.value(),
-        min_shed_duration_min: minutes(f.min_shed_duration),
-        override_duration_min: minutes(f.settings.override_duration),
-    }
-}
-
-fn heat_pump(h: &HeatPumpConfig) -> Kind {
-    Kind::HeatPump {
+fn heater(h: &HeaterConfig) -> Kind {
+    Kind::Heater {
         priority: h.priority,
         shed_allowed: h.shed_allowed,
-        setpoint_c: h.setpoint.value(),
         shed_delta_c: h.shed_delta.value(),
         min_setpoint_c: h.min_setpoint.value(),
         max_setpoint_c: h.max_setpoint.value(),
+        metered: h.metered,
         nominal_kw: h.nominal_kw.value(),
         min_shed_duration_min: minutes(h.min_shed_duration),
         override_duration_min: minutes(h.settings.override_duration),
-        repeat_after_s: h.settings.repeat_after.as_secs_f64(),
-        resend_interval_min: minutes(h.settings.resend_interval),
+        access: match &h.access {
+            heater::Access::ReadBack(r) => Access::ReadBack {
+                min_interval_s: r.min_interval.as_secs_f64(),
+            },
+            heater::Access::WriteOnly(w) => Access::WriteOnly {
+                base_setpoint_c: w.base_setpoint.value(),
+                repeat_after_s: w.repeat_after.as_secs_f64(),
+                resend_interval_min: minutes(w.resend_interval),
+            },
+        },
     }
 }
 

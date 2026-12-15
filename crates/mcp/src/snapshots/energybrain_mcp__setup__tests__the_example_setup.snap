@@ -95,102 +95,136 @@ expression: setup(&example())
       "id": "bathroom",
       "name": "Bathroom",
       "room": "bathroom",
-      "kind": "floor",
+      "kind": "heater",
       "priority": 1,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
       "min_setpoint_c": 15.0,
       "max_setpoint_c": 25.0,
+      "metered": true,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0
+      "override_duration_min": 120.0,
+      "access": {
+        "type": "read_back",
+        "min_interval_s": 60.0
+      }
     },
     {
       "id": "laundry",
       "name": "Laundry",
       "room": "laundry",
-      "kind": "floor",
+      "kind": "heater",
       "priority": 2,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
       "min_setpoint_c": 15.0,
       "max_setpoint_c": 25.0,
+      "metered": true,
       "nominal_kw": 0.6,
       "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0
+      "override_duration_min": 120.0,
+      "access": {
+        "type": "read_back",
+        "min_interval_s": 60.0
+      }
     },
     {
       "id": "hallway",
       "name": "Hallway",
       "room": "hallway",
-      "kind": "floor",
+      "kind": "heater",
       "priority": 3,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
       "min_setpoint_c": 15.0,
       "max_setpoint_c": 25.0,
+      "metered": true,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0
+      "override_duration_min": 120.0,
+      "access": {
+        "type": "read_back",
+        "min_interval_s": 60.0
+      }
     },
     {
       "id": "guest_1",
       "name": "Guest 1",
       "room": "guest_1",
-      "kind": "floor",
+      "kind": "heater",
       "priority": 4,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
       "min_setpoint_c": 15.0,
       "max_setpoint_c": 25.0,
+      "metered": true,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0
+      "override_duration_min": 120.0,
+      "access": {
+        "type": "read_back",
+        "min_interval_s": 60.0
+      }
     },
     {
       "id": "guest_2",
       "name": "Guest 2",
       "room": "guest_2",
-      "kind": "floor",
+      "kind": "heater",
       "priority": 5,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
       "min_setpoint_c": 15.0,
       "max_setpoint_c": 25.0,
+      "metered": true,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0
+      "override_duration_min": 120.0,
+      "access": {
+        "type": "read_back",
+        "min_interval_s": 60.0
+      }
     },
     {
       "id": "basement",
       "name": "Basement",
       "room": "basement",
-      "kind": "floor",
+      "kind": "heater",
       "priority": 6,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
       "min_setpoint_c": 15.0,
       "max_setpoint_c": 25.0,
+      "metered": true,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0
+      "override_duration_min": 120.0,
+      "access": {
+        "type": "read_back",
+        "min_interval_s": 60.0
+      }
     },
     {
       "id": "heat_pump",
       "name": "Heat pump",
       "room": null,
-      "kind": "heat_pump",
+      "kind": "heater",
       "priority": 7,
       "shed_allowed": true,
-      "setpoint_c": 24.0,
       "shed_delta_c": 4.0,
       "min_setpoint_c": 18.0,
       "max_setpoint_c": 30.0,
+      "metered": false,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 10.0,
       "override_duration_min": 120.0,
-      "repeat_after_s": 60.0,
-      "resend_interval_min": 10.0
+      "access": {
+        "type": "write_only",
+        "base_setpoint_c": 24.0,
+        "repeat_after_s": 60.0,
+        "resend_interval_min": 10.0
+      }
     },
     {
       "id": "sauna",

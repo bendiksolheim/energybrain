@@ -120,9 +120,9 @@ impl Server {
     }
 
     #[tool(
-        description = "Minutes each floor was shed (held below its normal setpoint by the \
+        description = "Minutes each heater was shed (held below its normal setpoint by the \
                        guard, Active mode only) out of the minutes sampled, with totals and \
-                       shares per floor. Per hour (at most 31 days), or added up by day, \
+                       shares per heater. Per hour (at most 31 days), or added up by day, \
                        hour_of_day or weekday (at most 366 days). Samples are kept 90 days by \
                        default. CSV."
     )]

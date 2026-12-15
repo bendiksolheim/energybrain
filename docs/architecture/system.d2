@@ -35,8 +35,8 @@ eb: energybrain process {
   }
   han: "energybrain-han\nHDLC + DLMS parser" {class: pure}
 
-  loop: "energybrain (app)\nrun loop: select! over\nMQTT · tick · shutdown\n(then the heat pump's final repeat)\nSystemClock → now" {class: io}
-  core: "energybrain-core\nEngine::handle(Input) → Outputs\none device list: floor · heat_pump ·\nev_charger · monitor\npure: no I/O, no clock\n(see engine view)" {class: pure}
+  loop: "energybrain (app)\nrun loop: select! over\nMQTT · tick · shutdown\n(then a write-only heater's\nfinal repeat)\nSystemClock → now" {class: io}
+  core: "energybrain-core\nEngine::handle(Input) → Outputs\none device list: heater ·\nev_charger · monitor\npure: no I/O, no clock\n(see engine view)" {class: pure}
   config: "energybrain-config\nTOML [[device]] kind +\nproperties → Config" {class: io}
   plan: "energybrain-house\nhouse.toml: storeys, rooms\n(polygons in m), warnings\npure" {class: pure}
   store: "energybrain-store\nSQLite, own thread" {class: io}

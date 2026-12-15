@@ -28,8 +28,8 @@ the data.
   draws.
 - **Shedding.** When the projection goes over the limit, devices are turned down in one
   priority order (**lower number first**) until the expected saving covers the excess:
-  - a floor that is heating is lowered by its `shed_delta`;
-  - a heat pump is set back by its `shed_delta` (never switched off);
+  - a heater (floor heating, the heat pump) is set back by its `shed_delta`, never switched
+    off; one with a power reading only while it is heating;
   - the car's charging current is stepped down to 6 A, then paused if that is allowed.
 
   A device goes all the way down before the next one is touched.
@@ -44,7 +44,8 @@ the data.
   - A stale meter restores everything.
   - Leaving active mode, or stopping the service, restores everything first.
   - Every charger limit expires by itself unless renewed.
-  - Every heat pump command is sent twice, a minute apart, since IR can't confirm it.
+  - Every command to a write-only heater (the IR heat pump) is sent twice, a minute apart,
+    since nothing confirms it.
   - After a restart, a lowered device is picked up again rather than flapped.
 - **Unreachable hours.** If even shedding everything can't save the hour, everything stays
   shed and a `limit_unreachable` event is logged.

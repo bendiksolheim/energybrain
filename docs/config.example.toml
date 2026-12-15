@@ -58,7 +58,7 @@ topic = "tibber"
 # Longer makes a kettle or oven spike less likely to trigger shedding, but reacts more slowly.
 power_window_secs = 60
 # With no power reading for this many seconds the meter counts as stale: nothing new is shed,
-# every shed floor is restored (staggered), and /healthz reports unhealthy.
+# every shed heater is restored (staggered), and /healthz reports unhealthy.
 stale_after_secs = 120
 
 [tariff]
@@ -101,12 +101,13 @@ restore_stagger_minutes = 2
 # Devices. One [[device]] per thing energybrain reads or controls. Every device has:
 #   id        Short name used in topics and the database: lower-case letters, digits, _ or -.
 #             Unique across all devices.
-#   kind      What it is: "floor" (a floor-heating thermostat), "heat_pump", "ev_charger", or
-#             "monitor" (a load that is only measured, never shed).
+#   kind      What it is: "heater" (a floor-heating thermostat, a heat pump, anything whose
+#             heating setpoint is written), "ev_charger", or "monitor" (a load that is only
+#             measured, never shed).
 #   priority  Shed order across ALL kinds (not on monitors): LOWER numbers are shed first and
 #             restored last;
 #             equal numbers go in id order. A device goes all the way down its own ladder
-#             (a floor or heat pump to its shed setpoint; a charger amp by amp to min_current,
+#             (a heater to its shed setpoint; a charger amp by amp to min_current,
 #             then a pause if allowed) before the next priority is touched, and is fully restored before
 #             anything with a lower number comes back.
 #   name      Optional display name (default: the id).
@@ -121,7 +122,8 @@ restore_stagger_minutes = 2
 # startup.
 #
 # A property's table maps it to topics:
-#   get       Required. The topic energybrain reads the property from.
+#   get       The topic energybrain reads the property from. Required, except on a heater's
+#             setpoint (see below).
 #   json      Optional. A dotted path to a number in a JSON payload, e.g. "ENERGY.Power".
 #             Left out, the payload is a plain number, like "1500" or "21.5".
 #   unit      The unit the device sends: "W" or "kW" for power, "Wh" or "kWh" for energy
@@ -137,41 +139,76 @@ restore_stagger_minutes = 2
 # Several properties, of one device or several, may read the same topic (a plug that sends
 # its power and energy in one JSON message, each with its own json path).
 #
-# kind = "floor": required keys
+# kind = "heater": anything whose heating setpoint energybrain writes. It is shed by setting it
+# back shed_delta °C below its base, the setpoint you want; it is never switched off. What it
+# lets energybrain see decides the rest:
+#   - Its setpoint read back ([device.setpoint] with get): the base is whatever it reports,
+#     apart from echoes of our own writes, and a write it does not echo is retried.
+#   - Write-only ([device.setpoint] with set only): no report, no confirmation that a command
+#     arrived. The base is base_setpoint until a command from the unit's own remote is seen
+#     ([device.remote]), which then becomes the base until the next one; changing
+#     base_setpoint here wins again. Every command is sent twice, and while shed it is sent
+#     again every resend_minutes. Changes made with the remote and not seen are overwritten by
+#     the next shed or restore. A remote seen switching the unit off or out of heating leaves
+#     it alone until the remote is seen setting heat again.
+#   - With [device.power], only a heater drawing power is shed, and its real power is learned.
+#     Without it, nominal_kw is assumed whenever the base is known: the meter shows the real
+#     saving once settle_secs have passed, and the guard sheds more if it fell short, so err
+#     low.
+# Required keys:
 #   min_setpoint                 Lowest setpoint ever written, °C: a shed never goes below this.
 #   max_setpoint                 Highest setpoint ever written, °C, even if you or an override
 #                                ask for more.
-#   nominal_kw                   Assumed heater power until the floor has been seen heating and
-#                                its real power learned. Learned values survive restarts.
-#   min_shed_minutes             Minimum minutes the floor stays shed before it may come back, so
-#                                heaters do not cycle. An override, a stale meter or leaving
+#   nominal_kw                   Assumed power while heating: until the heater has been seen
+#                                heating and its real power learned (learned values survive
+#                                restarts), or always without [device.power].
+#   min_shed_minutes             Minimum minutes the heater stays shed before it may come back,
+#                                so it does not cycle. An override, a stale meter or leaving
 #                                active mode restores it without waiting.
 #   settle_secs                  Seconds a fresh shed's saving is credited before the meter's
 #                                moving average is trusted to show it.
+#   base_setpoint                Write-only only, and required there: the normal heating
+#                                setpoint, °C.
 # Optional keys, with their defaults:
-#   shed_allowed = true          Whether the guard may shed this floor. HomeKit can switch it at
+#   shed_allowed = true          Whether the guard may shed this heater. HomeKit can switch it at
 #                                runtime, and that runtime choice wins over this file.
-#   shed_delta = 4.0             How many °C below your own setpoint the floor is set while shed;
-#                                4 °C is enough to switch the heater off.
+#   shed_delta = 4.0             How many °C below the base the heater is set while shed;
+#                                4 °C is enough to switch a floor's heater off.
 #   echo_tolerance = 0.25        A reported setpoint within this many °C of our own last write
-#                                is the thermostat echoing us, not a user change. Keep it below
-#                                the thermostat's setpoint step (Z-TRM3: 0.5).
-#   override_minutes = 120       Raising a shed floor in the Home app keeps it out of shedding
-#                                this long; afterwards it may be shed again from the new setpoint.
+#                                is the heater echoing us, not a user change; a setpoint raised
+#                                less than this above the shed one is no override. Keep it below
+#                                the heater's setpoint step (Z-TRM3: 0.5).
+#   override_minutes = 120       Raising a shed heater (in the Home app, or with a remote that is
+#                                seen) keeps it out of shedding this long; afterwards it may be
+#                                shed again from the new setpoint.
+#   deadband = 0.25              Setpoint differences up to this many °C are not worth a write.
+# Only with [device.power]:
 #   heating_threshold_kw = 0.05  A power report above this counts as "heating". Only heating
-#                                floors are shed, and only such reports teach the heater power.
+#                                heaters are shed, and only such reports teach the heater power.
 #   learn_rate = 0.2             How strongly each power report updates the learned heater power,
 #                                between 0 and 1. Lower is steadier but learns more slowly.
-#   deadband = 0.25              Setpoint differences up to this many °C are not worth a write.
-#   min_interval_secs = 60       Minimum seconds between two writes that lower this thermostat;
+# Only when the setpoint is read back:
+#   min_interval_secs = 60       Minimum seconds between two writes that lower this heater;
 #                                writes that restore it are never delayed by this.
+# Only when write-only:
+#   repeat_after_secs = 60       Every command is sent once more after this long, in case the
+#                                first was missed. The restore made when leaving active mode is
+#                                repeated too, and the service waits for that repeat on stop.
+#   resend_minutes = 10          While shed, the held setpoint is sent again this often. Longer
+#                                than repeat_after_secs.
 # Properties:
-#   [device.setpoint]  Required, read and written. The heating setpoint the thermostat
-#                      reports; a change you make on it shows up here and becomes the floor's
-#                      new normal.
+#   [device.setpoint]  Required, written (set, template). With get, read too: the heating
+#                      setpoint the heater reports; a change you make on it shows up here and
+#                      becomes its new normal. Without get, the write is the command that sets
+#                      the unit heating at {value} °C.
 #   [device.power]     Optional. Power the heater draws now.
-#   [device.energy]    Optional. A cumulative energy counter, used to log each floor's hourly
+#   [device.energy]    Optional. A cumulative energy counter, used to log each heater's hourly
 #                      use.
+#   [device.remote]    Optional, write-only only, read only: what the unit's own remote set,
+#                      when seen. Its json (required here) leads to the temperature, and it
+#                      takes one more key:
+#                      heating  Conditions, like match, that say the unit is heating. A
+#                               matching message that fails one says it is off or not heating.
 # These floors are Heatit Z-TRM3 thermostats in Z-Wave JS UI's "value only" mode (plain
 # numbers, no JSON), under zwave/<Room>/<Device>/ (crates/mqtt/README.md).
 # ---------------------------------------------------------------------------------------------
@@ -180,7 +217,7 @@ restore_stagger_minutes = 2
 [[device]]
 id = "bathroom"
 name = "Bathroom"
-kind = "floor"
+kind = "heater"
 room = "bathroom"
 priority = 1
 min_setpoint = 15
@@ -202,7 +239,7 @@ unit = "kWh"
 [[device]]
 id = "laundry"
 name = "Laundry"
-kind = "floor"
+kind = "heater"
 room = "laundry"
 priority = 2
 nominal_kw = 0.6
@@ -223,7 +260,7 @@ unit = "kWh"
 [[device]]
 id = "hallway"
 name = "Hallway"
-kind = "floor"
+kind = "heater"
 room = "hallway"
 priority = 3
 min_setpoint = 15
@@ -244,7 +281,7 @@ unit = "kWh"
 [[device]]
 id = "guest_1"
 name = "Guest 1"
-kind = "floor"
+kind = "heater"
 room = "guest_1"
 priority = 4
 min_setpoint = 15
@@ -265,7 +302,7 @@ unit = "kWh"
 [[device]]
 id = "guest_2"
 name = "Guest 2"
-kind = "floor"
+kind = "heater"
 room = "guest_2"
 priority = 5
 min_setpoint = 15
@@ -287,7 +324,7 @@ unit = "kWh"
 [[device]]
 id = "basement"
 name = "Basement"
-kind = "floor"
+kind = "heater"
 room = "basement"
 priority = 6
 min_setpoint = 15
@@ -305,62 +342,25 @@ unit = "W"
 get = "zwave/Basement/Floor_basement/50/1/value/65537"
 unit = "kWh"
 
-# kind = "heat_pump": an air-to-air heat pump that energybrain can send commands to but not
-# read: no power, no setpoint report, no confirmation that a command arrived. It is shed by
-# setting it back shed_delta °C while heating; it is never switched off. Its base is
-# `setpoint` until a command from the unit's own remote is seen, which then becomes the base
-# (as a floor's own setpoint does) until the next one; changing `setpoint` here wins again.
-# Changes made with the remote and not seen are overwritten by the next shed or restore.
-# A remote seen switching the unit off or out of heating leaves it alone until the remote
-# is seen setting heat again.
-# Required keys:
-#   setpoint                     The normal heating setpoint, °C.
-#   min_setpoint                 Lowest setpoint ever sent, °C: a shed never goes below this.
-#   max_setpoint                 Highest setpoint ever sent, °C.
-#   nominal_kw                   What it is assumed to draw while heating, and to save when shed.
-#                                Nothing measures it: the meter shows the real saving once
-#                                settle_secs have passed, and the guard sheds more if it fell
-#                                short, so err low.
-#   min_shed_minutes             Minimum minutes it stays shed before it may come back.
-#   settle_secs                  Seconds a fresh shed's saving is credited before the meter's
-#                                moving average is trusted to show it.
-# Optional keys, with their defaults:
-#   shed_allowed = true          Whether the guard may shed it (HomeKit can switch it at runtime).
-#   shed_delta = 4.0             How many °C below the base it is set while shed.
-#   override_minutes = 120       Raising it from the remote while shed (when seen) keeps it out
-#                                of shedding this long.
-#   repeat_after_secs = 60       Every command is sent once more after this long, in case the
-#                                first was missed. The restore made when leaving active mode is
-#                                repeated too, and the service waits for that repeat on stop.
-#   resend_minutes = 10          While shed, the held setpoint is sent again this often. Longer
-#                                than repeat_after_secs.
-# Properties:
-#   [device.command]  Required, written only (set, template): the command that sets the unit
-#                     heating at {value} °C.
-#   [device.remote]   Optional, read only: what the unit's own remote set, when seen. Its json
-#                     (required here) leads to the temperature, and it takes one more key:
-#                     heating  Conditions, like match, that say the unit is heating. A matching
-#                              message that fails one says it is off or not heating.
-# This unit sits behind an ESP32 IR blaster running Tasmota's IR firmware (crates/mqtt/README.md):
-# an IRhvac command carries the unit's whole state, so the template holds all of it.
-# ---------------------------------------------------------------------------------------------
-
 # Mitsubishi MSZ-FD35VA, the main heat source: last in the order, set back only once the floors
-# are. Its datasheet input is 0.84 kW at nominal heating; switching it off on a cold evening
-# dropped the meter by about 1.3 kW, and a 4 °C setback saves less than off, so 1.0 kW.
+# are. It sits behind an ESP32 IR blaster running Tasmota's IR firmware (crates/mqtt/README.md),
+# so it is write-only and unmetered, and an IRhvac command carries the unit's whole state: the
+# template holds all of it. Its datasheet input is 0.84 kW at nominal heating; switching it off
+# on a cold evening dropped the meter by about 1.3 kW, and a 4 °C setback saves less than off,
+# so 1.0 kW.
 [[device]]
 id = "heat_pump"
 name = "Heat pump"
-kind = "heat_pump"
+kind = "heater"
 priority = 7
-setpoint = 24
+base_setpoint = 24
 min_setpoint = 18
 max_setpoint = 30
 nominal_kw = 1.0
 min_shed_minutes = 10
 settle_secs = 120
 # Beep on while getting to know it, to hear each command arrive.
-[device.command]
+[device.setpoint]
 set = "cmnd/varmepumpe/IRhvac"
 template = '{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Celsius":"On","Temp":{value},"Beep":"On","FanSpeed":"High","SwingV":"Auto","SwingH":"Auto"}'
 # The unit's own remote, as the blaster reports it. Other remotes, Tasmota's other messages
@@ -373,7 +373,7 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 
 # kind = "ev_charger": an EV charger, controlled only through a current limit that holds until
 # a set time. Uncomment to enable one; without it the charger still shows in the meter reading,
-# but only floors are shed. Priority 0 lowers the car's current before any floor is shed. The
+# but only heaters are shed. Priority 0 lowers the car's current before any heater is shed. The
 # user's own persistent maximum (`ceiling`) stays the ceiling, and a temporary limit the user
 # sets keeps energybrain away from the charger for `override_minutes` (or until the car is
 # unplugged). There may be several chargers, each with its own id and topics. Optional keys
@@ -407,7 +407,7 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 # A pause lasts at least this long, and at most this many pauses happen per hour.
 # min_pause_minutes = 15
 # max_pauses_per_hour = 2
-# With no reading for this long the charger is left alone and only floors are shed.
+# With no reading for this long the charger is left alone and only heaters are shed.
 # stale_after_secs = 180
 # How long the app's temporary limit keeps energybrain away from the charger.
 # override_minutes = 120
@@ -448,7 +448,7 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 
 # The "monitor" kind: a load that is only measured (a sauna or a water heater on a metering
 # plug or its own meter). It is never written and never shed, but its power and hourly
-# energy show up in the status and the history, next to the floors and the charger. It has no
+# energy show up in the status and the history, next to the heaters and the charger. It has no
 # priority and no settings of its own (room and position work as for every device).
 # Properties, at least one of the two:
 #   [device.power]   Power now.

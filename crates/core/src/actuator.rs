@@ -1,66 +1,68 @@
-//! Turns decisions into writes only when needed.
+//! Turns a read-back heater's decision into a write only when needed.
 //!
-//! A write happens when the target differs from the thermostat's current setpoint by more
-//! than the deadband, and not more often than `min_interval` per floor — except restores,
-//! which are never delayed (the guard's stagger already paces them). Nothing is written in
-//! `Observe` (a "would write" is reported instead) or `Off`.
+//! A write happens when the target differs from the heater's current setpoint by more than
+//! the deadband, and not more often than `min_interval` per heater — except restores, which
+//! are never delayed (the guard's stagger already paces them). Nothing is written in
+//! `Observe` (a "would write" is reported instead) or `Off`. A write-only heater's repeats
+//! and resends are [`crate::heater::Heater::actuate`]'s.
 
 use jiff::Timestamp;
 
-use crate::floor::Floor;
+use crate::heater::ReadBack;
 use crate::mode::Mode;
-use crate::units::Celsius;
+use crate::units::{Celsius, CelsiusDelta};
 
-/// What to do for one floor.
+/// What to send to one heater.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Actuation {
     /// Nothing.
     None,
     /// Write this setpoint (active mode).
     Write(Celsius),
+    /// A write-only heater's last command again: its repeat, or a resend while shed.
+    Repeat(Celsius),
     /// Would write this setpoint (observe mode).
     WouldWrite(Celsius),
 }
 
-/// Decides whether to write `target` to the floor `zone` at `now`, with the floor's own deadband and
-/// minimum interval. `restore` marks a write back towards the base, which is never
-/// rate-limited.
+/// Decides whether to write `target` to the heater behind `link` at `now`, with its
+/// `deadband` and minimum interval. `would` is our last would-write in observe mode.
+/// `restore` marks a write back towards the base, which is never rate-limited.
 pub fn actuate(
     mode: Mode,
-    zone: &Floor,
+    link: &ReadBack,
+    deadband: CelsiusDelta,
+    would: Option<(Celsius, Timestamp)>,
     target: Celsius,
     now: Timestamp,
     restore: bool,
 ) -> Actuation {
-    let cfg = zone.config.settings;
-    // In observe mode nothing reaches the thermostat, so our own would-writes stand in
-    // for its state. Otherwise trust what it reports, except right after a write it has not
-    // echoed yet: the report predates the write. Without an echo within `min_interval` the
-    // write is presumed lost and the report wins again (so it is retried).
+    let min_interval = link.settings.min_interval;
+    // In observe mode nothing reaches the heater, so our own would-writes stand in for its
+    // state. Otherwise trust what it reports, except right after a write it has not echoed
+    // yet: the report predates the write. Without an echo within `min_interval` the write is
+    // presumed lost and the report wins again (so it is retried).
     let (current, last) = match mode {
-        Mode::Observe => (
-            zone.last_would_write.map(|(v, _)| v).or(zone.reported),
-            zone.last_would_write,
-        ),
+        Mode::Observe => (would.map(|(v, _)| v).or(link.reported), would),
         Mode::Active | Mode::Off => {
-            let unconfirmed = zone
+            let unconfirmed = link
                 .last_write
-                .filter(|&(_, at)| zone.awaiting_echo && now.duration_since(at) < cfg.min_interval)
+                .filter(|&(_, at)| link.awaiting_echo && now.duration_since(at) < min_interval)
                 .map(|(v, _)| v);
             (
                 unconfirmed
-                    .or(zone.reported)
-                    .or(zone.last_write.map(|(v, _)| v)),
-                zone.last_write,
+                    .or(link.reported)
+                    .or(link.last_write.map(|(v, _)| v)),
+                link.last_write,
             )
         }
     };
-    let close = |a: Celsius, b: Celsius| (a - b).abs() <= cfg.deadband;
+    let close = |a: Celsius, b: Celsius| (a - b).abs() <= deadband;
     if current.is_some_and(|c| close(c, target)) {
         return Actuation::None;
     }
     if let Some((value, at)) = last {
-        let recent = now.duration_since(at) < cfg.min_interval;
+        let recent = now.duration_since(at) < min_interval;
         // Already sent and not yet echoed, or rate-limited.
         if recent && (close(value, target) || !restore) {
             return Actuation::None;
@@ -78,16 +80,41 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
-    use crate::floor::tests::{config, ts};
+    use crate::heater::ReadBackSettings;
+    use crate::heater::tests::ts;
 
     fn c(v: f64) -> Celsius {
         Celsius::new(v)
     }
 
-    fn zone(reported: Option<f64>) -> Floor {
-        let mut z = Floor::new(config("bathroom", 1));
-        z.reported = reported.map(c);
-        z
+    /// A heater's link, and our last would-write.
+    struct Zone {
+        link: ReadBack,
+        last_would_write: Option<(Celsius, Timestamp)>,
+    }
+
+    fn zone(reported: Option<f64>) -> Zone {
+        Zone {
+            link: ReadBack {
+                settings: ReadBackSettings::default(),
+                reported: reported.map(c),
+                last_write: None,
+                awaiting_echo: false,
+            },
+            last_would_write: None,
+        }
+    }
+
+    fn actuate(mode: Mode, z: &Zone, target: Celsius, now: Timestamp, restore: bool) -> Actuation {
+        super::actuate(
+            mode,
+            &z.link,
+            CelsiusDelta::new(0.25),
+            z.last_would_write,
+            target,
+            now,
+            restore,
+        )
     }
 
     const T0: &str = "2026-11-15T17:00:00Z";
@@ -125,7 +152,7 @@ mod tests {
     #[test]
     fn rate_limit_applies_to_sheds_but_not_restores() {
         let mut z = zone(Some(18.0));
-        z.last_write = Some((c(18.0), ts(T0)));
+        z.link.last_write = Some((c(18.0), ts(T0)));
         let soon = ts(T0) + SignedDuration::from_secs(30);
         assert_eq!(
             actuate(Mode::Active, &z, c(16.0), soon, false),
@@ -145,7 +172,7 @@ mod tests {
     #[test]
     fn does_not_resend_while_waiting_for_the_echo() {
         let mut z = zone(Some(22.0));
-        z.last_write = Some((c(18.0), ts(T0)));
+        z.link.last_write = Some((c(18.0), ts(T0)));
         let soon = ts(T0) + SignedDuration::from_secs(10);
         assert_eq!(
             actuate(Mode::Active, &z, c(18.0), soon, true),
@@ -164,8 +191,8 @@ mod tests {
     #[test]
     fn an_unconfirmed_write_counts_as_the_current_setpoint() {
         let mut z = zone(Some(26.5));
-        z.last_write = Some((c(22.5), ts(T0)));
-        z.awaiting_echo = true;
+        z.link.last_write = Some((c(22.5), ts(T0)));
+        z.link.awaiting_echo = true;
         let soon = ts(T0) + SignedDuration::from_secs(1);
         assert_eq!(
             actuate(Mode::Active, &z, c(26.5), soon, true),

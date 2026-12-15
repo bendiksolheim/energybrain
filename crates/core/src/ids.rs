@@ -17,7 +17,7 @@ pub enum IdError {
     },
 }
 
-/// A device id (floors, chargers, monitors share one namespace). Lower-case ASCII letters, digits, `_` and `-` only, because it
+/// A device id (heaters, chargers, monitors share one namespace). Lower-case ASCII letters, digits, `_` and `-` only, because it
 /// is embedded in MQTT topics (`energybrain/device/<id>/...`). Cheap to clone.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeviceId(Arc<str>);
