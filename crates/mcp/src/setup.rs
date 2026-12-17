@@ -82,10 +82,8 @@ pub enum Kind {
         shed_allowed: bool,
         /// How far below its base (the user's setpoint) it's set while shed.
         shed_delta_c: f64,
-        /// Lowest setpoint ever written.
-        min_setpoint_c: f64,
-        /// Highest setpoint ever written.
-        max_setpoint_c: f64,
+        /// Lowest setpoint a shed writes, if limited.
+        min_setpoint_c: Option<f64>,
         /// Whether its power is measured. Without, it is assumed to draw `nominal_kw`
         /// whenever its base is known.
         metered: bool,
@@ -205,8 +203,7 @@ fn heater(h: &HeaterConfig) -> Kind {
         priority: h.priority,
         shed_allowed: h.shed_allowed,
         shed_delta_c: h.shed_delta.value(),
-        min_setpoint_c: h.min_setpoint.value(),
-        max_setpoint_c: h.max_setpoint.value(),
+        min_setpoint_c: h.min_setpoint.map(energybrain_core::units::Celsius::value),
         metered: h.metered,
         nominal_kw: h.nominal_kw.value(),
         min_shed_duration_min: minutes(h.min_shed_duration),

@@ -87,9 +87,10 @@ through a change. `[device.reading]` has the topic once and a field per property
 - **Every setting is per device**, with no shared per-kind defaults: repetitive, but each
   device reads completely on its own. Only `[guard]` (`release_margin_kwh`,
   `restore_stagger_minutes`) is hour-wide.
-- **What depends on the hardware is required:** a heater's `min_setpoint`, `max_setpoint`,
-  `nominal_kw`, `min_shed_minutes` and `settle_secs` have no default. No guess suits both a
-  bathroom floor and a heat pump, so the file must say. Core keeps them in the device's
+- **What depends on the hardware is required:** a heater's `nominal_kw`,
+  `min_shed_minutes` and `settle_secs` have no default. No guess suits both a bathroom floor
+  and a heat pump, so the file must say. `min_setpoint` is optional: only a unit that
+  rejects low setpoints needs one, and a shed is otherwise just `shed_delta` below the base. Core keeps them in the device's
   config, and only tuning with a sensible default in its `*Settings`.
 - **Keys that don't fit a heater's access path are rejected**, not ignored: `base_setpoint`,
   `remote`, `repeat_after_secs` and `resend_minutes` need a write-only setpoint,
@@ -126,9 +127,9 @@ Other checks:
   `online` is non-empty and differs from `offline`;
 - a monitor has at least one property;
 - quantities are finite and non-negative (or positive where zero makes no sense);
-  `min_setpoint` ≤ `max_setpoint`; `learn_rate` ≤ 1;
-- a write-only heater: `min_setpoint` ≤ `base_setpoint` ≤ `max_setpoint`,
-  `repeat_after_secs` ≥ 1 and shorter than `resend_minutes`;
+  `learn_rate` ≤ 1;
+- a write-only heater: `base_setpoint` ≥ `min_setpoint` (when set), `repeat_after_secs` ≥ 1
+  and shorter than `resend_minutes`;
 - the charger: `phases` 1–3, `min_current` ≥ 6 A, `ttl_minutes` ≥ 2, `stale_after_secs`
   ≥ 1;
 - `position` needs a `room`;

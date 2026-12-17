@@ -156,9 +156,6 @@ restore_stagger_minutes = 2
 #     saving once settle_secs have passed, and the guard sheds more if it fell short, so err
 #     low.
 # Required keys:
-#   min_setpoint                 Lowest setpoint ever written, °C: a shed never goes below this.
-#   max_setpoint                 Highest setpoint ever written, °C, even if you or an override
-#                                ask for more.
 #   nominal_kw                   Assumed power while heating: until the heater has been seen
 #                                heating and its real power learned (learned values survive
 #                                restarts), or always without [device.power].
@@ -168,8 +165,11 @@ restore_stagger_minutes = 2
 #   settle_secs                  Seconds a fresh shed's saving is credited before the meter's
 #                                moving average is trusted to show it.
 #   base_setpoint                Write-only only, and required there: the normal heating
-#                                setpoint, °C.
+#                                setpoint, °C, at least min_setpoint.
 # Optional keys, with their defaults:
+#   min_setpoint                 Unset. The lowest setpoint a shed writes, °C: the lowest the
+#                                unit accepts. A shed then goes shed_delta below the base, but
+#                                not below this, and never above the base.
 #   shed_allowed = true          Whether the guard may shed this heater. HomeKit can switch it at
 #                                runtime, and that runtime choice wins over this file.
 #   shed_delta = 4.0             How many °C below the base the heater is set while shed;
@@ -221,8 +221,6 @@ name = "Bathroom"
 kind = "heater"
 room = "bathroom"
 priority = 1
-min_setpoint = 15
-max_setpoint = 25
 nominal_kw = 1.0
 min_shed_minutes = 5
 settle_secs = 90
@@ -244,8 +242,6 @@ kind = "heater"
 room = "kitchen"
 priority = 2
 nominal_kw = 0.6
-min_setpoint = 15
-max_setpoint = 25
 min_shed_minutes = 5
 settle_secs = 90
 [device.setpoint]
@@ -264,8 +260,6 @@ name = "Hallway"
 kind = "heater"
 room = "hallway"
 priority = 3
-min_setpoint = 15
-max_setpoint = 25
 nominal_kw = 1.0
 min_shed_minutes = 5
 settle_secs = 90
@@ -290,8 +284,8 @@ kind = "heater"
 room = "living"
 priority = 4
 base_setpoint = 22
-min_setpoint = 18
-max_setpoint = 30
+# This unit's remote goes no lower than 16 °C, so a lower command might be ignored.
+min_setpoint = 16
 nominal_kw = 1.0
 min_shed_minutes = 10
 settle_secs = 120

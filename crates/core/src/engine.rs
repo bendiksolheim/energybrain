@@ -573,7 +573,7 @@ impl Engine {
         ctx.heaters()
             .filter_map(|t| {
                 let mine = proposals.iter().filter(|p| &p.zone == t.id());
-                arbitrate(t.range(), mine).map(|d| (t.id().clone(), d))
+                arbitrate(mine).map(|d| (t.id().clone(), d))
             })
             .collect()
     }

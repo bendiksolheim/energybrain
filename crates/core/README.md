@@ -77,7 +77,7 @@ outputs.
 
 | Kind | Module | Lever | Load estimate |
 |---|---|---|---|
-| heater | `heater.rs` | setpoint, lowered by `shed_delta` (never below `min_setpoint`); never switched off | metered: last power report, else learned heating power, else `nominal_kw`; unmetered: `nominal_kw` while its base is known |
+| heater | `heater.rs` | setpoint, lowered by `shed_delta` (never below `min_setpoint`, if set, nor above the base); never switched off | metered: last power report, else learned heating power, else `nominal_kw`; unmetered: `nominal_kw` while its base is known |
 | ev_charger | `charger.rs` | a current limit that holds until a set time, amp by amp down to `min_current`, then a pause if allowed | `min(demand, current × V)`, V = 230 V × phases |
 | monitor | `monitor.rs` | none: read only, never shed | its power reports |
 
@@ -187,8 +187,8 @@ Hour rollover forces no release: the budget resets and the same rules decide.
 
 **Heater setpoints.** `policy.rs` proposes and `arbiter.rs` combines: `Base`
 (required, or the device is left alone) + the sum of `Adjust` → at most the lowest `Cap` →
-replaced by `Override` → clamped to `[min_setpoint, max_setpoint]`. Every decision carries
-its reasons.
+replaced by `Override`. Every decision carries its reasons. Nothing clamps the result: the
+base and an override are the user's own setpoints, and a cap only lowers.
 Every heater writes only beyond `deadband`. A read-back heater (`actuator.rs`) writes at most
 once per `min_interval`, except restores, which the stagger already paces.
 

@@ -16,7 +16,7 @@ Concepts:
   (lowest number first) and releases them in reverse once there is room, one per
   `restore_stagger_min`.
 - Shedding a heater sets its setpoint `shed_delta_c` below the user's setpoint (never under
-  `min_setpoint_c`) so it stops heating; shedding the EV charger lowers its current (6 A
+  `min_setpoint_c` when set) so it stops heating; shedding the EV charger lowers its current (6 A
   minimum) or pauses it. A user who raises a shed heater's setpoint overrides the guard for a
   while.
 - Modes: Active writes setpoints; Observe only computes what it would do (its "would-be"

@@ -1,6 +1,6 @@
 ---
 source: crates/mcp/src/setup.rs
-assertion_line: 264
+assertion_line: 261
 expression: setup(&example())
 ---
 {
@@ -100,8 +100,7 @@ expression: setup(&example())
       "priority": 1,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
-      "min_setpoint_c": 15.0,
-      "max_setpoint_c": 25.0,
+      "min_setpoint_c": null,
       "metered": true,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 5.0,
@@ -119,8 +118,7 @@ expression: setup(&example())
       "priority": 2,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
-      "min_setpoint_c": 15.0,
-      "max_setpoint_c": 25.0,
+      "min_setpoint_c": null,
       "metered": true,
       "nominal_kw": 0.6,
       "min_shed_duration_min": 5.0,
@@ -138,8 +136,7 @@ expression: setup(&example())
       "priority": 3,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
-      "min_setpoint_c": 15.0,
-      "max_setpoint_c": 25.0,
+      "min_setpoint_c": null,
       "metered": true,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 5.0,
@@ -157,8 +154,7 @@ expression: setup(&example())
       "priority": 4,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
-      "min_setpoint_c": 18.0,
-      "max_setpoint_c": 30.0,
+      "min_setpoint_c": 16.0,
       "metered": false,
       "nominal_kw": 1.0,
       "min_shed_duration_min": 10.0,

@@ -88,8 +88,6 @@ fn config(mqtt_port: u16, store: &Path) -> Config {
         name = "Bathroom"
         kind = "heater"
         priority = 1
-        min_setpoint = 5
-        max_setpoint = 35
         nominal_kw = 1
         min_shed_minutes = 5
         settle_secs = 90
@@ -427,7 +425,6 @@ async fn a_write_only_heater_is_set_back_over_ir_and_its_restore_repeated_on_shu
         priority = 1
         base_setpoint = 24
         min_setpoint = 18
-        max_setpoint = 30
         nominal_kw = 1
         min_shed_minutes = 10
         settle_secs = 120

@@ -243,8 +243,7 @@ struct RawHeater {
     room: Option<String>,
     position: Option<[f64; 2]>,
     priority: u8,
-    min_setpoint: f64,
-    max_setpoint: f64,
+    min_setpoint: Option<f64>,
     nominal_kw: f64,
     min_shed_minutes: u32,
     settle_secs: u32,
@@ -713,15 +712,11 @@ impl RawHeater {
         key: &dyn Fn(&str) -> String,
     ) -> Result<(HeaterConfig, Vec<Read>, Set), ConfigError> {
         let id = device_id(key, &self.id)?;
-        let min = non_negative(&key("min_setpoint"), self.min_setpoint)?;
-        let max = non_negative(&key("max_setpoint"), self.max_setpoint)?;
-        if min > max {
-            return Err(invalid(
-                key("min_setpoint"),
-                format!("{min} is above max_setpoint {max}"),
-            ));
-        }
-        let access = self.access(key, self.setpoint.is_read(), (min, max))?;
+        let min = self
+            .min_setpoint
+            .map(|m| non_negative(&key("min_setpoint"), m))
+            .transpose()?;
+        let access = self.access(key, self.setpoint.is_read(), min)?;
         let metered = self.power.is_some();
         let settings = self.settings(key, metered)?;
         let (setpoint, set) = self.setpoint.validate(
@@ -748,8 +743,7 @@ impl RawHeater {
             id,
             priority: self.priority,
             shed_delta: CelsiusDelta::new(non_negative(&key("shed_delta"), self.shed_delta)?),
-            min_setpoint: Celsius::new(min),
-            max_setpoint: Celsius::new(max),
+            min_setpoint: min.map(Celsius::new),
             shed_allowed: self.shed_allowed,
             nominal_kw: Kw::new(positive(&key("nominal_kw"), self.nominal_kw)?),
             min_shed_duration: minutes(self.min_shed_minutes),
@@ -767,7 +761,7 @@ impl RawHeater {
         &self,
         key: &dyn Fn(&str) -> String,
         read_back: bool,
-        (min, max): (f64, f64),
+        min: Option<f64>,
     ) -> Result<Access, ConfigError> {
         if read_back {
             only(
@@ -796,10 +790,10 @@ impl RawHeater {
             )
         })?;
         let base = non_negative(&key("base_setpoint"), base)?;
-        if !(min <= base && base <= max) {
+        if let Some(min) = min.filter(|&m| base < m) {
             return Err(invalid(
                 key("base_setpoint"),
-                format!("{base} is outside min_setpoint {min} – max_setpoint {max}"),
+                format!("{base} is below min_setpoint {min}"),
             ));
         }
         let repeat_after = self.repeat_after_secs.unwrap_or_else(default_repeat_after);
@@ -1097,8 +1091,6 @@ mod tests {
         id = "z"
         kind = "heater"
         priority = 1
-        min_setpoint = 5
-        max_setpoint = 35
         nominal_kw = 1
         min_shed_minutes = 5
         settle_secs = 90
@@ -1318,8 +1310,7 @@ mod tests {
         assert_eq!(c.engine.guard, GuardConfig::default());
         let z = heaters(&c.engine)[0];
         assert_eq!(z.name, "z");
-        assert_eq!(z.min_setpoint, Celsius::new(5.0));
-        assert_eq!(z.max_setpoint, Celsius::new(35.0));
+        assert_eq!(z.min_setpoint, None);
         assert_eq!(z.nominal_kw, Kw::new(1.0));
         assert_eq!(z.settings, HeaterSettings::default());
         assert!(!z.metered, "no power property");
@@ -1361,7 +1352,6 @@ mod tests {
             kind = "heater"
             priority = 1
             min_setpoint = 5
-            max_setpoint = 35
             nominal_kw = 1
             min_shed_minutes = 10
             settle_secs = 60
@@ -1382,7 +1372,6 @@ mod tests {
             kind = "heater"
             priority = 1
             min_setpoint = 5
-            max_setpoint = 35
             nominal_kw = 1
             min_shed_minutes = 5
             settle_secs = 90
@@ -1663,19 +1652,9 @@ mod tests {
             "device[0].energy.unit: must be Wh or kWh, got \"W\"",
         ),
         (
-            "min_setpoint = 15\nmax_setpoint = 25",
-            "min_setpoint = 30\nmax_setpoint = 20",
-            "device[0].min_setpoint: 30 is above max_setpoint 20",
-        ),
-        (
-            "max_setpoint = 25",
-            "max_setpoint = -5",
-            "device[0].max_setpoint: ",
-        ),
-        (
-            "min_setpoint = 15",
+            "min_setpoint = 16",
             "min_setpoint = -5",
-            "device[0].min_setpoint: ",
+            "device[3].min_setpoint: ",
         ),
         (
             "priority = 1",
@@ -1974,8 +1953,7 @@ mod tests {
                 name: "Heat pump".to_owned(),
                 priority: 4,
                 shed_delta: CelsiusDelta::new(4.0),
-                min_setpoint: Celsius::new(18.0),
-                max_setpoint: Celsius::new(30.0),
+                min_setpoint: Some(Celsius::new(16.0)),
                 shed_allowed: true,
                 nominal_kw: Kw::new(1.0),
                 min_shed_duration: SignedDuration::from_mins(10),
@@ -2038,7 +2016,6 @@ mod tests {
         priority = 1
         base_setpoint = 22
         min_setpoint = 18
-        max_setpoint = 30
         nominal_kw = 1
         min_shed_minutes = 10
         settle_secs = 120
@@ -2058,8 +2035,8 @@ mod tests {
         let h = c.engine.devices[0].as_heater().unwrap();
         assert_eq!((h.name.as_str(), h.shed_allowed), ("hp", true));
         assert_eq!(
-            (h.min_setpoint, h.max_setpoint, h.nominal_kw),
-            (Celsius::new(18.0), Celsius::new(30.0), Kw::new(1.0))
+            (h.min_setpoint, h.nominal_kw),
+            (Some(Celsius::new(18.0)), Kw::new(1.0))
         );
         assert_eq!(
             (h.min_shed_duration, h.settle),
@@ -2112,13 +2089,7 @@ mod tests {
 
     #[test]
     fn hardware_specific_keys_are_required() {
-        let keys = [
-            "min_setpoint",
-            "max_setpoint",
-            "nominal_kw",
-            "min_shed_minutes",
-            "settle_secs",
-        ];
+        let keys = ["nominal_kw", "min_shed_minutes", "settle_secs"];
         for device in [FLOOR, WRITE_ONLY] {
             for key in keys {
                 let without: String = device
@@ -2213,13 +2184,8 @@ mod tests {
         let cases = [
             (
                 "base_setpoint = 22",
-                "base_setpoint = 31",
-                "device[0].base_setpoint: 31 is outside min_setpoint 18 – max_setpoint 30",
-            ),
-            (
-                "min_setpoint = 18",
-                "min_setpoint = 25",
-                "device[0].base_setpoint: 22 is outside min_setpoint 25 – max_setpoint 30",
+                "base_setpoint = 17",
+                "device[0].base_setpoint: 17 is below min_setpoint 18",
             ),
             (
                 "base_setpoint = 22",
@@ -2230,11 +2196,6 @@ mod tests {
                 "min_setpoint = 18",
                 "min_setpoint = -1",
                 "device[0].min_setpoint: ",
-            ),
-            (
-                "max_setpoint = 30",
-                "max_setpoint = -1",
-                "device[0].max_setpoint: ",
             ),
             (
                 "base_setpoint = 22",
@@ -2446,7 +2407,6 @@ mod tests {
             kind = "heater"
             priority = 1
             min_setpoint = 5
-            max_setpoint = 35
             nominal_kw = 1
             min_shed_minutes = 5
             settle_secs = 90

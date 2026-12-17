@@ -273,14 +273,6 @@ impl Sub<CelsiusDelta> for Celsius {
     }
 }
 
-impl Celsius {
-    /// Restricts the value to `[lo, hi]`. If `lo > hi`, `lo` wins.
-    #[must_use]
-    pub fn clamp(self, lo: Self, hi: Self) -> Self {
-        self.min(hi).max(lo)
-    }
-}
-
 impl CelsiusDelta {
     /// Absolute size of the difference.
     #[must_use]
@@ -469,19 +461,5 @@ mod tests {
         assert_eq!(t - CelsiusDelta::new(4.0), Celsius::new(18.0));
         assert_eq!(-CelsiusDelta::new(4.0), CelsiusDelta::new(-4.0));
         assert_eq!(CelsiusDelta::new(-0.5).abs(), CelsiusDelta::new(0.5));
-    }
-
-    #[test]
-    fn clamp() {
-        let lo = Celsius::new(10.0);
-        let hi = Celsius::new(30.0);
-        assert_eq!(Celsius::new(5.0).clamp(lo, hi), lo);
-        assert_eq!(Celsius::new(35.0).clamp(lo, hi), hi);
-        assert_eq!(Celsius::new(20.0).clamp(lo, hi), Celsius::new(20.0));
-        assert_eq!(
-            Celsius::new(20.0).clamp(hi, lo),
-            hi,
-            "lo wins when bounds cross"
-        );
     }
 }

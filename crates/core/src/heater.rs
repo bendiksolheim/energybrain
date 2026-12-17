@@ -43,10 +43,8 @@ pub struct HeaterConfig {
     pub priority: u8,
     /// How far below its base the heater is set while shed.
     pub shed_delta: CelsiusDelta,
-    /// Lowest setpoint ever written.
-    pub min_setpoint: Celsius,
-    /// Highest setpoint ever written.
-    pub max_setpoint: Celsius,
+    /// Lowest setpoint a shed writes (the lowest the unit accepts), if any.
+    pub min_setpoint: Option<Celsius>,
     /// Whether the guard may shed this heater (default; HomeKit can override at runtime).
     pub shed_allowed: bool,
     /// Load estimate before anything has been measured or learned; without a power reading,
@@ -332,10 +330,15 @@ impl Heater {
         self.shed_allowed() && self.base.is_some() && self.active_override(now).is_none()
     }
 
-    /// The setpoint while shed, if the base is known.
+    /// The setpoint while shed, if the base is known: `shed_delta` below the base, but not
+    /// below `min_setpoint`, and never above the base.
     pub fn shed_cap(&self) -> Option<Celsius> {
-        self.base
-            .map(|b| (b - self.config.shed_delta).max(self.config.min_setpoint))
+        self.base.map(|b| {
+            let lowered = b - self.config.shed_delta;
+            self.config
+                .min_setpoint
+                .map_or(lowered, |min| lowered.max(min).min(b))
+        })
     }
 
     /// Best current estimate of the heater's load. Metered: the last power report, else the
@@ -640,8 +643,7 @@ pub(crate) mod tests {
             name: id.to_owned(),
             priority,
             shed_delta: CelsiusDelta::new(4.0),
-            min_setpoint: Celsius::new(5.0),
-            max_setpoint: Celsius::new(35.0),
+            min_setpoint: None,
             shed_allowed: true,
             nominal_kw: Kw::new(1.0),
             min_shed_duration: SignedDuration::from_mins(5),
@@ -655,8 +657,7 @@ pub(crate) mod tests {
     /// A heat pump behind an IR blaster: write-only, no power reading, base 24 °C.
     pub(crate) fn write_only(id: &str, priority: u8) -> HeaterConfig {
         HeaterConfig {
-            min_setpoint: Celsius::new(18.0),
-            max_setpoint: Celsius::new(30.0),
+            min_setpoint: Some(Celsius::new(18.0)),
             min_shed_duration: SignedDuration::from_mins(10),
             settle: SignedDuration::from_secs(120),
             metered: false,
@@ -775,10 +776,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn cap_is_clamped_to_min_setpoint() {
+    fn cap_stops_at_min_setpoint_and_never_raises() {
         let mut z = Heater::new(config("basement", 6));
         z.base = Some(c(7.0));
+        assert_eq!(
+            z.shed_cap(),
+            Some(c(3.0)),
+            "no min_setpoint: shed_delta below"
+        );
+        z.config.min_setpoint = Some(c(5.0));
         assert_eq!(z.shed_cap(), Some(c(5.0)));
+        z.base = Some(c(4.0));
+        assert_eq!(
+            z.shed_cap(),
+            Some(c(4.0)),
+            "a base below the minimum is kept"
+        );
         z.base = None;
         assert_eq!(z.shed_cap(), None);
     }

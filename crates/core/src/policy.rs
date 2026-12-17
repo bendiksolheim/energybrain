@@ -11,7 +11,6 @@ use std::fmt;
 
 use jiff::Timestamp;
 
-use crate::arbiter::SetpointRange;
 use crate::device::Device;
 use crate::guard::GuardState;
 use crate::heater::Heater;
@@ -95,16 +94,6 @@ impl<'a> Context<'a> {
     /// The heaters, in id order.
     pub fn heaters(&self) -> impl Iterator<Item = &'a Heater> {
         self.devices.values().filter_map(Device::as_heater)
-    }
-}
-
-impl Heater {
-    /// The setpoints that may be written.
-    pub fn range(&self) -> SetpointRange {
-        SetpointRange {
-            min: self.config.min_setpoint,
-            max: self.config.max_setpoint,
-        }
     }
 }
 
