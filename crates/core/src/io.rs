@@ -725,7 +725,7 @@ pub mod fixtures {
                 index: TierIndex(1),
                 from: Kw::new(2.0),
                 to: Some(Kw::new(5.0)),
-                price: Kr::new(233.0),
+                price: Kr::new(250.0),
             },
             devices: vec![heater(
                 "bathroom",
@@ -795,7 +795,7 @@ mod tests {
                 index: TierIndex(2),
                 from: Kw::new(5.0),
                 to: Some(Kw::new(10.0)),
-                price: Kr::new(397.0),
+                price: Kr::new(400.0),
             },
             devices: vec![
                 DeviceStatus {

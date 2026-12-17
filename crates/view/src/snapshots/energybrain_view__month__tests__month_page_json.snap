@@ -31,7 +31,7 @@ expression: "serde_json::to_string_pretty(&p).unwrap()"
     },
     {
       "key": "Tier",
-      "value": "tier 2–5 kW · 233 kr/month",
+      "value": "tier 2–5 kW · 250 kr/month",
       "detail": null,
       "tone": "normal"
     },

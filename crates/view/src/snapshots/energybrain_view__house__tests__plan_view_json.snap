@@ -10,11 +10,11 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
     {
       "id": "basement",
       "name": "Basement",
-      "slab": "M230 637L473 526L473 539L231 650ZM473 526L757 660L757 673L473 539ZM613 731L757 660L757 673L613 744ZM757 660L959 755L959 768L757 673ZM514 793L231 650L230 637L514 780ZM757 673L514 793L514 780L757 660ZM514 780L613 731L613 744L514 793ZM815 843L613 744L613 731L816 830ZM959 768L815 843L816 830L959 755ZM716 895L514 793L514 780L717 881ZM815 843L716 895L717 881L816 830Z",
+      "slab": "M230 637L473 526L473 539L231 650ZM473 526L757 660L757 673L473 539ZM757 660L959 755L959 768L757 673ZM514 793L231 650L230 637L514 780ZM757 673L514 793L514 780L757 660ZM959 768L716 895L717 881L959 755ZM716 895L514 793L514 780L717 881Z",
       "rooms": [
         {
-          "id": "basement",
-          "name": "Family room",
+          "id": "workshop",
+          "name": "Workshop",
           "path": "M473 526L757 660L514 780L230 637Z",
           "outdoor": false,
           "heaters": [
@@ -26,30 +26,13 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
           "icons": []
         },
         {
-          "id": "laundry",
-          "name": "Laundry",
-          "path": "M757 660L959 755L816 830L613 731Z",
-          "outdoor": false,
-          "heaters": [],
-          "left": 79.0,
-          "top": 82.1,
-          "name_from": 0,
-          "icons": [
-            {
-              "device": "heat_pump",
-              "name": "Heat pump",
-              "kind": "monitor"
-            }
-          ]
-        },
-        {
           "id": "storage",
           "name": "Storage",
-          "path": "M613 731L816 830L717 881L514 780Z",
+          "path": "M757 660L959 755L717 881L514 780Z",
           "outdoor": false,
           "heaters": [],
-          "left": 66.9,
-          "top": 88.9,
+          "left": 73.7,
+          "top": 84.4,
           "name_from": 0,
           "icons": []
         }
@@ -57,15 +40,11 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
       "walls": [
         "M230 637L473 526L473 497L229 607Z",
         "M473 526L757 660L757 630L473 497Z",
-        "M613 731L757 660L757 630L613 700Z",
         "M757 660L959 755L960 724L757 630Z",
         "M514 780L230 637L229 607L514 749Z",
         "M757 660L514 780L514 749L757 630Z",
-        "M514 780L613 731L613 700L514 749Z",
-        "M816 830L613 731L613 700L816 799Z",
-        "M959 755L816 830L816 799L960 724Z",
-        "M717 881L514 780L514 749L717 850Z",
-        "M816 830L717 881L717 850L816 799Z"
+        "M959 755L717 881L717 850L960 724Z",
+        "M717 881L514 780L514 749L717 850Z"
       ],
       "pins": [],
       "middle": 76.9
@@ -84,7 +63,13 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
           "left": 49.6,
           "top": 44.9,
           "name_from": 0,
-          "icons": []
+          "icons": [
+            {
+              "device": "heat_pump",
+              "name": "Heat pump",
+              "kind": "monitor"
+            }
+          ]
         },
         {
           "id": "kitchen",
@@ -179,13 +164,13 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
       "middle": 60.7
     },
     {
-      "id": "guest",
-      "name": "Guest unit",
+      "id": "upstairs",
+      "name": "First floor",
       "slab": "M292 110L468 42L468 56L293 124ZM468 42L663 120L663 134L468 56ZM487 207L293 124L292 110L487 193ZM663 134L487 207L487 193L663 120ZM663 120L869 203L869 218L663 134ZM693 295L487 207L487 193L693 280ZM869 218L693 295L693 280L869 203Z",
       "rooms": [
         {
-          "id": "guest_1",
-          "name": "Guest room 1",
+          "id": "office",
+          "name": "Office",
           "path": "M468 42L663 120L487 193L292 110Z",
           "outdoor": false,
           "heaters": [],
@@ -195,8 +180,8 @@ expression: "serde_json::to_string_pretty(&plan()).unwrap()"
           "icons": []
         },
         {
-          "id": "guest_2",
-          "name": "Guest room 2",
+          "id": "loft",
+          "name": "Loft",
           "path": "M663 120L869 203L693 280L487 193Z",
           "outdoor": false,
           "heaters": [],

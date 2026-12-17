@@ -1,5 +1,6 @@
 ---
 source: crates/mcp/src/house.rs
+assertion_line: 102
 expression: "plan(&site, &example())"
 ---
 {
@@ -9,23 +10,17 @@ expression: "plan(&site, &example())"
       "name": "Basement",
       "rooms": [
         {
-          "id": "basement",
-          "name": "Family room",
+          "id": "workshop",
+          "name": "Workshop",
           "area_m2": 30.0,
           "devices": [
             "basement"
           ]
         },
         {
-          "id": "laundry",
-          "name": "Laundry",
-          "area_m2": 12.0,
-          "devices": []
-        },
-        {
           "id": "storage",
           "name": "Storage",
-          "area_m2": 8.0,
+          "area_m2": 20.0,
           "devices": []
         }
       ]
@@ -78,18 +73,18 @@ expression: "plan(&site, &example())"
       ]
     },
     {
-      "id": "guest",
-      "name": "Guest unit",
+      "id": "upstairs",
+      "name": "First floor",
       "rooms": [
         {
-          "id": "guest_1",
-          "name": "Guest room 1",
+          "id": "office",
+          "name": "Office",
           "area_m2": 14.0,
           "devices": []
         },
         {
-          "id": "guest_2",
-          "name": "Guest room 2",
+          "id": "loft",
+          "name": "Loft",
           "area_m2": 14.0,
           "devices": []
         }

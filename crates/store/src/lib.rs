@@ -1239,7 +1239,7 @@ mod tests {
                 heating_kw: Kw::new(1.45),
             },
             Output::PersistShedAllowed {
-                device: zone("guest_1"),
+                device: zone("den"),
                 allowed: false,
             },
             Output::PersistOverride {
@@ -1577,7 +1577,7 @@ mod tests {
                 index: TierIndex(1),
                 from: Kw::new(2.0),
                 to: Some(Kw::new(5.0)),
-                price: Kr::new(233.0),
+                price: Kr::new(250.0),
             },
             devices: vec![
                 fixtures::heater(

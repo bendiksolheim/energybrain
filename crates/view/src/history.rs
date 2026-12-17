@@ -885,8 +885,8 @@ pub mod fixtures {
         Site {
             calendar: LocalCalendar::new(TimeZone::get("Europe/Oslo").unwrap()),
             tariff: CapacityTariff::new(
-                vec![step(2.0, 131.0), step(5.0, 233.0), step(10.0, 397.0)],
-                Kr::new(585.0),
+                vec![step(2.0, 150.0), step(5.0, 250.0), step(10.0, 400.0)],
+                Kr::new(600.0),
             )
             .unwrap(),
             target: Kw::new(5.0),
@@ -898,9 +898,9 @@ pub mod fixtures {
             ],
             placements: vec![
                 placement("bathroom", "bathroom", None),
-                placement("basement", "basement", None),
+                placement("basement", "workshop", None),
                 placement("car", "driveway", Some(Point::new(12.5, 8.0))),
-                placement("heat_pump", "laundry", None),
+                placement("heat_pump", "living", None),
             ],
         }
     }

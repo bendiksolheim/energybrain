@@ -778,9 +778,9 @@ mod tests {
             tariff: CapacityTariff::new(
                 vec![Step {
                     to: Kw::new(5.0),
-                    price: Kr::new(233.0),
+                    price: Kr::new(250.0),
                 }],
-                Kr::new(397.0),
+                Kr::new(400.0),
             )
             .unwrap(),
             target: Kw::new(5.0),

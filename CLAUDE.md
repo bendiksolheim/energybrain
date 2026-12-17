@@ -12,8 +12,8 @@
     dependencies, releases
   - [house-plan.md](docs/house-plan.md)
   - [architecture/](docs/architecture/README.md)
-- [`docs/config.example.toml`](docs/config.example.toml): every config key, and this house's
-  devices, topics and tariff.
+- [`docs/config.example.toml`](docs/config.example.toml): every config key, with made-up
+  example devices, topics and tariff.
 - [ROADMAP.md](ROADMAP.md): what isn't built, and assumptions not yet verified.
 
 Read the READMEs of the crates a task touches before changing them.
@@ -47,9 +47,10 @@ Read the READMEs of the crates a task touches before changing them.
   right next to it.
 - **Dependencies:** add one only with a reason, recorded in the README of the crate that uses
   it.
-- **Private data stays out of the repo:**
-  - credentials, the broker's real address and real device names live only in gitignored
-    config;
+- **Nothing about the user's house is in the repo,** not in code, tests or docs:
+  - its rooms, devices, topics, measured values, tariff, addresses and credentials live only
+    in the gitignored config;
+  - examples and test fixtures are made up and generic, never this house in disguise;
   - HAN fixtures carry a fake meter serial;
   - the real house plan lives in the database.
 
@@ -73,8 +74,9 @@ Read the READMEs of the crates a task touches before changing them.
 - **New features** are planned with the user in the conversation (plan mode) or the PR. Only
   the resulting code and docs are committed; there is no plan file.
 - **Commit** each green step with a descriptive message.
-- **Unknown facts about the house** (topics, payloads, hardware behaviour): ask the user,
-  then record the answer where it belongs. Device facts go in the README of the crate that
-  talks to the device; this house's values go in `docs/config.example.toml`.
+- **Unknown facts about the house** (topics, payloads, hardware behaviour): ask the user.
+  A fact about a kind of device (how a Z-TRM3 reports, what an IR remote accepts) goes in
+  the README of the crate that talks to the device. A fact about this house goes in the
+  user's own config, not in the repo.
 - **The dev machine also runs the production stack** (7 GB RAM). Cap build jobs, and never
   touch the production containers.

@@ -786,7 +786,7 @@ pub(crate) mod tests {
     #[test]
     fn shed_permission() {
         let t = ts(T0);
-        let mut z = Heater::new(config("guest_1", 4));
+        let mut z = Heater::new(config("den", 4));
         assert!(!z.sheddable(t), "no base yet");
         z.base = Some(c(18.0));
         assert!(z.sheddable(t));
@@ -820,7 +820,7 @@ pub(crate) mod tests {
 
     #[test]
     fn learns_heating_power_while_heating() {
-        let mut z = Heater::new(config("laundry", 2));
+        let mut z = Heater::new(config("kitchen", 2));
         let t = ts(T0);
         assert_eq!(
             z.on_power(t, Kw::new(0.03)),

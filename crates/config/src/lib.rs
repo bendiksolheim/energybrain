@@ -1139,15 +1139,18 @@ mod tests {
     const LIMIT: &str = "[device.limit]\nset = \"ev/car/set\"\ntemplate = \"{value} {until}\"";
 
     #[test]
-    fn the_example_is_valid_and_describes_the_house() {
+    fn the_example_is_valid() {
         let c = ok(EXAMPLE);
-        assert_eq!(c.mqtt.host, "192.168.1.10");
+        assert_eq!(c.mqtt.host, "mqtt.local");
         assert_eq!(c.mqtt.port, 1883);
         assert_eq!(c.mqtt.username, None);
         assert_eq!(c.topics.meter, "tibber");
         assert_eq!(c.topics.prefix, "energybrain");
         assert_eq!(c.http_listen, "0.0.0.0:8080".parse().unwrap());
-        assert_eq!(c.mcp_allowed_hosts, ["192.168.1.20", "energybrain.lan"]);
+        assert_eq!(
+            c.mcp_allowed_hosts,
+            ["energybrain.local", "energybrain.local:8080"]
+        );
         assert_eq!(c.store_path, PathBuf::from("/data/energybrain.db"));
         assert_eq!(c.sample_retention, SignedDuration::from_hours(90 * 24));
         let e = &c.engine;
@@ -1170,12 +1173,9 @@ mod tests {
             order,
             [
                 ("bathroom", 1),
-                ("laundry", 2),
+                ("kitchen", 2),
                 ("hallway", 3),
-                ("guest_1", 4),
-                ("guest_2", 5),
-                ("basement", 6),
-                ("heat_pump", 7)
+                ("heat_pump", 4)
             ]
         );
         let bathroom = heaters(e)[0];
@@ -1189,7 +1189,7 @@ mod tests {
         assert_eq!(heaters(e)[1].nominal_kw, Kw::new(0.6));
         let bathroom = DeviceId::new("bathroom").unwrap();
         let get = |suffix: &str, unit| Get {
-            topic: format!("zwave/Bathroom/Floor_bathroom/{suffix}"),
+            topic: format!("zwave/Bathroom/Floor/{suffix}"),
             json: None,
             unit,
             matches: Vec::new(),
@@ -1211,20 +1211,20 @@ mod tests {
                 read(Reading::HeaterEnergy, get("50/1/value/65537", Unit::Kwh)),
             ]
         );
-        assert_eq!(c.topics.reads.len(), 19);
+        assert_eq!(c.topics.reads.len(), 10);
         assert_eq!(
             c.topics.setpoints[0],
             (
                 bathroom.clone(),
                 Set {
-                    topic: "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set".to_owned(),
+                    topic: "zwave/Bathroom/Floor/67/1/setpoint/1/set".to_owned(),
                     template: None,
                 }
             )
         );
-        assert_eq!(c.topics.setpoints.len(), 7);
+        assert_eq!(c.topics.setpoints.len(), 4);
         assert_eq!(charger(e), None);
-        assert_eq!(c.topics.sheddable.len(), 7);
+        assert_eq!(c.topics.sheddable.len(), 4);
     }
 
     #[test]
@@ -1239,11 +1239,9 @@ mod tests {
             rooms,
             [
                 ("bathroom", "bathroom"),
-                ("laundry", "laundry"),
+                ("kitchen", "kitchen"),
                 ("hallway", "hallway"),
-                ("guest_1", "guest_1"),
-                ("guest_2", "guest_2"),
-                ("basement", "basement"),
+                ("heat_pump", "living"),
             ]
         );
         let charger = ok(&format!("{EXAMPLE}{}", example_charger()));
@@ -1295,13 +1293,13 @@ mod tests {
             [[device]]
             id = "pump"
             kind = "monitor"
-            room = "laundry"
+            room = "kitchen"
             [device.power]
             get = "p"
             unit = "W"
             "#,
         );
-        assert_eq!(ok(&monitor).placements[0].room.as_str(), "laundry");
+        assert_eq!(ok(&monitor).placements[0].room.as_str(), "kitchen");
     }
 
     #[test]
@@ -1534,7 +1532,7 @@ mod tests {
             "timezone: ",
         ),
         (
-            "host = \"192.168.1.10\"",
+            "host = \"mqtt.local\"",
             "host = \"\"",
             "mqtt.host: must not be empty",
         ),
@@ -1575,32 +1573,32 @@ mod tests {
             "guard.release_margin_kwh: ",
         ),
         (
-            "{ to_kw = 2, price = 131 }",
-            "{ price = 131 }",
+            "{ to_kw = 2, price = 150 }",
+            "{ price = 150 }",
             "tariff.tiers[0].to_kw: required on all but the last tier",
         ),
         (
-            "{ price = 21473 }",
-            "{ to_kw = 600, price = 21473 }",
+            "{ price = 21500 }",
+            "{ to_kw = 600, price = 21500 }",
             "tariff.tiers[14].to_kw: the last tier must be open-ended",
         ),
         (
-            "{ to_kw = 5, price = 233 }",
-            "{ to_kw = 1, price = 233 }",
+            "{ to_kw = 5, price = 250 }",
+            "{ to_kw = 1, price = 250 }",
             "tariff.tiers[1].to_kw: tier 1: upper bound 1 kW must be greater",
         ),
         (
-            "{ to_kw = 2, price = 131 }",
-            "{ to_kw = -2, price = 131 }",
+            "{ to_kw = 2, price = 150 }",
+            "{ to_kw = -2, price = 150 }",
             "tariff.tiers[0].to_kw: tier 0: upper bound -2 kW must be a positive",
         ),
         (
-            "{ to_kw = 2, price = 131 }",
+            "{ to_kw = 2, price = 150 }",
             "{ to_kw = 2, price = -1 }",
             "tariff.tiers[0].price: ",
         ),
         (
-            "{ price = 21473 }",
+            "{ price = 21500 }",
             "{ price = -1 }",
             "tariff.tiers[14].price: ",
         ),
@@ -1610,37 +1608,37 @@ mod tests {
             "device[0].id: device id \"Bathroom\" may only contain",
         ),
         (
-            "id = \"laundry\"",
+            "id = \"kitchen\"",
             "id = \"bathroom\"",
             "device[1].id: duplicate id \"bathroom\"",
         ),
         (
-            "get = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1\"",
+            "get = \"zwave/Bathroom/Floor/67/1/setpoint/1\"",
             "get = \"\"",
             "device[0].setpoint.get: ",
         ),
         (
-            "set = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set\"",
+            "set = \"zwave/Bathroom/Floor/67/1/setpoint/1/set\"",
             "set = \"a/+\"",
             "device[0].setpoint.set: ",
         ),
         (
-            "set = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set\"",
+            "set = \"zwave/Bathroom/Floor/67/1/setpoint/1/set\"",
             "set = \"s\"\nunit = \"°F\"",
             "device[0].setpoint.unit: must be °C, got \"°F\"",
         ),
         (
-            "set = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set\"",
+            "set = \"zwave/Bathroom/Floor/67/1/setpoint/1/set\"",
             "set = \"s\"\njson = \"a..b\"",
             "device[0].setpoint.json: \"a..b\" has an empty key",
         ),
         (
-            "set = \"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set\"",
+            "set = \"zwave/Bathroom/Floor/67/1/setpoint/1/set\"",
             "set = \"s\"\ntemplate = \"{}\"",
             "device[0].setpoint.template: must contain {value}",
         ),
         (
-            "get = \"zwave/Bathroom/Floor_bathroom/50/1/value/66049\"",
+            "get = \"zwave/Bathroom/Floor/50/1/value/66049\"",
             "get = \"x/+\"",
             "device[0].power.get: ",
         ),
@@ -1655,7 +1653,7 @@ mod tests {
             "device[0].power.unit: required: W or kW",
         ),
         (
-            "get = \"zwave/Bathroom/Floor_bathroom/50/1/value/65537\"",
+            "get = \"zwave/Bathroom/Floor/50/1/value/65537\"",
             "get = \"#\"",
             "device[0].energy.get: ",
         ),
@@ -1818,27 +1816,27 @@ mod tests {
             (
                 "stale_after_secs = 0",
                 LIMIT,
-                "device[7].stale_after_secs: must be at least 1",
+                "device[4].stale_after_secs: must be at least 1",
             ),
             (
                 "",
                 "[device.limit]\nset = \"t\"",
-                "device[7].limit.template: required: the payload with {value} and {until}",
+                "device[4].limit.template: required: the payload with {value} and {until}",
             ),
             (
                 "",
                 "[device.limit]\nset = \"t\"\ntemplate = \"{value}\"",
-                "device[7].limit.template: must contain {until}",
+                "device[4].limit.template: must contain {until}",
             ),
             (
                 "",
                 "[device.limit]\nset = \"t\"\ntemplate = \"{until}\"",
-                "device[7].limit.template: must contain {value}",
+                "device[4].limit.template: must contain {value}",
             ),
             (
                 "",
                 "[device.limit]\nset = \"t/#\"\ntemplate = \"{value}{until}\"",
-                "device[7].limit.set: must be a non-empty topic without wildcards",
+                "device[4].limit.set: must be a non-empty topic without wildcards",
             ),
         ];
         for (extra, tables, expected) in cases {
@@ -1849,66 +1847,66 @@ mod tests {
     #[test]
     fn a_mapped_chargers_reading_keys_are_validated() {
         let reading = [
-            ("get = \"ev/car\"", "get = \"\"", "device[7].reading.get: "),
+            ("get = \"ev/car\"", "get = \"\"", "device[4].reading.get: "),
             (
                 "get = \"ev/car\"",
                 "get = \"ev/car\"\ntime = \"a.\"",
-                "device[7].reading.time: ",
+                "device[4].reading.time: ",
             ),
             (
                 "get = \"ev/car\"",
                 "get = \"ev/car\"\nmatch = { \"a..b\" = 1 }",
-                "device[7].reading.match: ",
+                "device[4].reading.match: ",
             ),
             (
                 "\"3\" = \"charging\"",
                 "\"3\" = \"plugged\"",
-                "device[7].reading.state.map: \"plugged\" is not offline, no_car, connected or charging",
+                "device[4].reading.state.map: \"plugged\" is not offline, no_car, connected or charging",
             ),
             (
                 "map = { \"3\" = \"charging\" }",
                 "map = {}",
-                "device[7].reading.state.map: must map at least one value",
+                "device[4].reading.state.map: must map at least one value",
             ),
             (
                 "json = \"s\"",
                 "json = \"\"",
-                "device[7].reading.state.json: ",
+                "device[4].reading.state.json: ",
             ),
             (
                 "unit = \"W\"",
                 "unit = \"A\"",
-                "device[7].reading.power.unit: must be W or kW, got \"A\"",
+                "device[4].reading.power.unit: must be W or kW, got \"A\"",
             ),
             (
                 "json = \"p\", unit = \"W\"",
                 "json = \"p\"",
-                "device[7].reading.power.unit: required: W or kW",
+                "device[4].reading.power.unit: required: W or kW",
             ),
             (
                 "json = \"l\"",
                 "json = \".\"",
-                "device[7].reading.limit.json: ",
+                "device[4].reading.limit.json: ",
             ),
             (
                 "limit = {",
                 "ceiling = { json = \"c\", unit = \"mA\" }\nlimit = {",
-                "device[7].reading.ceiling.unit: must be A, got \"mA\"",
+                "device[4].reading.ceiling.unit: must be A, got \"mA\"",
             ),
             (
                 "limit = {",
                 "session_energy = { json = \"e\" }\nlimit = {",
-                "device[7].reading.session_energy.unit: required: Wh or kWh",
+                "device[4].reading.session_energy.unit: required: Wh or kWh",
             ),
             (
                 "limit = {",
                 "offered = { json = \"o\", unit = \"W\" }\nlimit = {",
-                "device[7].reading.offered.unit: must be A, got \"W\"",
+                "device[4].reading.offered.unit: must be A, got \"W\"",
             ),
             (
                 "limit = {",
                 "reachable = { json = \"\" }\nlimit = {",
-                "device[7].reading.reachable.json: ",
+                "device[4].reading.reachable.json: ",
             ),
         ];
         for (from, to, expected) in reading {
@@ -1925,19 +1923,19 @@ mod tests {
         for (table, expected) in [
             (
                 "get = \"a\"\nonline = \"\"\noffline = \"0\"",
-                "device[7].availability.online: must not be empty",
+                "device[4].availability.online: must not be empty",
             ),
             (
                 "get = \"a\"\nonline = \"1\"\noffline = \"\"",
-                "device[7].availability.offline: must not be empty",
+                "device[4].availability.offline: must not be empty",
             ),
             (
                 "get = \"a\"\nonline = \"1\"\noffline = \"1\"",
-                "device[7].availability.offline: must differ from online",
+                "device[4].availability.offline: must differ from online",
             ),
             (
                 "get = \"+\"\nonline = \"1\"\noffline = \"0\"",
-                "device[7].availability.get: must be a non-empty topic without wildcards",
+                "device[4].availability.get: must be a non-empty topic without wildcards",
             ),
         ] {
             let text = with_mapped("", &format!("{LIMIT}\n[device.availability]\n{table}"));
@@ -1974,7 +1972,7 @@ mod tests {
             HeaterConfig {
                 id: DeviceId::new("heat_pump").unwrap(),
                 name: "Heat pump".to_owned(),
-                priority: 7,
+                priority: 4,
                 shed_delta: CelsiusDelta::new(4.0),
                 min_setpoint: Celsius::new(18.0),
                 max_setpoint: Celsius::new(30.0),
@@ -1984,7 +1982,7 @@ mod tests {
                 settle: SignedDuration::from_secs(120),
                 metered: false,
                 access: Access::WriteOnly(WriteOnlySettings {
-                    base_setpoint: Celsius::new(24.0),
+                    base_setpoint: Celsius::new(22.0),
                     repeat_after: SignedDuration::from_secs(60),
                     resend_interval: SignedDuration::from_mins(10),
                 }),
@@ -1997,7 +1995,7 @@ mod tests {
             .iter()
             .find(|(id, _)| id == &h.id)
             .unwrap();
-        assert_eq!(command.topic, "cmnd/varmepumpe/IRhvac");
+        assert_eq!(command.topic, "cmnd/heat_pump/IRhvac");
         assert!(
             command
                 .template
@@ -2016,7 +2014,7 @@ mod tests {
                 device: h.id.clone(),
                 reading: Reading::HeaterRemote,
                 get: Get {
-                    topic: "tele/varmepumpe/RESULT".to_owned(),
+                    topic: "tele/heat_pump/RESULT".to_owned(),
                     json: Some(JsonPath::parse("IrReceived.IRHVAC.Temp").unwrap()),
                     unit: Unit::Celsius,
                     matches: vec![
@@ -2491,7 +2489,7 @@ mod tests {
     #[test]
     fn ids_are_one_namespace_and_chargers_can_be_many() {
         let text = with_mapped("", LIMIT).replace("id = \"car\"", "id = \"hallway\"");
-        assert_eq!(err(&text), "device[7].id: duplicate id \"hallway\"");
+        assert_eq!(err(&text), "device[4].id: duplicate id \"hallway\"");
         let van = with_mapped("", LIMIT)[EXAMPLE.len()..].replace("\"car\"", "\"van\"");
         let c = ok(&format!("{}{van}", with_mapped("", LIMIT)));
         let ids: Vec<_> = c
@@ -2507,23 +2505,23 @@ mod tests {
         assert_eq!(ok(EXAMPLE).only_charger(), None, "no charger");
         assert!(
             err(&with_mapped("", LIMIT).replace("id = \"car\"", "id = \"Car\""))
-                .starts_with("device[7].id: device id")
+                .starts_with("device[4].id: device id")
         );
     }
 
     #[test]
     fn invalid_charger_settings_name_their_key() {
         let device = [
-            ("phases = 0", "device[7].phases: "),
-            ("phases = 4", "device[7].phases: "),
-            ("min_current = 5", "device[7].min_current: "),
-            ("max_current = 6", "device[7].max_current: "),
-            ("max_current = 41", "device[7].max_current: "),
-            ("ttl_minutes = 1", "device[7].ttl_minutes: "),
-            ("max_raise_step = 0", "device[7].max_raise_step: "),
+            ("phases = 0", "device[4].phases: "),
+            ("phases = 4", "device[4].phases: "),
+            ("min_current = 5", "device[4].min_current: "),
+            ("max_current = 6", "device[4].max_current: "),
+            ("max_current = 41", "device[4].max_current: "),
+            ("ttl_minutes = 1", "device[4].ttl_minutes: "),
+            ("max_raise_step = 0", "device[4].max_raise_step: "),
             (
                 "charging_threshold_kw = -1",
-                "device[7].charging_threshold_kw: ",
+                "device[4].charging_threshold_kw: ",
             ),
         ];
         for (line, expected) in device {

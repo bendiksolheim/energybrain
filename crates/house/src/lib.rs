@@ -497,7 +497,7 @@ mod tests {
     fn parses_the_example_house() {
         let house = parse(EXAMPLE).unwrap();
         let ids: Vec<_> = house.storeys().iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["basement", "ground", "guest"]);
+        assert_eq!(ids, ["basement", "ground", "upstairs"]);
         assert_eq!(house.view(), View::Se);
         assert_eq!(house.default_storey(), 1);
         let (storey, bath) = house.room(&room("bathroom")).unwrap();

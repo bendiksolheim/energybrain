@@ -204,7 +204,7 @@ fn EvChart(m: Minutes, ev: EvSamples) -> impl IntoView {
     ];
     view! {
         <h2>"Current"</h2>
-        <p class="sub">"What the charger offers the car, the limit set in the Easee app, and the guard's limit (in observe mode: the one it would have set; 0 A is a pause)."</p>
+        <p class="sub">"What the charger offers the car, the limit set in the charger's app, and the guard's limit (in observe mode: the one it would have set; 0 A is a pause)."</p>
         <TimeChart frame=m.frame at=m.at hours=m.hours clock=m.clock series=lines
             shades=vec![Shade::band("override", ev.overridden)] unit="A" min_top=16.0/>
         <div class="bands"><span><i class="sw override"></i>"Temporary limit from the app"</span></div>

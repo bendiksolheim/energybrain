@@ -349,7 +349,7 @@ pub(crate) mod tests {
     async fn only_allowed_hosts_are_answered() {
         let state = rig(no_events()).state;
         assert!(
-            client(state.clone(), &["energybrain.lan".to_owned()])
+            client(state.clone(), &["energybrain.local".to_owned()])
                 .await
                 .is_err()
         );
@@ -558,7 +558,7 @@ pub(crate) mod tests {
         let (text, error) = call(&client, "house", json!({})).await;
         assert!(!error, "{text}");
         let plan: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(plan["storeys"][0]["rooms"][0]["name"], "Family room");
+        assert_eq!(plan["storeys"][0]["rooms"][0]["name"], "Workshop");
         assert_eq!(plan["unplaced"], json!([]));
     }
 

@@ -39,7 +39,7 @@ pub struct MonthCard {
     pub unit: String,
     /// The tier's band, `"2–5 kW"`.
     pub tier: String,
-    /// The tier's price, `"233 kr/month"`.
+    /// The tier's price, `"250 kr/month"`.
     pub price: String,
     /// The days that make up the average, `"3.9 · 3.4 · 2.9 kW"` (highest first), if any.
     pub days: Option<String>,
@@ -446,7 +446,7 @@ mod tests {
                 value: "3.40".to_owned(),
                 unit: "kW".to_owned(),
                 tier: "2–5 kW".to_owned(),
-                price: "233 kr/month".to_owned(),
+                price: "250 kr/month".to_owned(),
                 days: None,
             }
         );

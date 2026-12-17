@@ -236,7 +236,7 @@ fn freshness(f: Freshness) -> &'static str {
     }
 }
 
-/// "2–5 kW · 233 kr/month".
+/// "2–5 kW · 250 kr/month".
 pub fn tier_text(t: &Tier) -> String {
     let to =
         t.to.map_or_else(|| "∞".to_owned(), |to| num(Some(to.value()), 0));
@@ -441,11 +441,11 @@ pub(crate) mod tests {
                 index: TierIndex(1),
                 from: Kw::new(2.0),
                 to: Some(Kw::new(5.0)),
-                price: Kr::new(233.0),
+                price: Kr::new(250.0),
             },
             devices: vec![
                 fixtures::heater("bathroom", shed),
-                fixtures::heater("laundry", heating),
+                fixtures::heater("kitchen", heating),
                 fixtures::heater("hallway", overridden),
                 fixtures::heater("basement", zone()),
                 fixtures::charger(
@@ -682,8 +682,8 @@ pub(crate) mod tests {
             index: TierIndex(3),
             from: Kw::new(10.0),
             to: None,
-            price: Kr::new(585.0),
+            price: Kr::new(600.0),
         };
-        assert_eq!(tier_text(&t), "tier 10–∞ kW · 585 kr/month");
+        assert_eq!(tier_text(&t), "tier 10–∞ kW · 600 kr/month");
     }
 }

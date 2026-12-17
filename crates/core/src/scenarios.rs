@@ -42,15 +42,15 @@ fn calendar() -> LocalCalendar {
     LocalCalendar::new(TimeZone::get("Europe/Oslo").unwrap())
 }
 
-fn tensio() -> CapacityTariff {
+fn tiers() -> CapacityTariff {
     let table = [
-        (2.0, 131.0),
-        (5.0, 233.0),
-        (10.0, 397.0),
-        (15.0, 585.0),
-        (20.0, 775.0),
-        (25.0, 964.0),
-        (50.0, 1655.0),
+        (2.0, 150.0),
+        (5.0, 250.0),
+        (10.0, 400.0),
+        (15.0, 600.0),
+        (20.0, 800.0),
+        (25.0, 1000.0),
+        (50.0, 1700.0),
     ];
     let steps = table
         .iter()
@@ -59,7 +59,7 @@ fn tensio() -> CapacityTariff {
             price: Kr::new(price),
         })
         .collect();
-    CapacityTariff::new(steps, Kr::new(2599.0)).unwrap()
+    CapacityTariff::new(steps, Kr::new(2600.0)).unwrap()
 }
 
 /// A simulated floor: draws `load` while it `needs_heat` and its setpoint is not lowered.
@@ -82,14 +82,14 @@ impl Floor {
     }
 }
 
-/// The house: Bathroom, Hallway and Basement need heat (3.3 kW); Laundry and the guest unit do not.
+/// The floors: Bathroom, Hallway and Basement need heat (3.3 kW); the others do not.
 fn floors() -> Vec<Floor> {
     let spec = [
         ("bathroom", 1, 1.5, 26.5, true),
-        ("laundry", 2, 0.6, 25.0, false),
+        ("kitchen", 2, 0.6, 25.0, false),
         ("hallway", 3, 1.0, 22.0, true),
-        ("guest_1", 4, 1.0, 18.0, false),
-        ("guest_2", 5, 1.0, 18.0, false),
+        ("den", 4, 1.0, 18.0, false),
+        ("dining", 5, 1.0, 18.0, false),
         ("basement", 6, 0.8, 15.0, true),
     ];
     spec.iter()
@@ -161,7 +161,7 @@ impl Unit {
     }
 }
 
-/// A car on the Easee: draws `min(demand, offered) × 230 V` (nothing below 6 A), following
+/// A car on the charger: draws `min(demand, offered) × 230 V` (nothing below 6 A), following
 /// a new offer 20 s later. The charger is polled every 30 s.
 struct Ev {
     plugged: bool,
@@ -249,7 +249,7 @@ impl Ev {
 fn config(floors: &[Floor], charger: Option<ChargerConfig>, unit: Option<&Unit>) -> EngineConfig {
     EngineConfig {
         calendar: calendar(),
-        tariff: tensio(),
+        tariff: tiers(),
         target: Kw::new(5.0),
         safety_margin: Kwh::new(0.3),
         meter: MeterConfig::default(),
@@ -1140,7 +1140,7 @@ fn s17_pausing_when_allowed_spares_the_floors() {
     insta::assert_snapshot!(paused.snapshot());
 }
 
-/// Easee stops answering: the charger is released by the guard (its limit expires by
+/// The charger stops answering: it is released by the guard (its limit expires by
 /// itself) and the floors carry the load.
 #[test]
 fn s18_a_stale_charger_leaves_the_floors_to_guard_alone() {

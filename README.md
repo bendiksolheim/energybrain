@@ -7,7 +7,7 @@ restores them afterwards.
 It reads the house over MQTT and talks to the devices it controls:
 
 - whole-house power from the smart meter's HAN port, through a Tibber Pulse;
-- floor heating through Heatit Z-TRM3 thermostats in Z-Wave JS UI;
+- floor heating through thermostats such as the Heatit Z-TRM3 in Z-Wave JS UI;
 - an air-to-air heat pump through a Tasmota IR blaster;
 - EV chargers over MQTT (mapped properties), e.g. an Easee through the
   [easee-mqtt](https://github.com/bendiksolheim/easee-mqtt) bridge;
@@ -37,7 +37,7 @@ the data.
   in the priority order first, at least `restore_stagger_minutes` apart. A step is
   taken only when the projection with that load back stays under the limit by a margin.
 - **You win.** Raise a lowered floor, raise a set-back heat pump with its remote where the
-  IR blaster sees it, or set a temporary charging limit in the Easee app, and energybrain
+  IR blaster sees it, or set a temporary charging limit in the charger's app, and energybrain
   leaves that device alone for a while. Any other setpoint you set becomes the device's new
   normal.
 - **Safety.**

@@ -558,10 +558,10 @@ pub(crate) mod tests {
                 .unwrap()
         };
         assert_eq!(room("bathroom").heaters, ["bathroom"]);
-        assert_eq!(room("basement").heaters, ["basement"]);
+        assert_eq!(room("workshop").heaters, ["basement"]);
         // The monitor sits in its room; the car has its own position.
-        assert_eq!(room("laundry").icons[0].device, "heat_pump");
-        assert_eq!(room("laundry").icons[0].kind, DeviceKind::Monitor);
+        assert_eq!(room("living").icons[0].device, "heat_pump");
+        assert_eq!(room("living").icons[0].kind, DeviceKind::Monitor);
         let ground = &p.storeys[1];
         assert_eq!(ground.pins.len(), 1);
         assert_eq!(ground.pins[0].icon.device, "car");
@@ -578,7 +578,7 @@ pub(crate) mod tests {
         // Every indoor edge has a wall, once: shared walls with the same corners count once,
         // the outdoor driveway has none.
         let walls: Vec<_> = p.storeys.iter().map(|s| s.walls.len()).collect();
-        assert_eq!(walls, [11, 19, 7]);
+        assert_eq!(walls, [7, 19, 7]);
         assert_eq!(ground.slab.matches('M').count(), 19);
         // Storeys are listed bottom to top, so their middles climb the view box (y down).
         let middles: Vec<_> = p.storeys.iter().map(|s| s.middle).collect();
@@ -625,7 +625,7 @@ pub(crate) mod tests {
             fixtures::placement("nobody", "bathroom", None),
             fixtures::placement("bathroom", "attic", None),
             // A heater with a position still tints its room.
-            fixtures::placement("basement", "laundry", Some(Point::new(7.0, 1.0))),
+            fixtures::placement("basement", "kitchen", Some(Point::new(7.0, 1.0))),
         ];
         let p = plan_view(&house, &site);
         let rooms: Vec<_> = p.storeys.iter().flat_map(|s| &s.rooms).collect();
@@ -634,7 +634,7 @@ pub(crate) mod tests {
             .filter(|r| !r.heaters.is_empty())
             .map(|r| (r.id.as_str(), r.heaters.clone()))
             .collect();
-        assert_eq!(tinted, [("laundry", vec!["basement".to_owned()])]);
+        assert_eq!(tinted, [("kitchen", vec!["basement".to_owned()])]);
         assert!(rooms.iter().all(|r| r.icons.is_empty()));
         assert!(p.storeys.iter().all(|s| s.pins.is_empty()));
     }

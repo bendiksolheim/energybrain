@@ -259,7 +259,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// This house's heat pump remote, from the example configuration.
+    /// The heat pump remote from the example configuration.
     pub(crate) fn example_heat_pump() -> (Read, Set) {
         let c =
             energybrain_config::parse(include_str!("../../../docs/config.example.toml"), &|_| None)
@@ -279,7 +279,7 @@ pub(crate) mod tests {
         (remote, command)
     }
 
-    /// This house's charger, from the example configuration's commented-out block.
+    /// The charger from the example configuration's commented-out block.
     pub(crate) fn example_charger() -> ChargerTopics {
         let text = include_str!("../../../docs/config.example.toml");
         let block =
@@ -370,7 +370,7 @@ pub(crate) mod tests {
     #[test]
     fn the_example_command_carries_the_whole_state() {
         let (_, command) = example_heat_pump();
-        assert_eq!(command.topic, "cmnd/varmepumpe/IRhvac");
+        assert_eq!(command.topic, "cmnd/heat_pump/IRhvac");
         let sent = |t: f64| serde_json::from_str::<Value>(&write(&command, t)).unwrap();
         assert_eq!(
             sent(20.0),
@@ -381,7 +381,7 @@ pub(crate) mod tests {
                 "Celsius": "On",
                 "Temp": 20,
                 "Beep": "On",
-                "FanSpeed": "High",
+                "FanSpeed": "Auto",
                 "SwingV": "Auto",
                 "SwingH": "Auto",
             })

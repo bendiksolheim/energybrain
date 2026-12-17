@@ -30,7 +30,7 @@ Heater setpoints come from policies combined by the arbiter
 |---|---|
 | Schedules and comfort profiles | A policy emitting `Base`, instead of the user's own setpoint |
 | Presence / away | A new input and a policy emitting a negative `Adjust` |
-| Night tariff shifting | The energy charge (Tensio TS 2026: 37.79 øre/kWh 06–22, 23.79 at night; holidays) in core's tariff, and a policy that pre-heats at night |
+| Night tariff shifting | The grid's energy charge (a day and a night price, holidays) in core's tariff, and a policy that pre-heats at night |
 | Weather compensation | A met.no adapter plus an outdoor sensor, and a policy emitting `Adjust` |
 | Norgespris 5 000 kWh monthly cap | Monthly energy is already in the store; a spot-price adapter and a policy above the cap |
 | Optimiser | A planner (`good_lp` + `microlp`) producing an hourly plan that a policy follows, still under the guard's caps |
@@ -43,7 +43,7 @@ Heater setpoints come from policies combined by the arbiter
 
 ## Unverified assumptions
 
-- The capacity basis is hourly; this isn't confirmed with Tensio.
-- Whether the I-Pace resumes after a pause, which is why `pause_allowed` stays off.
-- How the Easee's dynamic current reads once the user clears a temporary limit
+- The capacity basis is hourly; this isn't confirmed with a grid company.
+- Whether a car resumes charging after a pause, which is why `pause_allowed` defaults to off.
+- How an Easee's dynamic current reads once the user clears a temporary limit
   ([easee-mqtt](https://github.com/bendiksolheim/easee-mqtt)).

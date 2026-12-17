@@ -45,12 +45,12 @@ measured") and which tool answers what.
 
 The endpoint checks the `Host` header against `[http] mcp_allowed_hosts` (rmcp's protection
 against DNS rebinding from a web page). List every name a client uses, e.g.
-`["192.168.1.20", "192.168.1.20:8080", "energybrain.lan"]`. An empty list accepts any name.
+`["energybrain.local", "energybrain.local:8080"]`. An empty list accepts any name.
 
 **Claude Code** runs on your machine, so it reaches the LAN directly:
 
 ```sh
-claude mcp add --transport http energybrain http://192.168.1.20:8080/mcp
+claude mcp add --transport http energybrain http://energybrain.local:8080/mcp
 ```
 
 **Claude Desktop**'s custom connectors are reached from Anthropic's servers, which can't see
@@ -63,7 +63,7 @@ Developer → Edit Config (`claude_desktop_config.json`), then restart Desktop:
   "mcpServers": {
     "energybrain": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://192.168.1.20:8080/mcp", "--allow-http"]
+      "args": ["-y", "mcp-remote", "http://energybrain.local:8080/mcp", "--allow-http"]
     }
   }
 }

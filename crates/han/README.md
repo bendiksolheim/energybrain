@@ -6,8 +6,8 @@ the HDLC CRC-16 is written by hand.
 
 ## The meter
 
-The meter is a Kaifa **MA304H3E**: 3-phase, list id `KFM_001`, on an IT net (so UL2 reads
-0). The Pulse publishes one complete HDLC frame (`7e … 7e`) per MQTT message:
+The parser is written against a Kaifa **MA304H3E**: 3-phase, list id `KFM_001`. On an IT net
+UL2 reads 0. The Pulse publishes one complete HDLC frame (`7e … 7e`) per MQTT message:
 
 | List | Elements (1-phase / 3-phase) | Sent | Content |
 |---|---|---|---|

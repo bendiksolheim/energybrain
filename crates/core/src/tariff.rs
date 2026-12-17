@@ -132,23 +132,23 @@ mod tests {
 
     use super::*;
 
-    /// Tensio TS 2026 (kW, kr/month).
-    fn tensio() -> CapacityTariff {
+    /// Example tiers (kW, kr/month).
+    fn tiers() -> CapacityTariff {
         let table = [
-            (2.0, 131.0),
-            (5.0, 233.0),
-            (10.0, 397.0),
-            (15.0, 585.0),
-            (20.0, 775.0),
-            (25.0, 964.0),
-            (50.0, 1655.0),
-            (75.0, 2599.0),
-            (100.0, 3544.0),
-            (150.0, 5117.0),
-            (200.0, 7003.0),
-            (300.0, 10147.0),
-            (400.0, 13925.0),
-            (500.0, 17697.0),
+            (2.0, 150.0),
+            (5.0, 250.0),
+            (10.0, 400.0),
+            (15.0, 600.0),
+            (20.0, 800.0),
+            (25.0, 1000.0),
+            (50.0, 1700.0),
+            (75.0, 2600.0),
+            (100.0, 3500.0),
+            (150.0, 5100.0),
+            (200.0, 7000.0),
+            (300.0, 10000.0),
+            (400.0, 14000.0),
+            (500.0, 17500.0),
         ];
         let steps = table
             .iter()
@@ -157,12 +157,12 @@ mod tests {
                 price: Kr::new(price),
             })
             .collect();
-        CapacityTariff::new(steps, Kr::new(21473.0)).unwrap()
+        CapacityTariff::new(steps, Kr::new(21500.0)).unwrap()
     }
 
     #[test]
     fn bands_are_half_open() {
-        let t = tensio();
+        let t = tiers();
         assert_eq!(t.tier_for(Kw::new(0.0)).index, TierIndex(0));
         assert_eq!(t.tier_for(Kw::new(4.99)).index, TierIndex(1));
         let at_five = t.tier_for(Kw::new(5.0));
@@ -172,24 +172,24 @@ mod tests {
                 index: TierIndex(2),
                 from: Kw::new(5.0),
                 to: Some(Kw::new(10.0)),
-                price: Kr::new(397.0),
+                price: Kr::new(400.0),
             }
         );
     }
 
     #[test]
     fn top_band_is_open_ended() {
-        let t = tensio();
+        let t = tiers();
         let top = t.tier_for(Kw::new(900.0));
         assert_eq!(top.index, TierIndex(14));
         assert_eq!(top.from, Kw::new(500.0));
         assert_eq!(top.to, None);
-        assert_eq!(top.price, Kr::new(21473.0));
+        assert_eq!(top.price, Kr::new(21500.0));
     }
 
     #[test]
     fn lookup_by_index() {
-        let t = tensio();
+        let t = tiers();
         assert_eq!(t.len(), 15);
         assert!(!t.is_empty());
         assert_eq!(t.tier(TierIndex(1)).unwrap().to, Some(Kw::new(5.0)));
@@ -236,7 +236,7 @@ mod tests {
         /// The chosen band always contains the average.
         #[test]
         fn chosen_band_contains_average(avg in 0.0f64..1000.0) {
-            let t = tensio();
+            let t = tiers();
             let tier = t.tier_for(Kw::new(avg));
             prop_assert!(tier.from <= Kw::new(avg));
             prop_assert!(tier.to.is_none_or(|to| Kw::new(avg) < to));

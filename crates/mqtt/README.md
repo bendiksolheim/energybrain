@@ -90,8 +90,8 @@ A charger's reading is one JSON object per message, read through `[device.readin
 
 ## Heatit Z-TRM3 through Z-Wave JS UI
 
-This house's floors map to Z-Wave JS UI in *value only* mode, so every value is a plain
-number. A Z-TRM3 under `zwave/<Room>/<Device>/` has these topics:
+With Z-Wave JS UI in *value only* mode, every value is a plain number. A Z-TRM3 under
+`zwave/<Room>/<Device>/` has these topics:
 
 | Suffix | Meaning |
 |---|---|
@@ -105,8 +105,8 @@ number. A Z-TRM3 under `zwave/<Room>/<Device>/` has these topics:
 
 ## Tasmota IR blaster (a write-only heater)
 
-This house's heat pump, a Mitsubishi MSZ-FD35VA, is mapped to an ESP32 IR blaster running
-Tasmota's IR firmware (`tasmota-ir`) under the Tasmota topic `<topic>`:
+A heat pump with an IR remote is mapped to an ESP32 IR blaster running Tasmota's IR firmware
+(`tasmota-ir`) under the Tasmota topic `<topic>`. The examples are a Mitsubishi's:
 
 - **The command** goes to `cmnd/<topic>/IRhvac` (`setpoint.set`) as one JSON object holding
   the unit's whole state, since an IR frame always carries all of it. The `template` sets

@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/io.rs
-assertion_line: 901
+assertion_line: 906
 expression: json(&status)
 ---
 {
@@ -64,7 +64,7 @@ expression: json(&status)
       "unit": "kW"
     },
     "price": {
-      "value": 397.0,
+      "value": 400.0,
       "unit": "kr"
     }
   },

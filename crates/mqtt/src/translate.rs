@@ -413,7 +413,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Z-Wave floors (bathroom, hallway), a Zigbee-style floor that speaks JSON (`guest_1`), and
+    /// Z-Wave floors (bathroom, hallway), a Zigbee-style floor that speaks JSON (`den`), and
     /// monitors: one with a topic per property, one (sauna) with both in one JSON message.
     fn reads() -> Vec<Read> {
         let zwave = |id: &str, dev: &str| {
@@ -442,13 +442,13 @@ pub(crate) mod tests {
             ]
         };
         let mut reads = Vec::new();
-        reads.extend(zwave("bathroom", "Bathroom/Floor_bathroom"));
-        reads.extend(zwave("hallway", "Hallway/Floor_hallway"));
+        reads.extend(zwave("bathroom", "Bathroom/Floor"));
+        reads.extend(zwave("hallway", "Hallway/Floor"));
         reads.extend([
             read(
-                "guest_1",
+                "den",
                 Reading::HeaterSetpoint,
-                "zigbee2mqtt/guest_1",
+                "zigbee2mqtt/den",
                 Some("current_heating_setpoint"),
                 Unit::Celsius,
             ),
@@ -503,19 +503,11 @@ pub(crate) mod tests {
                 reads
             },
             setpoints: vec![
+                set("bathroom", "zwave/Bathroom/Floor/67/1/setpoint/1/set", None),
+                set("hallway", "zwave/Hallway/Floor/67/1/setpoint/1/set", None),
                 set(
-                    "bathroom",
-                    "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set",
-                    None,
-                ),
-                set(
-                    "hallway",
-                    "zwave/Hallway/Floor_hallway/67/1/setpoint/1/set",
-                    None,
-                ),
-                set(
-                    "guest_1",
-                    "zigbee2mqtt/guest_1/set",
+                    "den",
+                    "zigbee2mqtt/den/set",
                     Some(r#"{"current_heating_setpoint":{value}}"#),
                 ),
                 (
@@ -567,8 +559,8 @@ pub(crate) mod tests {
     fn subscribes_to_meter_zones_and_controls() {
         let subs = translator().subscriptions();
         assert_eq!(subs[0], "tibber");
-        assert!(subs.contains(&"zwave/Bathroom/Floor_bathroom/67/1/setpoint/1".to_owned()));
-        assert!(subs.contains(&"zwave/Hallway/Floor_hallway/50/1/value/65537".to_owned()));
+        assert!(subs.contains(&"zwave/Bathroom/Floor/67/1/setpoint/1".to_owned()));
+        assert!(subs.contains(&"zwave/Hallway/Floor/50/1/value/65537".to_owned()));
         assert_eq!(
             &subs[subs.len() - 3..],
             [
@@ -650,7 +642,7 @@ pub(crate) mod tests {
     #[test]
     fn thermostat_values_are_plain_numbers() {
         assert_eq!(
-            decode("zwave/Bathroom/Floor_bathroom/67/1/setpoint/1", b"26.5"),
+            decode("zwave/Bathroom/Floor/67/1/setpoint/1", b"26.5"),
             Decoded::inputs(vec![Input::HeaterSetpoint {
                 device: bathroom(),
                 at: ts(NOW),
@@ -658,7 +650,7 @@ pub(crate) mod tests {
             }])
         );
         assert_eq!(
-            decode("zwave/Bathroom/Floor_bathroom/50/1/value/66049", b" 1500\n"),
+            decode("zwave/Bathroom/Floor/50/1/value/66049", b" 1500\n"),
             Decoded::inputs(vec![Input::HeaterPower {
                 device: bathroom(),
                 at: ts(NOW),
@@ -666,7 +658,7 @@ pub(crate) mod tests {
             }])
         );
         assert_eq!(
-            decode("zwave/Bathroom/Floor_bathroom/50/1/value/65537", b"9558.2"),
+            decode("zwave/Bathroom/Floor/50/1/value/65537", b"9558.2"),
             Decoded::inputs(vec![Input::HeaterEnergy {
                 device: bathroom(),
                 at: ts(NOW),
@@ -674,7 +666,7 @@ pub(crate) mod tests {
             }])
         );
         assert_eq!(
-            decode("zwave/Bathroom/Floor_bathroom/67/1/setpoint/1", b"NaN"),
+            decode("zwave/Bathroom/Floor/67/1/setpoint/1", b"NaN"),
             Decoded::invalid("bathroom.setpoint: not a number: \"NaN\"")
         );
         assert_eq!(
@@ -755,11 +747,11 @@ pub(crate) mod tests {
     fn a_setpoint_can_be_read_from_json() {
         assert_eq!(
             decode(
-                "zigbee2mqtt/guest_1",
+                "zigbee2mqtt/den",
                 br#"{"current_heating_setpoint":21.5,"local_temperature":20.1}"#
             ),
             Decoded::inputs(vec![Input::HeaterSetpoint {
-                device: DeviceId::new("guest_1").unwrap(),
+                device: DeviceId::new("den").unwrap(),
                 at: ts(NOW),
                 value: Celsius::new(21.5),
             }])
@@ -850,7 +842,7 @@ pub(crate) mod tests {
                 index: TierIndex(0),
                 from: Kw::ZERO,
                 to: Some(Kw::new(2.0)),
-                price: Kr::new(131.0),
+                price: Kr::new(150.0),
             },
             devices: vec![fixtures::heater(
                 "bathroom",
@@ -880,16 +872,16 @@ pub(crate) mod tests {
         assert_eq!(
             t.encode(&write(bathroom(), 22.5)),
             [Publish {
-                topic: "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set".to_owned(),
+                topic: "zwave/Bathroom/Floor/67/1/setpoint/1/set".to_owned(),
                 payload: "22.5".to_owned(),
                 retain: false,
             }]
         );
         assert_eq!(t.encode(&write(bathroom(), 18.0))[0].payload, "18");
         assert_eq!(
-            t.encode(&write(DeviceId::new("guest_1").unwrap(), 17.5)),
+            t.encode(&write(DeviceId::new("den").unwrap(), 17.5)),
             [Publish {
-                topic: "zigbee2mqtt/guest_1/set".to_owned(),
+                topic: "zigbee2mqtt/den/set".to_owned(),
                 payload: r#"{"current_heating_setpoint":17.5}"#.to_owned(),
                 retain: false,
             }]
@@ -906,7 +898,7 @@ pub(crate) mod tests {
         let heat_pump = DeviceId::new("heat_pump").unwrap();
         assert!(
             t.subscriptions()
-                .contains(&"tele/varmepumpe/RESULT".to_owned())
+                .contains(&"tele/heat_pump/RESULT".to_owned())
         );
         let write = |device: DeviceId| Output::WriteSetpoint {
             device,
@@ -915,7 +907,7 @@ pub(crate) mod tests {
         };
         let sent = t.encode(&write(heat_pump.clone()));
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].topic, "cmnd/varmepumpe/IRhvac");
+        assert_eq!(sent[0].topic, "cmnd/heat_pump/IRhvac");
         assert!(!sent[0].retain);
         assert!(
             sent[0].payload.contains(r#""Temp":20,"#),
@@ -924,7 +916,7 @@ pub(crate) mod tests {
         );
         let unknown = DeviceId::new("nope").unwrap();
         assert_eq!(t.encode(&write(unknown)), Vec::<Publish>::new());
-        let received = |payload: &str| decode("tele/varmepumpe/RESULT", payload.as_bytes());
+        let received = |payload: &str| decode("tele/heat_pump/RESULT", payload.as_bytes());
         assert_eq!(
             received(
                 r#"{"IrReceived":{"IRHVAC":{"Vendor":"MITSUBISHI_AC","Celsius":"On","Power":"On","Mode":"Heat","Temp":23}}}"#

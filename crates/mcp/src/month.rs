@@ -28,7 +28,7 @@ pub fn first_day(request: &Request, today: Date) -> Result<Date, String> {
     )
 }
 
-/// `"2–5 kW, 233 kr/month"`.
+/// `"2–5 kW, 250 kr/month"`.
 fn tier(t: &Tier) -> String {
     let (from, price) = (t.from.value(), t.price.value());
     match t.to {
@@ -218,6 +218,6 @@ pub(crate) mod tests {
     #[test]
     fn the_top_tier_is_open_ended() {
         let top = site().tariff.tiers().last().unwrap();
-        assert_eq!(tier(&top), "10 kW and up, 585 kr/month");
+        assert_eq!(tier(&top), "10 kW and up, 600 kr/month");
     }
 }

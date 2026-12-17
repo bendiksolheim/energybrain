@@ -1,4 +1,4 @@
-# energybrain configuration — the real setup of this house, minus credentials.
+# energybrain configuration: every key, with example devices. Nothing here is a real house.
 #
 # Copy it to a gitignored location (deploy/energybrain.toml, or config/local.toml) and point
 # the service at it with ENERGYBRAIN_CONFIG or the first command-line argument. Units: power
@@ -13,7 +13,7 @@ timezone = "Europe/Oslo"
 [mqtt]
 # Host name or IP address of the MQTT broker that Z-Wave JS UI, the Tibber Pulse and
 # Homebridge also use. Plain TCP only; TLS is not supported.
-host = "192.168.1.10"
+host = "mqtt.local"
 # Broker TCP port. 1883 is the standard unencrypted MQTT port.
 port = 1883
 # Client id this service connects with. It must be unique on the broker, or the broker will
@@ -38,7 +38,7 @@ listen = "0.0.0.0:8080"
 # The names an MCP client reaches /mcp by: the server's address, its hostname, a reverse
 # proxy's name ("host" or "host:port"). It guards against DNS rebinding from a web page;
 # an empty list (the default) accepts any name.
-mcp_allowed_hosts = ["192.168.1.20", "energybrain.lan"]
+mcp_allowed_hosts = ["energybrain.local", "energybrain.local:8080"]
 
 [store]
 # Path of the SQLite database holding hourly energy, learned device state, overrides, the mode,
@@ -64,23 +64,23 @@ stale_after_secs = 120
 [tariff]
 # The grid company's capacity tiers: `to_kw` is each band's exclusive upper bound and `price`
 # its monthly cost in kr, and the last band has no `to_kw`. Bands are half-open, so an average
-# of exactly 5.0 kW falls in 5–10. These are Tensio TS's 2026 tiers.
+# of exactly 5.0 kW falls in 5–10. These prices are made up: use your grid company's.
 tiers = [
-  { to_kw = 2, price = 131 },
-  { to_kw = 5, price = 233 },
-  { to_kw = 10, price = 397 },
-  { to_kw = 15, price = 585 },
-  { to_kw = 20, price = 775 },
-  { to_kw = 25, price = 964 },
-  { to_kw = 50, price = 1655 },
-  { to_kw = 75, price = 2599 },
-  { to_kw = 100, price = 3544 },
-  { to_kw = 150, price = 5117 },
-  { to_kw = 200, price = 7003 },
-  { to_kw = 300, price = 10147 },
-  { to_kw = 400, price = 13925 },
-  { to_kw = 500, price = 17697 },
-  { price = 21473 },
+  { to_kw = 2, price = 150 },
+  { to_kw = 5, price = 250 },
+  { to_kw = 10, price = 400 },
+  { to_kw = 15, price = 600 },
+  { to_kw = 20, price = 800 },
+  { to_kw = 25, price = 1000 },
+  { to_kw = 50, price = 1700 },
+  { to_kw = 75, price = 2600 },
+  { to_kw = 100, price = 3500 },
+  { to_kw = 150, price = 5100 },
+  { to_kw = 200, price = 7000 },
+  { to_kw = 300, price = 10000 },
+  { to_kw = 400, price = 14000 },
+  { to_kw = 500, price = 17500 },
+  { price = 21500 },
 ]
 # Upper bound (kW) of the tier to stay in; it must equal one of the `to_kw` values above.
 # Each hour may then use this many kWh, or more if today has already had a higher hour.
@@ -209,11 +209,12 @@ restore_stagger_minutes = 2
 #                      takes one more key:
 #                      heating  Conditions, like match, that say the unit is heating. A
 #                               matching message that fails one says it is off or not heating.
-# These floors are Heatit Z-TRM3 thermostats in Z-Wave JS UI's "value only" mode (plain
-# numbers, no JSON), under zwave/<Room>/<Device>/ (crates/mqtt/README.md).
+# The example devices: three floors, a heat pump and, commented out, an EV charger and a
+# measured sauna. The floors are Heatit Z-TRM3 thermostats in Z-Wave JS UI's "value only" mode
+# (plain numbers, no JSON), under zwave/<Room>/<Device>/ (crates/mqtt/README.md).
 # ---------------------------------------------------------------------------------------------
 
-# Large room with the biggest heater, so shedding it helps the most.
+# Shed first: a large heater in a room that cools slowly.
 [[device]]
 id = "bathroom"
 name = "Bathroom"
@@ -226,21 +227,21 @@ nominal_kw = 1.0
 min_shed_minutes = 5
 settle_secs = 90
 [device.setpoint]
-get = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
-set = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set"
+get = "zwave/Bathroom/Floor/67/1/setpoint/1"
+set = "zwave/Bathroom/Floor/67/1/setpoint/1/set"
 [device.power]
-get = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+get = "zwave/Bathroom/Floor/50/1/value/66049"
 unit = "W"
 [device.energy]
-get = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
+get = "zwave/Bathroom/Floor/50/1/value/65537"
 unit = "kWh"
 
-# Laundry-room heating cable, measured at about 575 W.
+# A smaller heating cable: nominal_kw is its rated power until the real one is learned.
 [[device]]
-id = "laundry"
-name = "Laundry"
+id = "kitchen"
+name = "Kitchen"
 kind = "heater"
-room = "laundry"
+room = "kitchen"
 priority = 2
 nominal_kw = 0.6
 min_setpoint = 15
@@ -248,13 +249,13 @@ max_setpoint = 25
 min_shed_minutes = 5
 settle_secs = 90
 [device.setpoint]
-get = "zwave/Laundry/Heating_cable/67/1/setpoint/1"
-set = "zwave/Laundry/Heating_cable/67/1/setpoint/1/set"
+get = "zwave/Kitchen/Floor/67/1/setpoint/1"
+set = "zwave/Kitchen/Floor/67/1/setpoint/1/set"
 [device.power]
-get = "zwave/Laundry/Heating_cable/50/1/value/66049"
+get = "zwave/Kitchen/Floor/50/1/value/66049"
 unit = "W"
 [device.energy]
-get = "zwave/Laundry/Heating_cable/50/1/value/65537"
+get = "zwave/Kitchen/Floor/50/1/value/65537"
 unit = "kWh"
 
 [[device]]
@@ -269,104 +270,39 @@ nominal_kw = 1.0
 min_shed_minutes = 5
 settle_secs = 90
 [device.setpoint]
-get = "zwave/Hallway/Floor_hallway/67/1/setpoint/1"
-set = "zwave/Hallway/Floor_hallway/67/1/setpoint/1/set"
+get = "zwave/Hallway/Floor/67/1/setpoint/1"
+set = "zwave/Hallway/Floor/67/1/setpoint/1/set"
 [device.power]
-get = "zwave/Hallway/Floor_hallway/50/1/value/66049"
+get = "zwave/Hallway/Floor/50/1/value/66049"
 unit = "W"
 [device.energy]
-get = "zwave/Hallway/Floor_hallway/50/1/value/65537"
+get = "zwave/Hallway/Floor/50/1/value/65537"
 unit = "kWh"
 
-[[device]]
-id = "guest_1"
-name = "Guest 1"
-kind = "heater"
-room = "guest_1"
-priority = 4
-min_setpoint = 15
-max_setpoint = 25
-nominal_kw = 1.0
-min_shed_minutes = 5
-settle_secs = 90
-[device.setpoint]
-get = "zwave/Guest/Floor_guest_1/67/1/setpoint/1"
-set = "zwave/Guest/Floor_guest_1/67/1/setpoint/1/set"
-[device.power]
-get = "zwave/Guest/Floor_guest_1/50/1/value/66049"
-unit = "W"
-[device.energy]
-get = "zwave/Guest/Floor_guest_1/50/1/value/65537"
-unit = "kWh"
-
-[[device]]
-id = "guest_2"
-name = "Guest 2"
-kind = "heater"
-room = "guest_2"
-priority = 5
-min_setpoint = 15
-max_setpoint = 25
-nominal_kw = 1.0
-min_shed_minutes = 5
-settle_secs = 90
-[device.setpoint]
-get = "zwave/Guest/Floor_guest_2/67/1/setpoint/1"
-set = "zwave/Guest/Floor_guest_2/67/1/setpoint/1/set"
-[device.power]
-get = "zwave/Guest/Floor_guest_2/50/1/value/66049"
-unit = "W"
-[device.energy]
-get = "zwave/Guest/Floor_guest_2/50/1/value/65537"
-unit = "kWh"
-
-# Already kept at 15 °C, its min_setpoint, so a shed cannot set it lower: last of the floors.
-[[device]]
-id = "basement"
-name = "Basement"
-kind = "heater"
-room = "basement"
-priority = 6
-min_setpoint = 15
-max_setpoint = 25
-nominal_kw = 1.0
-min_shed_minutes = 5
-settle_secs = 90
-[device.setpoint]
-get = "zwave/Basement/Floor_basement/67/1/setpoint/1"
-set = "zwave/Basement/Floor_basement/67/1/setpoint/1/set"
-[device.power]
-get = "zwave/Basement/Floor_basement/50/1/value/66049"
-unit = "W"
-[device.energy]
-get = "zwave/Basement/Floor_basement/50/1/value/65537"
-unit = "kWh"
-
-# Mitsubishi MSZ-FD35VA, the main heat source: last in the order, set back only once the floors
-# are. It sits behind an ESP32 IR blaster running Tasmota's IR firmware (crates/mqtt/README.md),
-# so it is write-only and unmetered, and an IRhvac command carries the unit's whole state: the
-# template holds all of it. Its datasheet input is 0.84 kW at nominal heating; switching it off
-# on a cold evening dropped the meter by about 1.3 kW, and a 4 °C setback saves less than off,
-# so 1.0 kW.
+# An air-to-air heat pump behind an ESP32 IR blaster running Tasmota's IR firmware
+# (crates/mqtt/README.md), under the Tasmota topic heat_pump: write-only and unmetered. An
+# IRhvac command carries the unit's whole state, so the template holds all of it; this one is
+# for a Mitsubishi. Shed last, once the floors are.
 [[device]]
 id = "heat_pump"
 name = "Heat pump"
 kind = "heater"
-priority = 7
-base_setpoint = 24
+room = "living"
+priority = 4
+base_setpoint = 22
 min_setpoint = 18
 max_setpoint = 30
 nominal_kw = 1.0
 min_shed_minutes = 10
 settle_secs = 120
-# Beep on while getting to know it, to hear each command arrive.
+# Beep on while getting to know the unit, to hear each command arrive.
 [device.setpoint]
-set = "cmnd/varmepumpe/IRhvac"
-template = '{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Celsius":"On","Temp":{value},"Beep":"On","FanSpeed":"High","SwingV":"Auto","SwingH":"Auto"}'
+set = "cmnd/heat_pump/IRhvac"
+template = '{"Vendor":"MITSUBISHI_AC","Power":"On","Mode":"Heat","Celsius":"On","Temp":{value},"Beep":"On","FanSpeed":"Auto","SwingV":"Auto","SwingH":"Auto"}'
 # The unit's own remote, as the blaster reports it. Other remotes, Tasmota's other messages
 # and a temperature in °F are not the unit's.
 [device.remote]
-get = "tele/varmepumpe/RESULT"
+get = "tele/heat_pump/RESULT"
 json = "IrReceived.IRHVAC.Temp"
 match = { "IrReceived.IRHVAC.Vendor" = "MITSUBISHI_AC", "IrReceived.IRHVAC.Celsius" = "On" }
 heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" }
@@ -386,7 +322,7 @@ heating = { "IrReceived.IRHVAC.Power" = "On", "IrReceived.IRHVAC.Mode" = "Heat" 
 # On the house plan: the driveway, by the road.
 # room = "driveway"
 # position = [12.5, 8]
-# Phases the car charges on: power per amp is 230 V × phases (the I-Pace uses 1 on this IT net).
+# Phases the car charges on: power per amp is 230 V × phases.
 # phases = 1
 # The lowest current a car charges at, and the charger's maximum (writing it removes our limit).
 # min_current = 6

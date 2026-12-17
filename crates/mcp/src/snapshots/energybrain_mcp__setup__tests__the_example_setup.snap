@@ -1,5 +1,6 @@
 ---
 source: crates/mcp/src/setup.rs
+assertion_line: 264
 expression: setup(&example())
 ---
 {
@@ -10,77 +11,77 @@ expression: setup(&example())
       {
         "from_kw": 0.0,
         "to_kw": 2.0,
-        "kr_per_month": 131.0
+        "kr_per_month": 150.0
       },
       {
         "from_kw": 2.0,
         "to_kw": 5.0,
-        "kr_per_month": 233.0
+        "kr_per_month": 250.0
       },
       {
         "from_kw": 5.0,
         "to_kw": 10.0,
-        "kr_per_month": 397.0
+        "kr_per_month": 400.0
       },
       {
         "from_kw": 10.0,
         "to_kw": 15.0,
-        "kr_per_month": 585.0
+        "kr_per_month": 600.0
       },
       {
         "from_kw": 15.0,
         "to_kw": 20.0,
-        "kr_per_month": 775.0
+        "kr_per_month": 800.0
       },
       {
         "from_kw": 20.0,
         "to_kw": 25.0,
-        "kr_per_month": 964.0
+        "kr_per_month": 1000.0
       },
       {
         "from_kw": 25.0,
         "to_kw": 50.0,
-        "kr_per_month": 1655.0
+        "kr_per_month": 1700.0
       },
       {
         "from_kw": 50.0,
         "to_kw": 75.0,
-        "kr_per_month": 2599.0
+        "kr_per_month": 2600.0
       },
       {
         "from_kw": 75.0,
         "to_kw": 100.0,
-        "kr_per_month": 3544.0
+        "kr_per_month": 3500.0
       },
       {
         "from_kw": 100.0,
         "to_kw": 150.0,
-        "kr_per_month": 5117.0
+        "kr_per_month": 5100.0
       },
       {
         "from_kw": 150.0,
         "to_kw": 200.0,
-        "kr_per_month": 7003.0
+        "kr_per_month": 7000.0
       },
       {
         "from_kw": 200.0,
         "to_kw": 300.0,
-        "kr_per_month": 10147.0
+        "kr_per_month": 10000.0
       },
       {
         "from_kw": 300.0,
         "to_kw": 400.0,
-        "kr_per_month": 13925.0
+        "kr_per_month": 14000.0
       },
       {
         "from_kw": 400.0,
         "to_kw": 500.0,
-        "kr_per_month": 17697.0
+        "kr_per_month": 17500.0
       },
       {
         "from_kw": 500.0,
         "to_kw": null,
-        "kr_per_month": 21473.0
+        "kr_per_month": 21500.0
       }
     ]
   },
@@ -111,9 +112,9 @@ expression: setup(&example())
       }
     },
     {
-      "id": "laundry",
-      "name": "Laundry",
-      "room": "laundry",
+      "id": "kitchen",
+      "name": "Kitchen",
+      "room": "kitchen",
       "kind": "heater",
       "priority": 2,
       "shed_allowed": true,
@@ -149,68 +150,11 @@ expression: setup(&example())
       }
     },
     {
-      "id": "guest_1",
-      "name": "Guest 1",
-      "room": "guest_1",
-      "kind": "heater",
-      "priority": 4,
-      "shed_allowed": true,
-      "shed_delta_c": 4.0,
-      "min_setpoint_c": 15.0,
-      "max_setpoint_c": 25.0,
-      "metered": true,
-      "nominal_kw": 1.0,
-      "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0,
-      "access": {
-        "type": "read_back",
-        "min_interval_s": 60.0
-      }
-    },
-    {
-      "id": "guest_2",
-      "name": "Guest 2",
-      "room": "guest_2",
-      "kind": "heater",
-      "priority": 5,
-      "shed_allowed": true,
-      "shed_delta_c": 4.0,
-      "min_setpoint_c": 15.0,
-      "max_setpoint_c": 25.0,
-      "metered": true,
-      "nominal_kw": 1.0,
-      "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0,
-      "access": {
-        "type": "read_back",
-        "min_interval_s": 60.0
-      }
-    },
-    {
-      "id": "basement",
-      "name": "Basement",
-      "room": "basement",
-      "kind": "heater",
-      "priority": 6,
-      "shed_allowed": true,
-      "shed_delta_c": 4.0,
-      "min_setpoint_c": 15.0,
-      "max_setpoint_c": 25.0,
-      "metered": true,
-      "nominal_kw": 1.0,
-      "min_shed_duration_min": 5.0,
-      "override_duration_min": 120.0,
-      "access": {
-        "type": "read_back",
-        "min_interval_s": 60.0
-      }
-    },
-    {
       "id": "heat_pump",
       "name": "Heat pump",
-      "room": null,
+      "room": "living",
       "kind": "heater",
-      "priority": 7,
+      "priority": 4,
       "shed_allowed": true,
       "shed_delta_c": 4.0,
       "min_setpoint_c": 18.0,
@@ -221,7 +165,7 @@ expression: setup(&example())
       "override_duration_min": 120.0,
       "access": {
         "type": "write_only",
-        "base_setpoint_c": 24.0,
+        "base_setpoint_c": 22.0,
         "repeat_after_s": 60.0,
         "resend_interval_min": 10.0
       }

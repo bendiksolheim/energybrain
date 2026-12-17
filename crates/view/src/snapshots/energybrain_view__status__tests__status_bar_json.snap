@@ -1,6 +1,6 @@
 ---
 source: crates/view/src/status.rs
-assertion_line: 468
+assertion_line: 463
 expression: "serde_json::to_string_pretty(&bar).unwrap()"
 ---
 {
@@ -19,7 +19,7 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
     "value": "3.40",
     "unit": "kW",
     "tier": "2–5 kW",
-    "price": "233 kr/month",
+    "price": "250 kr/month",
     "days": null
   },
   "callouts": [
@@ -76,7 +76,7 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
     {
       "key": "Month",
       "value": "3.40 kW top-3 average",
-      "detail": "tier 2–5 kW · 233 kr/month",
+      "detail": "tier 2–5 kW · 250 kr/month",
       "tone": "normal"
     }
   ],
@@ -93,8 +93,8 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
       "excluded": false
     },
     {
-      "id": "laundry",
-      "name": "laundry",
+      "id": "kitchen",
+      "name": "kitchen",
       "kind": "heater",
       "state": "drawing",
       "label": "heating",

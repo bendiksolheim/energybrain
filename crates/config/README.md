@@ -4,8 +4,8 @@ Turns the TOML file into a validated, typed `Config`: the engine's `EngineConfig
 topics (`TopicConfig`), HTTP, store settings and device placements in the house plan.
 
 **[`docs/config.example.toml`](../../docs/config.example.toml) is the reference for every
-key**, with its default and meaning. It describes this house, without credentials. This
-README covers only the rules the file follows.
+key**, with its default and meaning, on made-up example devices. This README covers only
+the rules the file follows.
 
 ## Loading
 

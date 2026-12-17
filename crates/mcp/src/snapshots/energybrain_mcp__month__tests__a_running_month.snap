@@ -1,11 +1,12 @@
 ---
 source: crates/mcp/src/month.rs
+assertion_line: 179
 expression: out
 ---
 # Month 2026-11 (Europe/Oslo local time), through today 2026-11-04 (still running).
 # Capacity tariff: the month's tier is set by the average of its 3 highest days, each counting its highest hour's kWh (= average kW).
-# Top days: 2026-11-01 6.00 kWh at 17:00, 2026-11-02 4.50 kWh at 07:00, 2026-11-04 2.50 kWh at 17:00; average 4.33 kW: tier 2–5 kW, 233 kr/month.
-# Target: at most 5.0 kWh in an hour (tier 2–5 kW, 233 kr/month). 4 hours with meter data, 1 over the target; those used 6.00 kWh, 1.00 kWh of it above the target.
+# Top days: 2026-11-01 6.00 kWh at 17:00, 2026-11-02 4.50 kWh at 07:00, 2026-11-04 2.50 kWh at 17:00; average 4.33 kW: tier 2–5 kW, 250 kr/month.
+# Target: at most 5.0 kWh in an hour (tier 2–5 kW, 250 kr/month). 4 hours with meter data, 1 over the target; those used 6.00 kWh, 1.00 kWh of it above the target.
 # What used the energy of the hours over the target: Heaters 1.00 kWh, Car 3.50 kWh, Heat pump 0.00 kWh, Not measured 1.50 kWh.
 # energy_kwh: the day's known hours added up. top_day: one of the days the tier is set by. Empty cell: no data.
 date,weekday,energy_kwh,peak_kwh,peak_hour,top_day

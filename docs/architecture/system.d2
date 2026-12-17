@@ -13,16 +13,16 @@ classes: {
 
 house: House (LAN) {
   class: external
-  pulse: "Tibber Pulse\non Kaifa HAN meter" {class: external}
-  ztrm: "Floors: Heatit Z-TRM3 ×6\nvia Z-Wave JS UI\n(mapped properties)" {class: external}
+  pulse: "Tibber Pulse\non a Kaifa HAN meter" {class: external}
+  ztrm: "Floor thermostats\nvia Z-Wave JS UI\n(mapped properties)" {class: external}
   monitors: "Monitors: metering plugs …\n(mapped properties)" {class: external}
-  ir: "Heat pump: Mitsubishi MSZ-FD35VA\nvia Tasmota IR blaster\n(mapped properties)" {class: external}
+  ir: "Heat pump\nvia Tasmota IR blaster\n(mapped properties)" {class: external}
   homekit: "HomeKit\nHomebridge Easy MQTT" {class: external}
-  easee_charger: "EV charger: Easee Charge Lite\n(WiFi, cloud only)" {class: external}
-  bridge: "easee-mqtt\nbridge, own container\n(mapped properties)" {class: external}
+  charger: "EV charger" {class: external}
+  bridge: "charger bridge,\ne.g. easee-mqtt\n(mapped properties)" {class: external}
 }
 
-easee_cloud: "Easee cloud API\napi.easee.com" {class: external}
+charger_cloud: "Charger's cloud API" {class: external}
 
 broker: "mosquitto" {class: external; shape: queue}
 
@@ -81,5 +81,5 @@ browser -> eb.web: "HTML · /fn · /pkg"
 skill -> browser: "house.toml\n(uploaded on /house/edit)" {style.stroke-dash: 3}
 browser -> eb.http: "/api"
 llm -> eb.mcp: "MCP over HTTP\n(LAN)"
-house.bridge <-> easee_cloud: "HTTPS: login,\nobservations, commands"
-easee_cloud <-> house.easee_charger
+house.bridge <-> charger_cloud: "HTTPS: login,\nobservations, commands"
+charger_cloud <-> house.charger

@@ -54,7 +54,7 @@ expression: json(&compact)
       "unit": "kW"
     },
     "price": {
-      "value": 397.0,
+      "value": 400.0,
       "unit": "kr"
     }
   },

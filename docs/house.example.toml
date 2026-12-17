@@ -27,21 +27,16 @@ id = "basement"
 name = "Basement"
 
 [[storey.room]]
-id = "basement"
-name = "Family room"
+id = "workshop"
+name = "Workshop"
 outline = [[0, 0], [6, 0], [6, 5], [0, 5]]
 area_m2 = 30
 
 [[storey.room]]
-id = "laundry"
-name = "Laundry"
-outline = [[6, 0], [10, 0], [10, 3], [6, 3]]
-area_m2 = 12
-
-[[storey.room]]
 id = "storage"
 name = "Storage"
-outline = [[6, 3], [10, 3], [10, 5], [6, 5]]
+outline = [[6, 0], [10, 0], [10, 5], [6, 5]]
+area_m2 = 20
 
 [[storey]]
 id = "ground"
@@ -85,17 +80,17 @@ outline = [[11, 4], [14, 4], [14, 9], [11, 9]]
 outdoor = true
 
 [[storey]]
-id = "guest"
-name = "Guest unit"
+id = "upstairs"
+name = "First floor"
 
 [[storey.room]]
-id = "guest_1"
-name = "Guest room 1"
+id = "office"
+name = "Office"
 outline = [[0, 0], [4, 0], [4, 3.5], [0, 3.5]]
 area_m2 = 14
 
 [[storey.room]]
-id = "guest_2"
-name = "Guest room 2"
+id = "loft"
+name = "Loft"
 outline = [[4, 0], [8, 0], [8, 3.5], [4, 3.5]]
 area_m2 = 14

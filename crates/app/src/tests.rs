@@ -17,7 +17,7 @@ use tokio::time::timeout;
 use super::*;
 
 const NOW: &str = "2026-11-15T17:30:00Z";
-const SETPOINT: &str = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1";
+const SETPOINT: &str = "zwave/Bathroom/Floor/67/1/setpoint/1";
 
 fn ts(s: &str) -> Timestamp {
     s.parse().unwrap()
@@ -81,7 +81,7 @@ fn config(mqtt_port: u16, store: &Path) -> Config {
         [meter]
         topic = "tibber"
         [tariff]
-        tiers = [{{ to_kw = 5, price = 233 }}, {{ price = 397 }}]
+        tiers = [{{ to_kw = 5, price = 250 }}, {{ price = 400 }}]
         target_kw = 5
         [[device]]
         id = "bathroom"
@@ -94,13 +94,13 @@ fn config(mqtt_port: u16, store: &Path) -> Config {
         min_shed_minutes = 5
         settle_secs = 90
         [device.setpoint]
-        get = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1"
-        set = "zwave/Bathroom/Floor_bathroom/67/1/setpoint/1/set"
+        get = "zwave/Bathroom/Floor/67/1/setpoint/1"
+        set = "zwave/Bathroom/Floor/67/1/setpoint/1/set"
         [device.power]
-        get = "zwave/Bathroom/Floor_bathroom/50/1/value/66049"
+        get = "zwave/Bathroom/Floor/50/1/value/66049"
         unit = "W"
         [device.energy]
-        get = "zwave/Bathroom/Floor_bathroom/50/1/value/65537"
+        get = "zwave/Bathroom/Floor/50/1/value/65537"
         unit = "kWh"
         "#,
         store.display()
@@ -332,13 +332,10 @@ async fn end_to_end_shed_report_and_restore_on_shutdown() {
 
     world.send(SETPOINT, "26.5").await;
     world
-        .send("zwave/Bathroom/Floor_bathroom/50/1/value/66049", "1500")
+        .send("zwave/Bathroom/Floor/50/1/value/66049", "1500")
         .await;
     world
-        .send(
-            "zwave/Bathroom/Floor_bathroom/50/1/value/65537",
-            "not a number",
-        )
+        .send("zwave/Bathroom/Floor/50/1/value/65537", "not a number")
         .await;
     world
         .send("tibber", br#"{"status":{"rssi":-57}}"#.to_vec())
@@ -422,7 +419,7 @@ async fn a_write_only_heater_is_set_back_over_ir_and_its_restore_repeated_on_shu
         [meter]
         topic = "tibber"
         [tariff]
-        tiers = [{ to_kw = 5, price = 233 }, { price = 397 }]
+        tiers = [{ to_kw = 5, price = 250 }, { price = 400 }]
         target_kw = 5
         [[device]]
         id = "hp"
@@ -684,7 +681,7 @@ offline = "offline"
 "#;
     let ev = energybrain_config::parse(
         &format!(
-            "[mqtt]\nhost = \"h\"\n[meter]\ntopic = \"tibber\"\n[tariff]\ntiers = [{{ to_kw = 5, price = 233 }}, {{ price = 397 }}]\ntarget_kw = 5\n{text}"
+            "[mqtt]\nhost = \"h\"\n[meter]\ntopic = \"tibber\"\n[tariff]\ntiers = [{{ to_kw = 5, price = 250 }}, {{ price = 400 }}]\ntarget_kw = 5\n{text}"
         ),
         &|_| None,
     )
