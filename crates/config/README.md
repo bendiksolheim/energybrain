@@ -87,11 +87,13 @@ through a change. `[device.reading]` has the topic once and a field per property
 - **Every setting is per device**, with no shared per-kind defaults: repetitive, but each
   device reads completely on its own. Only `[guard]` (`release_margin_kwh`,
   `restore_stagger_minutes`) is hour-wide.
-- **What depends on the hardware is required:** a heater's `nominal_kw`,
-  `min_shed_minutes` and `settle_secs` have no default. No guess suits both a bathroom floor
-  and a heat pump, so the file must say. `min_setpoint` is optional: only a unit that
-  rejects low setpoints needs one, and a shed is otherwise just `shed_delta` below the base. Core keeps them in the device's
-  config, and only tuning with a sensible default in its `*Settings`.
+- **A heater's power is required:** `nominal_kw` has no default, since no guess suits both a
+  bathroom floor and a heat pump. `min_shed_minutes` and `settle_secs` do have defaults: a
+  wrong value costs little, because the guard sheds more when a saving falls short and
+  trusts the meter once `settle_secs` has passed. `min_setpoint` is optional: only a unit
+  that rejects low setpoints needs one, and a shed is otherwise just `shed_delta` below the
+  base. Core keeps these in the device's config, and only tuning with a sensible default in
+  its `*Settings`.
 - **Keys that don't fit a heater's access path are rejected**, not ignored: `base_setpoint`,
   `remote`, `repeat_after_secs` and `resend_minutes` need a write-only setpoint,
   `min_interval_secs` one that is read back, and `heating_threshold_kw` and `learn_rate` a

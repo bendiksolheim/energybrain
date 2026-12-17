@@ -245,7 +245,9 @@ struct RawHeater {
     priority: u8,
     min_setpoint: Option<f64>,
     nominal_kw: f64,
+    #[serde(default = "default_min_shed")]
     min_shed_minutes: u32,
+    #[serde(default = "default_heater_settle")]
     settle_secs: u32,
     base_setpoint: Option<f64>,
     #[serde(default = "yes")]
@@ -327,6 +329,12 @@ fn default_learn_rate() -> f64 {
 }
 fn default_deadband() -> f64 {
     0.25
+}
+fn default_min_shed() -> u32 {
+    10
+}
+fn default_heater_settle() -> u32 {
+    120
 }
 fn default_min_interval() -> u32 {
     60
@@ -1957,7 +1965,7 @@ mod tests {
                 shed_allowed: true,
                 nominal_kw: Kw::new(1.0),
                 min_shed_duration: SignedDuration::from_mins(10),
-                settle: SignedDuration::from_secs(120),
+                settle: SignedDuration::from_secs(180),
                 metered: false,
                 access: Access::WriteOnly(WriteOnlySettings {
                     base_setpoint: Celsius::new(22.0),
@@ -2088,19 +2096,39 @@ mod tests {
     }
 
     #[test]
-    fn hardware_specific_keys_are_required() {
-        let keys = ["nominal_kw", "min_shed_minutes", "settle_secs"];
+    fn nominal_kw_is_required() {
         for device in [FLOOR, WRITE_ONLY] {
-            for key in keys {
-                let without: String = device
-                    .lines()
-                    .filter(|l| !l.trim_start().starts_with(&format!("{key} =")))
-                    .flat_map(|l| [l, "\n"])
-                    .collect();
-                let e = err(&minimal(&without));
-                assert!(e.contains(&format!("missing field `{key}`")), "{e}");
-            }
+            let e = err(&minimal(&without_keys(device, &["nominal_kw"])));
+            assert!(e.contains("missing field `nominal_kw`"), "{e}");
         }
+    }
+
+    #[test]
+    fn shed_timing_has_defaults() {
+        let c = ok(&minimal(&without_keys(
+            FLOOR,
+            &["min_shed_minutes", "settle_secs"],
+        )));
+        let h = c.engine.devices[0].as_heater().unwrap();
+        assert_eq!(
+            (h.min_shed_duration, h.settle),
+            (
+                SignedDuration::from_mins(10),
+                SignedDuration::from_secs(120)
+            )
+        );
+    }
+
+    fn without_keys(device: &str, keys: &[&str]) -> String {
+        device
+            .lines()
+            .filter(|l| {
+                !keys
+                    .iter()
+                    .any(|k| l.trim_start().starts_with(&format!("{k} =")))
+            })
+            .flat_map(|l| [l, "\n"])
+            .collect()
     }
 
     #[test]

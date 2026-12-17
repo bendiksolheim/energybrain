@@ -1,6 +1,5 @@
 ---
 source: crates/mcp/src/setup.rs
-assertion_line: 261
 expression: setup(&example())
 ---
 {
@@ -103,7 +102,7 @@ expression: setup(&example())
       "min_setpoint_c": null,
       "metered": true,
       "nominal_kw": 1.0,
-      "min_shed_duration_min": 5.0,
+      "min_shed_duration_min": 10.0,
       "override_duration_min": 120.0,
       "access": {
         "type": "read_back",
@@ -121,7 +120,7 @@ expression: setup(&example())
       "min_setpoint_c": null,
       "metered": true,
       "nominal_kw": 0.6,
-      "min_shed_duration_min": 5.0,
+      "min_shed_duration_min": 10.0,
       "override_duration_min": 120.0,
       "access": {
         "type": "read_back",
@@ -139,7 +138,7 @@ expression: setup(&example())
       "min_setpoint_c": null,
       "metered": true,
       "nominal_kw": 1.0,
-      "min_shed_duration_min": 5.0,
+      "min_shed_duration_min": 10.0,
       "override_duration_min": 120.0,
       "access": {
         "type": "read_back",

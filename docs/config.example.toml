@@ -159,17 +159,19 @@ restore_stagger_minutes = 2
 #   nominal_kw                   Assumed power while heating: until the heater has been seen
 #                                heating and its real power learned (learned values survive
 #                                restarts), or always without [device.power].
-#   min_shed_minutes             Minimum minutes the heater stays shed before it may come back,
-#                                so it does not cycle. An override, a stale meter or leaving
-#                                active mode restores it without waiting.
-#   settle_secs                  Seconds a fresh shed's saving is credited before the meter's
-#                                moving average is trusted to show it.
 #   base_setpoint                Write-only only, and required there: the normal heating
 #                                setpoint, °C, at least min_setpoint.
 # Optional keys, with their defaults:
 #   min_setpoint                 Unset. The lowest setpoint a shed writes, °C: the lowest the
 #                                unit accepts. A shed then goes shed_delta below the base, but
 #                                not below this, and never above the base.
+#   min_shed_minutes = 10        Minimum minutes the heater stays shed before it may come back,
+#                                so it does not cycle. An override, a stale meter or leaving
+#                                active mode restores it without waiting.
+#   settle_secs = 120            Seconds a fresh shed's saving is credited before the meter's
+#                                moving average is trusted to show it: how long the heater takes
+#                                to stop drawing, plus the meter's averaging. Raise it for a
+#                                unit that slows down over minutes.
 #   shed_allowed = true          Whether the guard may shed this heater. HomeKit can switch it at
 #                                runtime, and that runtime choice wins over this file.
 #   shed_delta = 4.0             How many °C below the base the heater is set while shed;
@@ -222,8 +224,6 @@ kind = "heater"
 room = "bathroom"
 priority = 1
 nominal_kw = 1.0
-min_shed_minutes = 5
-settle_secs = 90
 [device.setpoint]
 get = "zwave/Bathroom/Floor/67/1/setpoint/1"
 set = "zwave/Bathroom/Floor/67/1/setpoint/1/set"
@@ -242,8 +242,6 @@ kind = "heater"
 room = "kitchen"
 priority = 2
 nominal_kw = 0.6
-min_shed_minutes = 5
-settle_secs = 90
 [device.setpoint]
 get = "zwave/Kitchen/Floor/67/1/setpoint/1"
 set = "zwave/Kitchen/Floor/67/1/setpoint/1/set"
@@ -261,8 +259,6 @@ kind = "heater"
 room = "hallway"
 priority = 3
 nominal_kw = 1.0
-min_shed_minutes = 5
-settle_secs = 90
 [device.setpoint]
 get = "zwave/Hallway/Floor/67/1/setpoint/1"
 set = "zwave/Hallway/Floor/67/1/setpoint/1/set"
@@ -287,8 +283,8 @@ base_setpoint = 22
 # This unit's remote goes no lower than 16 °C, so a lower command might be ignored.
 min_setpoint = 16
 nominal_kw = 1.0
-min_shed_minutes = 10
-settle_secs = 120
+# Slows down over minutes after a command, so its saving shows late.
+settle_secs = 180
 # Beep on while getting to know the unit, to hear each command arrive.
 [device.setpoint]
 set = "cmnd/heat_pump/IRhvac"
