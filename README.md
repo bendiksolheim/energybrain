@@ -20,9 +20,16 @@ the data.
 
 - **The bill.** The monthly capacity charge is set by the average of the month's three
   highest hours, counting only each day's highest hour.
-- **The limit.** Each hour may use up to the target tier's bound (5 kWh for 2–5 kW). If
-  today already had a higher hour, up to that level is free. The guard acts on that value
-  minus a safety margin.
+- **The limit.** Each hour may use up to the target tier's bound (5 kWh for 2–5 kW). Two
+  things raise it, because shedding below them would save nothing:
+  - **Today already had a higher hour:** only each day's highest hour counts, so up to that
+    level is free for the rest of the day.
+  - **The target tier is lost:** once the month's three highest days add up to three times
+    the bound (15 kWh for 5 kW), the month can no longer end in the target tier. The limit
+    is then the next tier's bound (10 kWh), or higher if that one is lost too, until the
+    month ends.
+
+  The guard acts on that value minus a safety margin.
 - **The projection.** The energy used so far this hour, plus a moving average of the current
   power for the rest of the hour. The meter is the truth; devices only tell what each one
   draws.

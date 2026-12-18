@@ -145,11 +145,18 @@ pump. They differ only in what they let us see, along two independent axes
 `peaks.rs`
 - **The capacity tier** is set by the average of the month's three highest *daily maximum*
   hours (local days).
-- **The hour limit** is the target tier's upper bound, raised to today's highest completed
-  hour if that is higher (only each day's maximum counts, so that is free), minus the
-  safety margin.
-- **No month-end relaxation and no "tier lost" mode.** History starts on the deploy day, so
-  no earlier peaks are seeded.
+- **The aim** is the target tier's upper bound until the target is lost. The *floor average*
+  is the sum of the month's top three days divided by three, with a missing day counting
+  as 0. It is the lowest average the month can still end with. Once it reaches the target
+  bound, shedding below that bound saves nothing. The aim is then the upper bound of the
+  tier the floor average is in: the cheapest tier still in reach, never below the target.
+  The open-ended top band has no bound, and uses twice its lower bound.
+- **The hour limit** is the aim, raised to today's highest completed hour if that is higher
+  (only each day's maximum counts, so that is free), minus the safety margin.
+  `LimitBasis` says which one set it (`tier_bound`, `tier_lost`, `today_already_higher`).
+- **The aim is a band's bound** and doesn't work out how much room the top days leave
+  below it, so days held under it can still lose that tier too. There's no month-end
+  relaxation. History starts on the deploy day, so no earlier peaks are seeded.
 
 `energy.rs`
 - **Hour energy.** When an hour ends, the power integral gives an `Estimated` value. Register

@@ -36,6 +36,16 @@ pub struct Tier {
     pub price: Kr,
 }
 
+impl Tier {
+    /// The bound the guard can hold the month under while it is in this band: `to`, or
+    /// twice `from` for the open-ended top band, which has none. A house with a sensible
+    /// target never gets near the top band, so that value only has to be finite and above
+    /// `from`.
+    pub fn ceiling(&self) -> Kw {
+        self.to.unwrap_or(self.from * 2.0)
+    }
+}
+
 /// Why a tier table was rejected. Indexes refer to the bounded steps.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum TariffError {
@@ -185,6 +195,8 @@ mod tests {
         assert_eq!(top.from, Kw::new(500.0));
         assert_eq!(top.to, None);
         assert_eq!(top.price, Kr::new(21500.0));
+        assert_eq!(top.ceiling(), Kw::new(1000.0));
+        assert_eq!(t.tier_for(Kw::new(3.0)).ceiling(), Kw::new(5.0));
     }
 
     #[test]

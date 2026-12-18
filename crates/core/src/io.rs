@@ -941,6 +941,19 @@ mod tests {
         assert_eq!(status.chargers().count(), 1);
         let tier_bound = json(&LimitBasis::TierBound);
         assert_eq!(tier_bound, "{\n  \"type\": \"tier_bound\"\n}");
+        let tier_lost: serde_json::Value = serde_json::from_str(&json(&LimitBasis::TierLost {
+            target: Kw::new(5.0),
+            floor_average: Kw::new(6.1),
+        }))
+        .unwrap();
+        assert_eq!(
+            tier_lost,
+            serde_json::json!({
+                "type": "tier_lost",
+                "target": { "value": 5.0, "unit": "kW" },
+                "floor_average": { "value": 6.1, "unit": "kW" },
+            })
+        );
     }
 
     #[test]

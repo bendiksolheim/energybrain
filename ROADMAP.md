@@ -37,49 +37,9 @@ Heater setpoints come from policies combined by the arbiter
 
 ## Peak guard
 
-Changes to how the guard picks its limit and what it sheds
-([energybrain-core](crates/core/README.md): `peaks.rs`, `guard.rs`, `ladder.rs`). Both change
-behaviour that the core README and the module docs describe as deliberate ("no 'tier lost'
-mode", "one priority order"), so those docs change with the code.
-
-### Raise the target when the target tier is already lost
-
-**Problem.** The hour limit is the target tier's upper bound (`target_tier_kw`), raised only
-to today's highest completed hour (`peaks::hour_limit`). The tier is the average of the
-month's three highest daily-max hours, and that average never falls within a month. Once it
-can no longer end up below the target bound, every shed for the rest of the month costs
-comfort and EV charging and saves nothing: the month is already billed at the next tier.
-
-**Idea.** Aim for the cheapest tier still reachable this month instead of a fixed target.
-
-- A tier with ceiling `C` is lost when the sum of the month's top three daily peaks
-  (completed hours; a missing day counts as 0) is at least `3 × C`. Bands are half-open, so
-  an average of exactly `C` is already in the next band. Two high days can lose it on their
-  own.
-- When the target tier is lost, aim for the next band's ceiling from `CapacityTariff`, and
-  repeat while that one is lost too. The open-ended top band has no ceiling: stop at the
-  last bounded one (to be decided).
-- Only ever raises: never below `target_tier_kw`.
-- The today-already-higher relaxation and the safety margin apply as they do today (the
-  higher of the two, minus `safety_margin`).
-- Resets with the month (`MonthLedger::roll_to`): each month starts at the configured target.
-
-**Where.**
-
-- `peaks::hour_limit` also needs the tariff's band ceilings; the ledger already has
-  `top_days`. A new `LimitBasis` variant (e.g. `TierLost { ceiling, top_average }`) says
-  why the limit is higher.
-- `LimitBasis` is in the status JSON: update the status snapshot in `core/src/snapshots/`,
-  and check what `view` (status bar), `mcp` (`status`, `month`, `instructions.md`) and the
-  web app show for the basis.
-- Open question for the user: always on, or a config key (default documented in
-  `docs/config.example.toml`).
-
-**Tests.** `peaks.rs`: not lost just below `3 × C`, lost at exactly `3 × C`, lost by two days
-alone, cascades across several bands, never below the target, resets on month rollover; a
-proptest that the limit never falls within a month as hours are added. A scenario in
-`scenarios.rs`: a month whose tier is lost mid-month stops shedding at the old bound and
-holds the next ceiling.
+A change to what the guard sheds ([energybrain-core](crates/core/README.md): `guard.rs`,
+`ladder.rs`). It changes behaviour that the core README and the module docs describe as
+deliberate ("one priority order"), so those docs change with the code.
 
 ### Fair shedding among heaters
 

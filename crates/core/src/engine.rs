@@ -32,7 +32,8 @@ use crate::units::{Celsius, Kw, Kwh};
 pub struct EngineConfig {
     /// Local calendar for day/month bucketing.
     pub calendar: LocalCalendar,
-    /// The capacity tariff (for status).
+    /// The capacity tariff: the month's tier, and the next tier's bound once the target is
+    /// lost.
     pub tariff: CapacityTariff,
     /// Upper bound of the target tier.
     pub target: Kw,
@@ -538,6 +539,7 @@ impl Engine {
         let limit = hour_limit(
             &self.ledger,
             &self.cfg.calendar,
+            &self.cfg.tariff,
             hour,
             self.cfg.target,
             self.cfg.safety_margin,

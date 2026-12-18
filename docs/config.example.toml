@@ -83,7 +83,9 @@ tiers = [
   { price = 21500 },
 ]
 # Upper bound (kW) of the tier to stay in; it must equal one of the `to_kw` values above.
-# Each hour may then use this many kWh, or more if today has already had a higher hour.
+# Each hour may then use this many kWh, or more if today has already had a higher hour. Once
+# this tier can no longer be reached this month (its three highest days already add up to
+# three times this bound), each hour may use the next tier's bound instead.
 target_kw = 5
 # Headroom (kWh) subtracted from the allowed energy before the guard acts, to cover projection
 # error. A larger margin sheds earlier and more often, but makes breaking the tier less likely.

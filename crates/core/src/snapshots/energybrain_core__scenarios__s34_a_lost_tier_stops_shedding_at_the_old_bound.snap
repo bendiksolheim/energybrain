@@ -1,0 +1,13 @@
+---
+source: crates/core/src/scenarios.rs
+expression: sim.snapshot()
+---
+11-15 17:00:10Z [active] shed bathroom (1.50 kW; projected 6.33 kWh > 4.70 kWh)
+11-15 17:00:10Z [active] shed hallway (1.00 kW; projected 6.33 kWh > 4.70 kWh)
+11-15 17:00:10Z write bathroom 22.5 °C
+11-15 17:00:10Z write hallway 18 °C
+11-15 17:27:30Z [active] release hallway (BelowLimit)
+11-15 17:27:30Z write hallway 22 °C
+11-15 17:59:50Z [active] release bathroom (BelowLimit)
+11-15 17:59:50Z write bathroom 26.5 °C
+11-15 19:00:00Z hour 11-15 18:00:00Z = 6.33 kWh (Measured)

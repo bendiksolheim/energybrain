@@ -21,6 +21,7 @@ use crate::heater::{
 use crate::ids::DeviceId;
 use crate::io::{EventKind, Input, Output, Status};
 use crate::mode::Mode;
+use crate::peaks::LimitBasis;
 use crate::tariff::{CapacityTariff, Step};
 use crate::time::{HourStart, LocalCalendar};
 use crate::units::{Ampere, Celsius, CelsiusDelta, Kr, Kw, Kwh};
@@ -912,6 +913,30 @@ fn s10_month_rollover_resets_the_ledger() {
     assert_eq!(s.top_days, Vec::<crate::peaks::DayPeak>::new());
     assert_eq!(s.limit.allowed, Kwh::new(5.0));
     assert_eq!(s.top_average, Kw::ZERO);
+    insta::assert_snapshot!(sim.snapshot());
+}
+
+#[test]
+fn s34_a_lost_tier_stops_shedding_at_the_old_bound() {
+    // 8.0 + 6.9 = 14.9 kWh: the month can still end below 5 kW.
+    let state = with_hours(&[("2026-11-10T17:00:00Z", 8.0), ("2026-11-11T17:00:00Z", 6.9)]);
+    let mut sim = Sim::with_state("2026-11-15T17:00:00Z", Mode::Active, state);
+    sim.background += 2.0;
+    sim.run(mins(60));
+    // The guard held the hour under 5 kWh, but its third day still loses the 2–5 kW tier.
+    let held = hour_energy(&sim, "2026-11-15T17:00:00Z");
+    assert!((4.0..4.7).contains(&held), "{held}");
+    assert!(sim.sheds() > 0);
+    let sheds = sim.sheds();
+    sim.run(mins(60));
+    let s = sim.last_status();
+    assert_eq!(s.limit.allowed, Kwh::new(10.0));
+    assert!(matches!(
+        s.limit.basis,
+        LimitBasis::TierLost { target, .. } if target == Kw::new(5.0)
+    ));
+    assert_eq!(sim.sheds(), sheds, "nothing is shed against the old bound");
+    assert!(hour_energy(&sim, "2026-11-15T18:00:00Z") > 5.0);
     insta::assert_snapshot!(sim.snapshot());
 }
 

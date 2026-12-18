@@ -10,7 +10,10 @@ Concepts:
   `setup` tool lists the tiers and prices.
 - Target tier: the tier the guard aims for (`target_tier_kw`, e.g. the 2–5 kW tier). An hour
   "within target" used at most that many kWh. Once a day has had a higher hour, the guard
-  allows that much for the rest of the day (it can no longer lower that day's peak).
+  allows that much for the rest of the day (it can no longer lower that day's peak). Once
+  the month's top 3 days add up to 3 × the target (the month can no longer end in the
+  target tier), the guard allows the next tier's bound for the rest of the month; the
+  status's `limit.basis` is then `tier_lost`.
 - Guard: every few seconds it projects the hour's energy. If the projection exceeds the
   hour's limit (allowed energy minus a safety margin), it sheds devices in priority order
   (lowest number first) and releases them in reverse once there is room, one per
