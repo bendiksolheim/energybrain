@@ -180,7 +180,7 @@ pub enum EventCategory {
     Release,
     /// The user's override started or ended, or the app's temporary charger limit.
     Override,
-    /// The limit couldn't be reached by shedding.
+    /// The limit couldn't be reached by shedding, or a tier was lost and the limit raised.
     Limit,
     /// The mode changed.
     Mode,
@@ -217,7 +217,7 @@ impl EventCategory {
             Self::Shed => "Sheds",
             Self::Release => "Releases",
             Self::Override => "Overrides",
-            Self::Limit => "Limit unreachable",
+            Self::Limit => "Limit",
             Self::Mode => "Mode",
             Self::Other => "Other",
         }
@@ -229,7 +229,7 @@ impl EventCategory {
             Self::Shed => &["shed", "charger_limit"],
             Self::Release => &["release", "charger_release"],
             Self::Override => &["override", "override_expired", "charger_override"],
-            Self::Limit => &["limit_unreachable"],
+            Self::Limit => &["limit_unreachable", "tier_lost"],
             Self::Mode => &["mode_changed"],
             Self::Other => &[],
         }
@@ -240,7 +240,7 @@ impl EventCategory {
         match (kind["type"].as_str(), kind["event"]["type"].as_str()) {
             (Some("guard"), Some("shed" | "charger_limit")) => Self::Shed,
             (Some("guard"), Some("release" | "charger_release")) => Self::Release,
-            (Some("guard"), Some("limit_unreachable")) => Self::Limit,
+            (Some("guard"), Some("limit_unreachable")) | (Some("tier_lost"), _) => Self::Limit,
             (Some("override" | "override_expired" | "charger_override"), _) => Self::Override,
             (Some("mode_changed"), _) => Self::Mode,
             _ => Self::Other,
@@ -569,6 +569,16 @@ pub fn event_row(clock: &LocalClock, e: &Value) -> EventRow {
                 time_of(clock, &k["until"])
             ),
         ),
+        Some("tier_lost") => (
+            "Tier lost".to_owned(),
+            dash(),
+            format!(
+                "can't stay under {} this month (top 3 days already average {}) · limit raised to {}",
+                quantity(&k["from"], 0),
+                quantity(&k["floor_average"], 1),
+                quantity(&k["to"], 0)
+            ),
+        ),
         Some("mode_changed") => (
             "Mode changed".to_owned(),
             dash(),
@@ -892,6 +902,23 @@ mod tests {
             ),
         ];
         insta::assert_snapshot!(rows.iter().map(text).collect::<Vec<_>>().join("\n"));
+    }
+
+    #[test]
+    fn a_lost_tier_is_described() {
+        let r = row(
+            Mode::Active,
+            EventKind::TierLost {
+                from: Kw::new(5.0),
+                to: Kw::new(10.0),
+                floor_average: Kw::new(6.13),
+            },
+        );
+        assert_eq!(
+            text(&r),
+            "18:05 | limit | Tier lost | – | can't stay under 5 kW this month (top 3 days \
+             already average 6.1 kW) · limit raised to 10 kW"
+        );
     }
 
     #[test]

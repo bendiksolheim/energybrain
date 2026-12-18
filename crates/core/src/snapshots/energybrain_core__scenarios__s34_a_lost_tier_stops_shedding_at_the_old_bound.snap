@@ -10,4 +10,5 @@ expression: sim.snapshot()
 11-15 17:27:30Z write hallway 22 °C
 11-15 17:59:50Z [active] release bathroom (BelowLimit)
 11-15 17:59:50Z write bathroom 26.5 °C
+11-15 18:00:00Z [active] tier lost: aim 5 kW -> 10 kW (floor average 6.43 kW)
 11-15 19:00:00Z hour 11-15 18:00:00Z = 6.33 kWh (Measured)

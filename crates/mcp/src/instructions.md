@@ -44,7 +44,9 @@ Tools:
   of the evening that still uses little energy gains less than one shed less often. Samples
   are kept 90 days by default, so shed time doesn't reach further back.
 - `events`: the guard's decisions one by one (shed, release, charger limit), overrides,
-  unreachable limits and mode changes, with the projection, limit and load behind each.
+  unreachable limits, lost tiers (`tier_lost`: the month can no longer end in the tier the
+  guard aimed for, so the limit was raised) and mode changes, with the projection, limit and
+  load behind each.
   Filter by kind and device; at most 31 days and 1000 events per call.
 - `month`: one month's bill basis: top 3 days, their average and the tier, hours within the
   target and what used the energy of those over it, and each day's energy and peak hour.

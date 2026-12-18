@@ -288,6 +288,16 @@ pub enum EventKind {
         /// The heating setpoint, or `None` for off or another mode.
         setpoint: Option<Celsius>,
     },
+    /// The month can no longer end below the bound the guard held it under: from now on the
+    /// hour limit is the next bound still in reach.
+    TierLost {
+        /// The bound given up: the target, or an earlier raised aim.
+        from: Kw,
+        /// The new bound.
+        to: Kw,
+        /// The lowest average the month can still end with.
+        floor_average: Kw,
+    },
     /// The mode changed.
     ModeChanged {
         /// Previous mode.
@@ -1115,6 +1125,11 @@ mod tests {
             EventKind::RemoteSeen {
                 device: DeviceId::new("living_room").unwrap(),
                 setpoint: None,
+            },
+            EventKind::TierLost {
+                from: Kw::new(5.0),
+                to: Kw::new(10.0),
+                floor_average: Kw::new(6.1),
             },
         ];
         let events: Vec<_> = kinds

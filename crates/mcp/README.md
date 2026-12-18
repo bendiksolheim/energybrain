@@ -14,7 +14,7 @@ authentication.
 | `setup` | The configuration: tariff tiers, target, margins, guard tuning, every device with kind, priority, shed settings, setpoint bounds, learned heating power and room |
 | `hours(from?, to?, group?)` | Per hour: meter kWh and its quality, each device's kWh, tracked, not measured, over the target. Grouped by `day` (with its peak hour), or averaged by `hour_of_day` or `weekday`. |
 | `shedding(from?, to?, group?)` | Minutes each heater was shed in Active mode, out of the minutes sampled, per hour or grouped, with each heater's total and share |
-| `events(from?, to?, kind?, device?)` | The guard's decisions, overrides, unreachable limits and mode changes, oldest first |
+| `events(from?, to?, kind?, device?)` | The guard's decisions, overrides, unreachable limits, lost tiers and mode changes, oldest first |
 | `month(month?)` | Top days, average, tier and price; hours within the target and what used the energy of those over it; each day's energy and peak hour |
 | `house` | The plan's storeys and rooms (with area), the devices in each, and configured devices without a room |
 

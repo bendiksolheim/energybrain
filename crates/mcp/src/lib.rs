@@ -145,7 +145,7 @@ impl Server {
 
     #[tool(
         description = "The guard's decisions (shed, release, charger limit), the user's \
-                       overrides, unreachable limits and mode changes, oldest first, with what \
+                       overrides, unreachable limits, lost tiers and mode changes, oldest first, with what \
                        each was about (load, projection, limit, reason). Filter by kind and \
                        device. At most 31 days and 1000 events per call. CSV."
     )]

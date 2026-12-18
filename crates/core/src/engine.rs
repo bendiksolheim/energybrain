@@ -21,7 +21,7 @@ use crate::io::{
 use crate::ladder::{Hold, Shed};
 use crate::mode::Mode;
 use crate::monitor::MonitorStatus;
-use crate::peaks::{HourLimit, MonthLedger, hour_limit};
+use crate::peaks::{self, HourLimit, MonthLedger, hour_limit};
 use crate::policy::{Context, ManualOverride, PeakGuardCaps, Policy, Proposal, UserSetpointBase};
 use crate::tariff::CapacityTariff;
 use crate::time::{HourStart, LocalCalendar};
@@ -271,7 +271,10 @@ impl Engine {
             }
             Input::MeterCumulative { at, total } => {
                 let settled = self.meter.record_cumulative(at, total);
-                settled.into_iter().map(|e| self.record_hour(e)).collect()
+                settled
+                    .into_iter()
+                    .flat_map(|e| self.record_hour(at, e))
+                    .collect()
             }
             Input::HeaterSetpoint { device, at, value } => self.on_setpoint(&device, at, value),
             Input::HeaterPower { device, at, power } => self
@@ -355,9 +358,24 @@ impl Engine {
         }
     }
 
-    fn record_hour(&mut self, e: HourEnergy) -> Output {
+    /// Records a settled hour, and reports the target or a later aim lost by it.
+    fn record_hour(&mut self, at: Timestamp, e: HourEnergy) -> Vec<Output> {
+        let (tariff, target) = (&self.cfg.tariff, self.cfg.target);
+        let before = peaks::aim(&self.ledger, tariff, target);
         self.ledger.upsert(&self.cfg.calendar, e);
-        Output::PersistHour(e)
+        let after = peaks::aim(&self.ledger, tariff, target);
+        let mut out = vec![Output::PersistHour(e)];
+        if after > before {
+            out.push(self.event(
+                at,
+                EventKind::TierLost {
+                    from: before,
+                    to: after,
+                    floor_average: self.ledger.floor_average(),
+                },
+            ));
+        }
+        out
     }
 
     fn event(&self, at: Timestamp, kind: EventKind) -> Output {
@@ -514,7 +532,7 @@ impl Engine {
     fn evaluate(&mut self, now: Timestamp) -> Vec<Output> {
         let mut out = Vec::new();
         if let Some(e) = self.meter.advance(now) {
-            out.push(self.record_hour(e));
+            out.extend(self.record_hour(now, e));
         }
         let hour = HourStart::containing(now);
         self.ledger.roll_to(self.cfg.calendar.month_of(hour));
@@ -933,6 +951,38 @@ mod tests {
         assert!(
             dbg.starts_with("Engine { mode: Observe, devices: 2"),
             "{dbg}"
+        );
+    }
+
+    #[test]
+    fn a_restart_with_the_tier_already_lost_reports_nothing_new() {
+        // 8 + 7 kWh on two days: the 5 kW target is lost, and the only band above it is the
+        // open-ended one (from 5 kW), held under twice its lower bound.
+        let mut p = PersistedState::default();
+        for (at, kwh) in [("2026-11-10T17:00:00Z", 8.0), ("2026-11-11T17:00:00Z", 7.0)] {
+            let e = HourEnergy {
+                hour: HourStart::containing(ts(at)),
+                kwh: Kwh::new(kwh),
+                quality: Quality::Measured,
+            };
+            p.hours.insert(e.hour, e);
+        }
+        let mut e = engine(p);
+        let out = e.handle(Input::Tick { at: ts(T0) });
+        assert!(
+            !out.iter().any(|o| matches!(
+                o,
+                Output::PersistEvent(Event {
+                    kind: EventKind::TierLost { .. },
+                    ..
+                })
+            )),
+            "{out:?}"
+        );
+        assert!(
+            out.iter().any(
+                |o| matches!(o, Output::PublishStatus(s) if s.limit.allowed == Kwh::new(10.0))
+            )
         );
     }
 

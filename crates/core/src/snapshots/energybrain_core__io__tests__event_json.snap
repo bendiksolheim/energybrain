@@ -1,6 +1,6 @@
 ---
 source: crates/core/src/io.rs
-assertion_line: 1175
+assertion_line: 1143
 expression: json(&events)
 ---
 [
@@ -162,6 +162,25 @@ expression: json(&events)
       "type": "remote_seen",
       "device": "living_room",
       "setpoint": null
+    }
+  },
+  {
+    "at": "2026-11-15T17:20:00Z",
+    "mode": "active",
+    "kind": {
+      "type": "tier_lost",
+      "from": {
+        "value": 5.0,
+        "unit": "kW"
+      },
+      "to": {
+        "value": 10.0,
+        "unit": "kW"
+      },
+      "floor_average": {
+        "value": 6.1,
+        "unit": "kW"
+      }
     }
   }
 ]

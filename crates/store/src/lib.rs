@@ -820,6 +820,7 @@ fn event_index(e: &Event) -> (&'static str, Option<&DeviceId>) {
         EventKind::OverrideExpired { device } => ("override_expired", Some(device)),
         EventKind::RemoteSeen { device, .. } => ("remote_seen", Some(device)),
         EventKind::ModeChanged { .. } => ("mode_changed", None),
+        EventKind::TierLost { .. } => ("tier_lost", None),
     }
 }
 
@@ -1391,6 +1392,14 @@ mod tests {
                     setpoint: Some(Celsius::new(22.0)),
                 },
             ),
+            event(
+                "2026-11-15T17:49:00Z",
+                EventKind::TierLost {
+                    from: Kw::new(5.0),
+                    to: Kw::new(10.0),
+                    floor_average: Kw::new(6.1),
+                },
+            ),
         ]
     }
 
@@ -1491,7 +1500,7 @@ mod tests {
         let mut m = MemoryStore::default();
         m.apply(&outputs()).unwrap();
         assert_eq!(m.load(ts(SINCE)).unwrap(), expected(ts(SINCE)));
-        assert_eq!(m.events.len(), 10);
+        assert_eq!(m.events.len(), 11);
     }
 
     #[test]
@@ -1499,12 +1508,12 @@ mod tests {
         let mut s = SqliteStore::open_in_memory().unwrap();
         s.apply(&outputs()).unwrap();
         let all = s.events(None, 100).unwrap();
-        assert_eq!(all.len(), 10);
-        assert_eq!(all[0]["kind"]["type"], "remote_seen");
-        assert_eq!(all[9]["kind"]["event"]["type"], "shed");
+        assert_eq!(all.len(), 11);
+        assert_eq!(all[0]["kind"]["type"], "tier_lost");
+        assert_eq!(all[10]["kind"]["event"]["type"], "shed");
         let recent = s.events(Some(ts("2026-11-15T17:42:00Z")), 2).unwrap();
         assert_eq!(recent.len(), 2);
-        assert_eq!(recent[1]["kind"]["type"], "charger_override");
+        assert_eq!(recent[1]["kind"]["type"], "remote_seen");
         let kinds: Vec<String> = s
             .conn
             .prepare("SELECT kind || ':' || coalesce(device, '-') FROM events ORDER BY id")
@@ -1525,11 +1534,12 @@ mod tests {
                 "charger_limit:car",
                 "charger_release:car",
                 "charger_override:car",
-                "remote_seen:living_room"
+                "remote_seen:living_room",
+                "tier_lost:-"
             ]
         );
         assert_eq!(s.prune_events(ts("2026-11-15T17:42:00Z")).unwrap(), 3);
-        assert_eq!(s.events(None, 100).unwrap().len(), 7);
+        assert_eq!(s.events(None, 100).unwrap().len(), 8);
     }
 
     #[test]
@@ -2213,7 +2223,8 @@ mod tests {
         // A kind is matched whole, not as part of another.
         assert_eq!(found(Some(&["override"]), None), ["override"]);
         assert_eq!(found(Some(&[]), None), Vec::<String>::new());
-        assert_eq!(found(None, None).len(), 10);
+        assert_eq!(found(None, None).len(), 11);
+        assert_eq!(found(Some(&["tier_lost"]), None), ["tier_lost"]);
     }
 
     #[test]

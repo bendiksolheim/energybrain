@@ -91,7 +91,7 @@ restores every device energybrain lowered first.
 ## What did it do?
 
 - **The web app.** `/events` lists each day's decisions (shed, release, override,
-  unreachable hour, mode change), filterable by kind and device. `/energy` shows the hours
+  unreachable hour, lost tier, mode change), filterable by kind and device. `/energy` shows the hours
   against the limit, and `/devices/<id>` shows one device's day.
 - **`/api/events`**, from the command line:
 

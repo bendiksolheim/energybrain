@@ -709,6 +709,11 @@ fn describe_event(kind: &EventKind) -> String {
             setpoint.map_or_else(|| "off".to_owned(), |v| v.to_string())
         ),
         EventKind::ModeChanged { from, to } => format!("mode {from} -> {to}"),
+        EventKind::TierLost {
+            from,
+            to,
+            floor_average,
+        } => format!("tier lost: aim {from} -> {to} (floor average {floor_average:.2})"),
     }
 }
 

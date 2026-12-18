@@ -40,7 +40,8 @@ pub enum Kind {
     /// The user's own setpoint or charger limit (the guard leaves the device alone), and its
     /// end.
     Override,
-    /// The hour's limit could not be reached by shedding.
+    /// The hour's limit could not be reached by shedding, or the month's tier was lost and
+    /// the limit raised to the next tier's bound.
     Limit,
     /// The mode changed.
     Mode,
