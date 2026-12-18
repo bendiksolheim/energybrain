@@ -20,7 +20,8 @@ expression: "serde_json::to_string_pretty(&bar).unwrap()"
     "unit": "kW",
     "tier": "2–5 kW",
     "price": "250 kr/month",
-    "days": null
+    "days": null,
+    "note": null
   },
   "callouts": [
     {

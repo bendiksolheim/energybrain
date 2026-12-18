@@ -82,6 +82,7 @@ fn Dashboard(
                     <p class="muted">"Average of the three highest days"
                         {month.days.map(|d| format!(": {d}"))}</p>
                     <p class="tier"><b>{month.tier}</b><span>{month.price}</span></p>
+                    {month.note.map(|n| view! { <p class="within-line">{n}</p> })}
                     {move || within.get().map(|w| view! { <p class="within-line">{w}</p> })}
                 </a>
             </div>

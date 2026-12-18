@@ -8,6 +8,7 @@ use energybrain_core::energy::Freshness;
 use energybrain_core::guard::GuardStatus;
 use energybrain_core::io::{DeviceDetail, DeviceStatus, HeaterStatus, Status};
 use energybrain_core::mode::Mode;
+use energybrain_core::peaks::LimitBasis;
 use energybrain_core::units::{Ampere, Celsius, Kw, Kwh};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -43,6 +44,9 @@ pub struct MonthCard {
     pub price: String,
     /// The days that make up the average, `"3.9 · 3.4 · 2.9 kW"` (highest first), if any.
     pub days: Option<String>,
+    /// Once the target tier is lost, what that means for the limit: `"Can't stay under 5 kW
+    /// this month · each hour may use up to 10 kWh"`.
+    pub note: Option<String>,
 }
 
 /// A device in a state worth pointing at.
@@ -192,6 +196,19 @@ pub fn month_card(status: &Status) -> MonthCard {
         tier: band,
         price: format!("{} kr/month", num(Some(tier.price.value()), 0)),
         days,
+        note: lost_tier_note(status),
+    }
+}
+
+/// The month card's note while the target tier is lost (the limit's basis says so).
+fn lost_tier_note(status: &Status) -> Option<String> {
+    match status.limit.basis {
+        LimitBasis::TierLost { target, .. } => Some(format!(
+            "Can't stay under {} this month · each hour may use up to {}",
+            qty(Some(target.value()), 0, Kw::UNIT),
+            qty(Some(status.limit.allowed.value()), 0, Kwh::UNIT)
+        )),
+        LimitBasis::TierBound | LimitBasis::TodayAlreadyHigher { .. } => None,
     }
 }
 
@@ -448,6 +465,7 @@ mod tests {
                 tier: "2–5 kW".to_owned(),
                 price: "250 kr/month".to_owned(),
                 days: None,
+                note: None,
             }
         );
         s.top_days = [(1, 2.9), (2, 3.9), (3, 3.4)]
@@ -467,6 +485,25 @@ mod tests {
         let card = month_card(&s);
         assert_eq!(card.days.as_deref(), Some("3.9 · 3.4 · 2.9 kW"));
         assert_eq!(card.tier, "over 500 kW");
+    }
+
+    #[test]
+    fn a_lost_tier_is_explained_on_the_month_card() {
+        let mut s = status();
+        s.limit.allowed = Kwh::new(10.0);
+        s.limit.basis = LimitBasis::TierLost {
+            target: Kw::new(5.0),
+            floor_average: Kw::new(6.1),
+        };
+        assert_eq!(
+            month_card(&s).note.as_deref(),
+            Some("Can't stay under 5 kW this month · each hour may use up to 10 kWh")
+        );
+        // Today's higher hour says nothing about the month.
+        s.limit.basis = LimitBasis::TodayAlreadyHigher {
+            today_max: Kwh::new(10.0),
+        };
+        assert_eq!(month_card(&s).note, None);
     }
 
     /// Hour starts for made-up day peaks.
