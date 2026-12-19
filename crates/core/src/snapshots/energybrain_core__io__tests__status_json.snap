@@ -1,6 +1,5 @@
 ---
 source: crates/core/src/io.rs
-assertion_line: 906
 expression: json(&status)
 ---
 {
@@ -111,7 +110,8 @@ expression: json(&status)
       "heating_power": {
         "value": 1.45,
         "unit": "kW"
-      }
+      },
+      "shed_debt_minutes": 42.5
     },
     {
       "id": "car",
@@ -207,7 +207,8 @@ expression: json(&status)
       "override_until": null,
       "metered": false,
       "power": null,
-      "heating_power": null
+      "heating_power": null,
+      "shed_debt_minutes": 0.0
     }
   ]
 }

@@ -86,7 +86,7 @@ through a change. `[device.reading]` has the topic once and a field per property
 
 - **Every setting is per device**, with no shared per-kind defaults: repetitive, but each
   device reads completely on its own. Only `[guard]` (`release_margin_kwh`,
-  `restore_stagger_minutes`) is hour-wide.
+  `restore_stagger_minutes`, `shed_debt_half_life_hours`) is hour-wide.
 - **A heater's power is required:** `nominal_kw` has no default, since no guess suits both a
   bathroom floor and a heat pump. `min_shed_minutes` and `settle_secs` do have defaults: a
   wrong value costs little, because the guard sheds more when a saving falls short and
@@ -129,7 +129,7 @@ Other checks:
   `online` is non-empty and differs from `offline`;
 - a monitor has at least one property;
 - quantities are finite and non-negative (or positive where zero makes no sense);
-  `learn_rate` ≤ 1;
+  `learn_rate` ≤ 1; `shed_debt_half_life_hours` fits a duration;
 - a write-only heater: `base_setpoint` ≥ `min_setpoint` (when set), `repeat_after_secs` ≥ 1
   and shorter than `resend_minutes`;
 - the charger: `phases` 1–3, `min_current` ≥ 6 A, `ttl_minutes` ≥ 2, `stale_after_secs`

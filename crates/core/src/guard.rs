@@ -18,6 +18,9 @@
 //!    with its extra load stays below `limit − release_margin`, at most one step per
 //!    `restore_stagger`. A partly shed device is fully restored before anything earlier in
 //!    the order comes back.
+//!
+//! Each evaluation first brings every heater's [`ShedDebt`] up to date: the minutes it was
+//! held, fading with [`GuardConfig::debt_half_life`].
 
 use std::collections::BTreeMap;
 
@@ -40,6 +43,8 @@ pub struct GuardConfig {
     pub release_margin: Kwh,
     /// At most one step up per this interval.
     pub restore_stagger: SignedDuration,
+    /// How fast [`ShedDebt`] fades: half of it is gone after this long. Positive.
+    pub debt_half_life: SignedDuration,
 }
 
 impl Default for GuardConfig {
@@ -47,7 +52,50 @@ impl Default for GuardConfig {
         Self {
             release_margin: Kwh::new(0.3),
             restore_stagger: SignedDuration::from_mins(2),
+            debt_half_life: SignedDuration::from_hours(12),
         }
+    }
+}
+
+/// How much a heater has been held lately: minutes at its shed cap, each fading by half per
+/// [`GuardConfig::debt_half_life`]. Held without a break for long, it approaches
+/// `half_life / ln 2` minutes. Ordered by [`f64::total_cmp`].
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+#[serde(transparent)]
+pub struct ShedDebt(f64);
+
+impl ShedDebt {
+    /// No debt.
+    pub const ZERO: Self = Self(0.0);
+
+    /// A debt of `minutes` (faded) minutes.
+    pub const fn from_minutes(minutes: f64) -> Self {
+        Self(minutes)
+    }
+
+    /// The debt in (faded) minutes.
+    pub const fn minutes(self) -> f64 {
+        self.0
+    }
+}
+
+impl PartialEq for ShedDebt {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for ShedDebt {}
+
+impl PartialOrd for ShedDebt {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ShedDebt {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
     }
 }
 
@@ -210,6 +258,10 @@ pub struct GuardState {
     pub banked: Option<(HourStart, Kwh)>,
     /// How often each device was taken to zero (a charger's pause) in an hour.
     pub pauses: BTreeMap<DeviceId, (HourStart, u8)>,
+    /// Each heater's shed debt, as of `debt_at`. Starts empty: a restart forgets it.
+    pub debt: BTreeMap<DeviceId, ShedDebt>,
+    /// The evaluation the debt was last brought up to.
+    pub debt_at: Option<Timestamp>,
 }
 
 impl GuardState {
@@ -235,6 +287,33 @@ impl GuardState {
         self.shed.iter().find(|s| &s.device == device)
     }
 
+    /// A heater's shed debt (zero if it was never held).
+    pub fn debt(&self, device: &DeviceId) -> ShedDebt {
+        self.debt.get(device).copied().unwrap_or_default()
+    }
+
+    /// Brings the debt up to `now`: every debt fades, and every heater held through the
+    /// interval since the last evaluation gains the minutes it was held, each already faded
+    /// as far as it has by `now`. That is exact whatever the gap, so the debt doesn't depend
+    /// on the tick interval. A clock going backwards adds nothing.
+    fn accrue(&mut self, cfg: &GuardConfig, now: Timestamp) {
+        let dt = self
+            .debt_at
+            .map_or(SignedDuration::ZERO, |t| now.duration_since(t))
+            .max(SignedDuration::ZERO);
+        self.debt_at = Some(now);
+        // `debt_half_life` is positive (the config checks it), so this is finite.
+        let half_life = cfg.debt_half_life.as_secs_f64();
+        let kept = 0.5_f64.powf(dt.as_secs_f64() / half_life);
+        let held = (1.0 - kept) * half_life / 60.0 / std::f64::consts::LN_2;
+        for d in self.debt.values_mut() {
+            d.0 *= kept;
+        }
+        for s in self.shed.iter().filter(|s| s.hold.setpoint().is_some()) {
+            self.debt.entry(s.device.clone()).or_default().0 += held;
+        }
+    }
+
     /// Lets go of every held device (in shed order), returning the events.
     pub fn release_all(&mut self, reason: ReleaseReason) -> Vec<GuardEvent> {
         std::mem::take(&mut self.shed)
@@ -248,6 +327,7 @@ impl GuardState {
         let now = input.now;
         let hour = input.meter.hour;
         let mut events = Vec::new();
+        self.accrue(cfg, now);
         if self.banked.is_some_and(|(h, _)| h != hour) {
             self.banked = None;
         }
@@ -612,6 +692,48 @@ mod tests {
         let c = GuardConfig::default();
         assert_eq!(c.release_margin, Kwh::new(0.3));
         assert_eq!(c.restore_stagger, SignedDuration::from_mins(2));
+        assert_eq!(c.debt_half_life, SignedDuration::from_hours(12));
+    }
+
+    #[test]
+    fn debt_grows_while_held_and_fades_after() {
+        let mut r = Rig::new(&[("bathroom", 1, 1.5), ("hallway", 3, 1.0)]);
+        r.cfg.debt_half_life = SignedDuration::from_hours(1);
+        let ids = ["bathroom", "hallway"].map(|id| DeviceId::new(id).unwrap());
+        let debts = |r: &Rig| ids.clone().map(|id| r.state.debt(&id).minutes());
+        // Held through one half-life, at uneven ticks: half of `half_life / ln 2` minutes.
+        r.step(at(0, 0), 9.0);
+        assert_eq!(r.shed_ids(), ["bathroom", "hallway"]);
+        assert_eq!(debts(&r), [0.0, 0.0]);
+        for (min, sec) in [(0, 0), (20, 0), (45, 30), (60, 0)] {
+            r.step(at(min, sec), 9.0);
+        }
+        let half = 30.0 / std::f64::consts::LN_2;
+        for d in debts(&r) {
+            assert!((d - half).abs() < 1e-9, "{d}");
+        }
+        // Let go: the debt only fades, by half per half-life.
+        r.step_with(at(60, 0), &meter(at(60, 0), 3.0), false);
+        assert_eq!(r.shed_ids(), Vec::<&str>::new());
+        r.step(at(120, 0), 3.0);
+        for d in debts(&r) {
+            assert!((d - half / 2.0).abs() < 1e-9, "{d}");
+        }
+        // A clock going backwards adds nothing.
+        r.step(at(100, 0), 3.0);
+        for d in debts(&r) {
+            assert!((d - half / 2.0).abs() < 1e-9, "{d}");
+        }
+    }
+
+    #[test]
+    fn debts_order_by_their_minutes() {
+        let (small, big) = (ShedDebt::from_minutes(1.0), ShedDebt::from_minutes(2.5));
+        assert!(small < big);
+        assert_eq!(small.max(big), big);
+        assert_eq!(small.partial_cmp(&big), Some(std::cmp::Ordering::Less));
+        assert_eq!(ShedDebt::default(), ShedDebt::ZERO);
+        assert_eq!(serde_json::to_string(&big).unwrap(), "2.5");
     }
 
     #[test]
@@ -1043,6 +1165,8 @@ mod tests {
             target(&r, "garage"),
             Some(ChargerTarget::Limit(Ampere::new(6.0)))
         );
+        // Only heaters run up a shed debt.
+        assert_eq!(r.state.debt, BTreeMap::new());
     }
 
     #[test]

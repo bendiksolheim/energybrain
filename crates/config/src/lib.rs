@@ -201,6 +201,7 @@ struct Raw {
 struct RawGuard {
     release_margin_kwh: f64,
     restore_stagger_minutes: u32,
+    shed_debt_half_life_hours: f64,
 }
 
 impl Default for RawGuard {
@@ -208,6 +209,7 @@ impl Default for RawGuard {
         Self {
             release_margin_kwh: 0.3,
             restore_stagger_minutes: 2,
+            shed_debt_half_life_hours: 12.0,
         }
     }
 }
@@ -517,6 +519,16 @@ fn topic(key: &str, t: &str) -> Result<String, ConfigError> {
     }
 }
 
+/// The shed debt's half-life: positive hours that make a positive, representable duration.
+fn half_life(hours: f64) -> Result<SignedDuration, ConfigError> {
+    const KEY: &str = "guard.shed_debt_half_life_hours";
+    let hours = positive(KEY, hours)?;
+    SignedDuration::try_from_secs_f64(hours * 3600.0)
+        .ok()
+        .filter(SignedDuration::is_positive)
+        .ok_or_else(|| invalid(KEY, format!("out of range: {hours} hours")))
+}
+
 fn secs(n: u32) -> SignedDuration {
     SignedDuration::from_secs(i64::from(n))
 }
@@ -558,6 +570,7 @@ impl Raw {
                 self.guard.release_margin_kwh,
             )?),
             restore_stagger: minutes(self.guard.restore_stagger_minutes),
+            debt_half_life: half_life(self.guard.shed_debt_half_life_hours)?,
         };
         let meter = MeterConfig {
             power_window: secs(self.meter.power_window_secs.max(1)),
@@ -1568,6 +1581,16 @@ mod tests {
             "release_margin_kwh = 0.3",
             "release_margin_kwh = nan",
             "guard.release_margin_kwh: ",
+        ),
+        (
+            "shed_debt_half_life_hours = 12",
+            "shed_debt_half_life_hours = 0",
+            "guard.shed_debt_half_life_hours: must be a finite number > 0",
+        ),
+        (
+            "shed_debt_half_life_hours = 12",
+            "shed_debt_half_life_hours = 1e300",
+            "guard.shed_debt_half_life_hours: out of range",
         ),
         (
             "{ to_kw = 2, price = 150 }",

@@ -98,6 +98,9 @@ release_margin_kwh = 0.3
 # At most one device steps back up per this many minutes, the last in the shed order first, so
 # everything does not switch back on at once and cause a new spike.
 restore_stagger_minutes = 2
+# Each heater's shed debt counts the minutes it was held, and half of it fades per this many
+# hours. Long enough to carry a morning's shedding into the evening, so it spans a whole day.
+shed_debt_half_life_hours = 12
 
 # ---------------------------------------------------------------------------------------------
 # Devices. One [[device]] per thing energybrain reads or controls. Every device has:

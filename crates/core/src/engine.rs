@@ -678,6 +678,7 @@ impl Engine {
                     metered: h.config.metered,
                     power: h.power.map(|(p, _)| p),
                     heating_kw: h.heating_kw,
+                    shed_debt: self.guard.debt(h.id()),
                 };
                 (load, DeviceDetail::Heater(status))
             }

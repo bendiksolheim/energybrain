@@ -192,6 +192,13 @@ down save, may it step now, what would stepping up add. The rules behind each an
 
 Hour rollover forces no release: the budget resets and the same rules decide.
 
+**Shed debt.** The guard keeps how much it has held each heater lately: a minute at its
+shed cap adds one, and half of the total fades per `debt_half_life`
+(`shed_debt_half_life_hours`). Each evaluation brings it up to date over the time since the
+last one, exactly, so it doesn't depend on the tick interval. It is in each heater's status
+(`shed_debt_minutes`), and starts at zero after a restart, like the rest of the guard's
+state.
+
 **Heater setpoints.** `policy.rs` proposes and `arbiter.rs` combines: `Base`
 (required, or the device is left alone) + the sum of `Adjust` → at most the lowest `Cap` →
 replaced by `Override`. Every decision carries its reasons. Nothing clamps the result: the

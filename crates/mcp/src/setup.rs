@@ -54,6 +54,8 @@ pub struct Guard {
     pub release_margin_kwh: f64,
     /// At most one release (or charger raise) per this interval.
     pub restore_stagger_min: f64,
+    /// Half of a heater's shed debt fades per this many hours.
+    pub shed_debt_half_life_h: f64,
 }
 
 /// One device.
@@ -176,6 +178,7 @@ pub fn setup(config: &Config) -> Setup {
         guard: Guard {
             release_margin_kwh: e.guard.release_margin.value(),
             restore_stagger_min: minutes(e.guard.restore_stagger),
+            shed_debt_half_life_h: minutes(e.guard.debt_half_life) / 60.0,
         },
         devices: e
             .devices

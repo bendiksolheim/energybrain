@@ -88,7 +88,8 @@ expression: setup(&example())
   "safety_margin_kwh": 0.3,
   "guard": {
     "release_margin_kwh": 0.3,
-    "restore_stagger_min": 2.0
+    "restore_stagger_min": 2.0,
+    "shed_debt_half_life_h": 12.0
   },
   "devices": [
     {

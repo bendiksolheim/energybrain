@@ -6,7 +6,7 @@ use crate::charger::{
     ChargerReading, ChargerStatus, ChargerTarget, ChargerWrite, ChargerWriteRecord,
 };
 use crate::energy::{Freshness, HourEnergy};
-use crate::guard::{GuardEvent, GuardStatus};
+use crate::guard::{GuardEvent, GuardStatus, ShedDebt};
 use crate::heater::{HeatingState, Override};
 use crate::ids::DeviceId;
 use crate::mode::Mode;
@@ -452,6 +452,9 @@ pub struct HeaterStatus {
     /// Learned heating power (`heating_power` in JSON, where the unit is part of the value).
     #[serde(rename = "heating_power")]
     pub heating_kw: Option<Kw>,
+    /// How much the guard has held it lately (`shed_debt_minutes` in JSON).
+    #[serde(rename = "shed_debt_minutes")]
+    pub shed_debt: ShedDebt,
 }
 
 /// A snapshot of [`Status`] kept for the history graphs (taken about once a minute).
@@ -619,7 +622,7 @@ impl Sample {
 #[cfg(feature = "test-support")]
 #[allow(clippy::unwrap_used, clippy::missing_panics_doc)]
 pub mod fixtures {
-    use super::{ChargerStatus, DeviceDetail, DeviceId, DeviceStatus, HeaterStatus};
+    use super::{ChargerStatus, DeviceDetail, DeviceId, DeviceStatus, HeaterStatus, ShedDebt};
 
     /// A heater that has reported nothing yet, with shedding allowed.
     pub fn heater_status() -> HeaterStatus {
@@ -635,6 +638,7 @@ pub mod fixtures {
             metered: true,
             power: None,
             heating_kw: None,
+            shed_debt: ShedDebt::ZERO,
         }
     }
 
@@ -884,6 +888,7 @@ mod tests {
             metered: false,
             power: None,
             heating_kw: None,
+            shed_debt: ShedDebt::ZERO,
         }
     }
 
@@ -903,6 +908,7 @@ mod tests {
             metered: true,
             power: Some(Kw::new(1.5)),
             heating_kw: Some(Kw::new(1.45)),
+            shed_debt: ShedDebt::from_minutes(42.5),
         }
     }
 
