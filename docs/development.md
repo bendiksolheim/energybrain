@@ -17,6 +17,7 @@ show how they fit.
 | `just icons` | Render the web app's icon PNGs from `crates/web/public/icon.svg` |
 | `just skill` | Zip the house-plan skill to `target/skill/house-plan.zip` ([house-plan.md](house-plan.md)) |
 | `just docker` | Build the image locally |
+| `just release` | Wait for main's CI, then tag and push the next version ([releases](#releases)) |
 
 On a machine short of memory, cap the parallel compile jobs: `CARGO_BUILD_JOBS=3`, or
 `--build-arg JOBS=3` for `docker build`. `[profile.dev] debug = "line-tables-only"` keeps
@@ -120,7 +121,7 @@ cargo-leptos is pinned too (version and checksum in `deploy/Dockerfile`; see
 | Logging | `tracing`, `tracing-subscriber` |
 | Errors | `thiserror` |
 | Tests | `proptest`, `insta`, `tempfile` |
-| Tools | `cargo-llvm-cov`, `just`, `d2` (diagrams) |
+| Tools | `cargo-llvm-cov`, `just`, `d2` (diagrams), `gh` (releases) |
 
 Add a dependency only with a reason, and write that reason in the README of the crate that
 uses it. Small things are written by hand instead:
@@ -131,17 +132,38 @@ The web app's font is vendored as a file, not added as a dependency.
 
 ## Releases
 
-Publishing a GitHub release runs `.github/workflows/release.yml`:
+`just release` cuts a release from the terminal ([`scripts/release.sh`](../scripts/release.sh),
+which needs the GitHub CLI `gh`, logged in):
+
+1. It refuses a dirty working tree, a HEAD that isn't `origin/main`, and a HEAD that already
+   has a `v*` tag.
+2. It picks the next version: one higher than the highest plain `vN` tag. `just release rc.1`
+   makes a pre-release on that number (`vN-rc.1`).
+3. It waits for the `ci` run on main for HEAD (started by the push) and stops if it isn't
+   green, so only commits that passed CI on GitHub are tagged.
+4. It pushes the tag, then follows the release workflow until the image and the GitHub release
+   are out. Ctrl-C stops the watching, not the release.
+
+`DRY_RUN=1 just release` makes the checks and prints the tag, without waiting or pushing.
+
+The pushed tag runs `.github/workflows/release.yml`:
 
 1. It rejects any tag name other than `vN` or `vN-<suffix>`.
-2. It runs the CI workflow (`ci.yml`, which includes `just check`) as a gate.
+2. It runs the CI workflow (`ci.yml`, which includes `just check`) again as a gate, which also
+   covers a tag pushed by hand.
 3. It builds `deploy/Dockerfile` (amd64) and pushes it to Docker Hub as
    `<DOCKER_USERNAME>/energybrain`.
+4. It creates the GitHub release with generated notes, last, so a release always has its image.
 
 | Tag | Pushed as |
 |---|---|
-| `vN` (one higher than the last; the `v` is optional) | `N` and `latest` |
-| `vN-rc.1`, marked as a pre-release | `N-rc.1` only |
+| `vN` | `N` and `latest` |
+| `vN-rc.1` (marked as a pre-release) | `N-rc.1` only |
+
+Main is green before the tag is pushed, so a failed release run is a flaky test or a problem at
+GitHub or Docker Hub: re-run it with `gh run rerun --failed <run>`. A tag on a commit that
+mustn't be released is deleted with `git push --delete origin vN && git tag -d vN`; as long as
+no image went out, the number can be used again.
 
 It needs these repository secrets, under *Settings → Secrets and variables → Actions*:
 

@@ -39,6 +39,10 @@ run config="config.toml": site
 docker:
     docker build -f deploy/Dockerfile -t energybrain .
 
+# Wait for main's CI on HEAD, tag and push the next vN, follow the release (docs/development.md)
+release suffix="":
+    scripts/release.sh {{suffix}}
+
 # The house-plan skill for the Claude app as target/skill/house-plan.zip: upload it
 # under Settings → Capabilities → Skills. The example house is copied in from docs/.
 skill:

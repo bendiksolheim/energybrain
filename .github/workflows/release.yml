@@ -1,6 +1,8 @@
 name: release
 
-# Publishing a GitHub release builds the image and pushes it to Docker Hub.
+# Pushing a tag releases: `just release` waits for main's CI and pushes the next vN, and this
+# workflow runs the checks again, pushes the image to Docker Hub and creates the GitHub release
+# with generated notes. See docs/development.md#releases.
 #
 # Repository settings needed (Settings → Secrets and variables → Actions):
 #   secret DOCKER_USERNAME  Docker Hub account that owns the repository (also the image namespace)
@@ -8,12 +10,11 @@ name: release
 # Same names as in the other repositories that publish to Docker Hub. Because the username is a
 # secret, the image name shows up as ***/energybrain in the logs.
 #
-# Releases are numbered with plain integers: a release tagged v3 (or 3) pushes 3 and latest.
-# A pre-release gets a suffix (v4-rc.1) and pushes only 4-rc.1, leaving latest alone.
-# Any other tag name stops the workflow in the first job, before anything is built or pushed.
+# Releases are numbered with plain integers: v3 pushes 3 and latest. A pre-release gets a
+# suffix (v4-rc.1), pushes only 4-rc.1, leaves latest alone and is marked a pre-release.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -22,25 +23,34 @@ env:
   IMAGE: docker.io/${{ secrets.DOCKER_USERNAME }}/energybrain
 
 jobs:
-  # Without this, a tag the pattern below doesn't match would push only `latest`.
+  # A tag the pattern below doesn't match stops here, before anything is built or pushed.
   tag:
     runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
-      - env:
-          TAG: ${{ github.event.release.tag_name }}
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          if [[ ! "$TAG" =~ ^v?[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::Release tag '$TAG' must be v<N> (or v<N>-<suffix> for a pre-release)"
+          if [[ ! "$TAG" =~ ^v[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Tag '$TAG' must be v<N> (or v<N>-<suffix> for a pre-release)"
             exit 1
           fi
+          if [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
 
-  # Same gate as main: fmt, clippy, tests, coverage. A red commit never becomes an image.
+  # Same gate as main: fmt, clippy, tests, coverage. A red commit never becomes an image, even
+  # when the tag was pushed by hand.
   ci:
     needs: tag
     uses: ./.github/workflows/ci.yml
 
   push:
-    needs: ci
+    needs: [tag, ci]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,8 +68,8 @@ jobs:
           images: ${{ env.IMAGE }}
           flavor: latest=false
           tags: |
-            type=match,pattern=^v?(\d+(-[0-9A-Za-z.]+)?)$,group=1
-            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
+            type=match,pattern=^v(\d+(-[0-9A-Za-z.]+)?)$,group=1
+            type=raw,value=latest,enable=${{ needs.tag.outputs.prerelease == 'false' }}
 
       - uses: docker/build-push-action@v6
         with:
@@ -72,3 +82,19 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Last, so a release on GitHub always has its image.
+  release:
+    needs: [tag, push]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.tag.outputs.prerelease }}
+        run: |
+          flags=(--repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag)
+          if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "${flags[@]}"

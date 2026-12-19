@@ -1,8 +1,8 @@
 # Running energybrain
 
-energybrain runs as one container on the home server (amd64). Each GitHub release publishes
-an image to Docker Hub as `bendiksolheim/energybrain`, and [`compose.yml`](compose.yml) in
-this folder runs it.
+energybrain runs as one container on the home server (amd64). Each release
+([`just release`](development.md#releases)) publishes an image to Docker Hub as
+`bendiksolheim/energybrain`, and [`compose.yml`](compose.yml) in this folder runs it.
 
 ## Tags
 
