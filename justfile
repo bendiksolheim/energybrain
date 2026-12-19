@@ -43,6 +43,17 @@ docker:
 release suffix="":
     scripts/release.sh {{suffix}}
 
+# Commits on HEAD since the latest release (the highest plain vN tag)
+unreleased:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    git fetch -q origin --tags
+    last="$(git tag -l 'v*' | grep -E '^v[0-9]+$' | sort -V | tail -1)"
+    if [[ -z "$last" ]]; then git log --oneline; exit; fi
+    n="$(git rev-list --count "$last..HEAD")"
+    echo "$n commit(s) since $last:"
+    git log --oneline --no-decorate "$last..HEAD"
+
 # The house-plan skill for the Claude app as target/skill/house-plan.zip: upload it
 # under Settings → Capabilities → Skills. The example house is copied in from docs/.
 skill:

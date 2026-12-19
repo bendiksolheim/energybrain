@@ -18,6 +18,7 @@ show how they fit.
 | `just skill` | Zip the house-plan skill to `target/skill/house-plan.zip` ([house-plan.md](house-plan.md)) |
 | `just docker` | Build the image locally |
 | `just release` | Wait for main's CI, then tag and push the next version ([releases](#releases)) |
+| `just unreleased` | The commits on HEAD since the latest release (the highest plain `vN` tag) |
 
 On a machine short of memory, cap the parallel compile jobs: `CARGO_BUILD_JOBS=3`, or
 `--build-arg JOBS=3` for `docker build`. `[profile.dev] debug = "line-tables-only"` keeps
