@@ -1273,6 +1273,7 @@ mod tests {
                 energybrain_core::heater::ReadBackSettings::default(),
             ),
             settings: energybrain_core::heater::HeaterSettings::default(),
+            fair_group: None,
         });
         let kinds = [&monitor, &charger, &heater].map(DeviceKind::of);
         assert_eq!(

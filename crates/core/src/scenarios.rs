@@ -18,7 +18,7 @@ use crate::guard::{GuardConfig, GuardEvent};
 use crate::heater::{
     Access, HeaterConfig, HeaterSettings, HeatingState, ReadBackSettings, WriteOnlySettings,
 };
-use crate::ids::DeviceId;
+use crate::ids::{DeviceId, GroupId};
 use crate::io::{EventKind, Input, Output, Status};
 use crate::mode::Mode;
 use crate::peaks::LimitBasis;
@@ -71,6 +71,8 @@ struct Floor {
     wanted: f64,
     setpoint: f64,
     needs_heat: bool,
+    /// Its fairness group, if any.
+    group: Option<GroupId>,
 }
 
 impl Floor {
@@ -101,6 +103,7 @@ fn floors() -> Vec<Floor> {
             wanted,
             setpoint: wanted,
             needs_heat,
+            group: None,
         })
         .collect()
 }
@@ -157,6 +160,7 @@ impl Unit {
                 resend_interval: SignedDuration::from_mins(10),
             }),
             settings: HeaterSettings::default(),
+            fair_group: None,
         }
     }
 }
@@ -270,6 +274,7 @@ fn config(floors: &[Floor], charger: Option<ChargerConfig>, unit: Option<&Unit>)
                     metered: true,
                     access: Access::ReadBack(ReadBackSettings::default()),
                     settings: HeaterSettings::default(),
+                    fair_group: f.group.clone(),
                 })
             })
             .chain(unit.map(|u| DeviceConfig::Heater(u.config())))
@@ -534,6 +539,21 @@ impl Sim {
                 self.feed(Input::Tick { at: self.now });
             }
         }
+    }
+
+    /// Puts the floors `ids` in the fairness group "floors", from the start.
+    fn fair(&mut self, ids: &[&str]) {
+        for f in &mut self.floors {
+            if ids.contains(&f.id.as_str()) {
+                f.group = Some(GroupId::new("floors").unwrap());
+            }
+        }
+        self.engine = Engine::new(
+            config(&self.floors, self.charger.clone(), self.unit.as_ref()),
+            self.persisted.clone(),
+            self.now,
+        );
+        self.report_thermostats();
     }
 
     /// Restarts the engine from what the store would hold.
@@ -1558,4 +1578,55 @@ fn s33_observe_mode_reports_would_sends_without_a_cascade() {
         active.sheds()
     );
     insta::assert_snapshot!(sim.snapshot());
+}
+
+// ---- fairness groups ----
+
+/// An evening of `cycles` busy spells: an extra 1 kW on for 20 minutes, then off for 20,
+/// with the three heated floors (bathroom 1, hallway 3, basement 6) and the heat pump after
+/// them (9). Returns each floor's shed minutes, sampled every minute.
+fn busy_evening(group: bool, cycles: usize) -> (Sim, BTreeMap<String, u32>) {
+    let mut sim = Sim::with_heat_pump("2026-11-15T16:00:00Z", Mode::Active, 9);
+    if group {
+        sim.fair(&["bathroom", "hallway", "basement"]);
+    }
+    let mut shed: BTreeMap<String, u32> = BTreeMap::new();
+    for _ in 0..cycles {
+        for extra in [1.0, 0.0] {
+            sim.background = extra;
+            for _ in 0..20 {
+                sim.run(mins(1));
+                for (d, h) in sim.last_status().heaters() {
+                    if h.shed {
+                        *shed.entry(d.id.as_str().to_owned()).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+    (sim, shed)
+}
+
+/// Without a group the first floor in the order takes nearly every spell; in one group the
+/// spells go round by shed debt. The heat pump, after the group, is never shed.
+#[test]
+fn s34_a_fairness_group_shares_the_shedding() {
+    let floors = ["bathroom", "hallway", "basement"];
+    let (_, fixed) = busy_evening(false, 9);
+    let (sim, fair) = busy_evening(true, 9);
+    let minutes = |m: &BTreeMap<String, u32>| floors.map(|f| m.get(f).copied().unwrap_or(0));
+    let (fixed, fair) = (minutes(&fixed), minutes(&fair));
+    assert!(fixed[0] > 4 * (fixed[1] + fixed[2]), "{fixed:?}");
+    let (lo, hi) = (fair.iter().min().unwrap(), fair.iter().max().unwrap());
+    assert!(
+        *lo > 0 && f64::from(*hi) <= 1.5 * f64::from(*lo),
+        "{fair:?}"
+    );
+    assert!(!heat_pump_status(&sim).shed);
+    assert_eq!(
+        first(&sim, shed_of("heat_pump")),
+        None,
+        "{}",
+        sim.snapshot()
+    );
 }

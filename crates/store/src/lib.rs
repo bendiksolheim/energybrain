@@ -1131,7 +1131,7 @@ fn flag(s: &str) -> Result<bool, StoreError> {
 }
 
 fn device_id(s: &str) -> Result<DeviceId, StoreError> {
-    DeviceId::new(s).map_err(|e| StoreError::Corrupt(e.to_string()))
+    DeviceId::new(s).map_err(|e| StoreError::Corrupt(format!("device id {e}")))
 }
 
 fn quality_str(q: Quality) -> &'static str {

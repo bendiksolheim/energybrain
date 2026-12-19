@@ -26,7 +26,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::actuator::{self, Actuation};
 use crate::energy::HourlyCounter;
 use crate::guard::{GuardEvent, ReleaseReason};
-use crate::ids::DeviceId;
+use crate::ids::{DeviceId, GroupId};
 use crate::ladder::{Down, Hold, Moment, Shed, Step, Up};
 use crate::mode::Mode;
 use crate::time::HourStart;
@@ -41,6 +41,9 @@ pub struct HeaterConfig {
     pub name: String,
     /// Shed order: **lower numbers shed first** and are restored last.
     pub priority: u8,
+    /// The fairness group it shares the shedding with, if any: the group takes one place in
+    /// the shed order, and within it shed debt decides.
+    pub fair_group: Option<GroupId>,
     /// How far below its base the heater is set while shed.
     pub shed_delta: CelsiusDelta,
     /// Lowest setpoint a shed writes (the lowest the unit accepts), if any.
@@ -651,6 +654,7 @@ pub(crate) mod tests {
             metered: true,
             access: Access::ReadBack(ReadBackSettings::default()),
             settings: HeaterSettings::default(),
+            fair_group: None,
         }
     }
 

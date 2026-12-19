@@ -181,7 +181,7 @@ down save, may it step now, what would stepping up add. The rules behind each an
    **banked** for the rest of the hour. Without credit the guard would keep shedding, and in
    observe mode shed everything.
 4. **Over the limit:** step devices down in **one priority order** across kinds (lower
-   number first, ties by id). Each device goes all the way down its own ladder before the
+   number first, ties by id; a fairness group, below, takes one place in it). Each device goes all the way down its own ladder before the
    next is touched. If every device's bottom can't cover the excess, all are held and
    `limit_unreachable` is reported.
 5. **Under the limit:** the held device **last** in the order steps up when its own rules
@@ -192,12 +192,25 @@ down save, may it step now, what would stepping up add. The rules behind each an
 
 Hour rollover forces no release: the budget resets and the same rules decide.
 
-**Shed debt.** The guard keeps how much it has held each heater lately: a minute at its
-shed cap adds one, and half of the total fades per `debt_half_life`
-(`shed_debt_half_life_hours`). Each evaluation brings it up to date over the time since the
-last one, exactly, so it doesn't depend on the tick interval. It is in each heater's status
-(`shed_debt_minutes`), and starts at zero after a restart, like the rest of the guard's
-state.
+**Fairness groups.** With one strict order, the first heater is shed whenever anything is,
+and it also draws most after a release, so it is the likeliest to be shed again; the rooms
+drift apart. Heaters given one `fair_group` take turns instead:
+
+- **Shed debt.** The guard keeps how much it has held each heater lately: a minute at its
+  shed cap adds one, and half of the total fades per `debt_half_life`
+  (`shed_debt_half_life_hours`), so a morning's shedding still counts in the evening. Each
+  evaluation brings it up to date over the time since the last one, exactly, so it doesn't
+  depend on the tick interval. It is in each heater's status (`shed_debt_minutes`).
+- **The order.** A group takes one place, at its lowest member's priority, after any device
+  of its own at that priority. Within it, the lowest debt is shed first and the highest
+  steps up first, ties by id. Everything outside a group keeps its place, so a charger shed
+  before the floors or a heat pump after them stays there, and a config without groups
+  behaves as one strict order.
+- **Only heaters** join a group: a charger steps down amp by amp and goes all the way down
+  before anything else, so it keeps a place of its own.
+- **A restart forgets the debt**, like the rest of the guard's state: the turns start over.
+- The debt picks only who is shed next: a held heater stays held until the rules above let
+  it go.
 
 **Heater setpoints.** `policy.rs` proposes and `arbiter.rs` combines: `Base`
 (required, or the device is left alone) + the sum of `Adjust` → at most the lowest `Cap` →

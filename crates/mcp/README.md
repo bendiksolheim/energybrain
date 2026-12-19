@@ -76,8 +76,8 @@ Questions it is built for:
 
 - *"Which hours went over 5 kWh last week, and what used the energy?"*
 - *"What does a typical weekday look like by hour, and how much of it isn't measured?"*
-- *"Which floor is shed most in the evenings, and would a different priority order spread
-  it better?"*
+- *"Which floor is shed most in the evenings, and would a different priority order or a
+  fairness group spread it better?"*
 
 ## How it's built
 

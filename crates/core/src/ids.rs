@@ -3,14 +3,14 @@
 use std::fmt;
 use std::sync::Arc;
 
-/// Why a device id was rejected.
+/// Why an id was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IdError {
     /// The id is empty.
-    #[error("device id must not be empty")]
+    #[error("must not be empty")]
     Empty,
     /// The id contains a character outside `[a-z0-9_-]`.
-    #[error("device id {id:?} may only contain a-z, 0-9, '_' and '-'")]
+    #[error("{id:?} may only contain a-z, 0-9, '_' and '-'")]
     InvalidChar {
         /// The rejected id.
         id: String,
@@ -22,17 +22,22 @@ pub enum IdError {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeviceId(Arc<str>);
 
+/// Checks an id: lower-case ASCII letters, digits, `_` and `-`, not empty.
+fn checked(id: &str) -> Result<Arc<str>, IdError> {
+    if id.is_empty() {
+        return Err(IdError::Empty);
+    }
+    let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
+    if !id.chars().all(valid) {
+        return Err(IdError::InvalidChar { id: id.to_owned() });
+    }
+    Ok(Arc::from(id))
+}
+
 impl DeviceId {
     /// Validates and wraps an id.
     pub fn new(id: &str) -> Result<Self, IdError> {
-        if id.is_empty() {
-            return Err(IdError::Empty);
-        }
-        let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
-        if !id.chars().all(valid) {
-            return Err(IdError::InvalidChar { id: id.to_owned() });
-        }
-        Ok(Self(Arc::from(id)))
+        checked(id).map(Self)
     }
 
     /// The id as text.
@@ -53,6 +58,23 @@ impl fmt::Display for DeviceId {
     }
 }
 
+/// A fairness group: heaters that share the shedding by shed debt. Same characters as a
+/// [`DeviceId`], in a namespace of its own.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GroupId(Arc<str>);
+
+impl GroupId {
+    /// Validates and wraps a group name.
+    pub fn new(id: &str) -> Result<Self, IdError> {
+        checked(id).map(Self)
+    }
+
+    /// The name as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,14 +90,26 @@ mod tests {
     #[test]
     fn rejects_empty_and_unsafe_ids() {
         assert_eq!(DeviceId::new(""), Err(IdError::Empty));
-        assert_eq!(IdError::Empty.to_string(), "device id must not be empty");
+        assert_eq!(IdError::Empty.to_string(), "must not be empty");
         for bad in ["Bathroom", "a/b", "a+b", "a#", "bath room", "bå"] {
             let err = DeviceId::new(bad).unwrap_err();
             assert_eq!(err, IdError::InvalidChar { id: bad.to_owned() });
         }
         assert_eq!(
             DeviceId::new("a/b").unwrap_err().to_string(),
-            r#"device id "a/b" may only contain a-z, 0-9, '_' and '-'"#
+            r#""a/b" may only contain a-z, 0-9, '_' and '-'"#
+        );
+    }
+
+    #[test]
+    fn group_names_follow_the_same_rules() {
+        assert_eq!(GroupId::new("floors").unwrap().as_str(), "floors");
+        assert_eq!(GroupId::new(""), Err(IdError::Empty));
+        assert_eq!(
+            GroupId::new("Floors"),
+            Err(IdError::InvalidChar {
+                id: "Floors".to_owned()
+            })
         );
     }
 }

@@ -35,7 +35,7 @@ engine: "Engine (single owner of all state)" {
   pipeline: "on Tick" {
     class: pure
     peaks: "Peaks + tariff\nhour limit" {class: pure}
-    guard: "Guard over the ladder\none priority order across kinds:\neach device all the way down\nbefore the next; restore in reverse" {class: pure}
+    guard: "Guard over the ladder\none priority order across kinds:\neach device all the way down\nbefore the next; restore in reverse;\nfairness groups take turns by shed debt" {class: pure}
     policies: "Policies\nbase · guard caps\n· manual override" {class: pure}
     arbiter: "Arbiter\none decision per heater" {class: pure}
     actuator: "Actuators\ndeadband; read back: min_interval\nwrite-only: repeat, resend\nmode decides write" {class: pure}

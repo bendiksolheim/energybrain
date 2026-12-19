@@ -13,7 +13,7 @@ use crate::charger::{Charger, ChargerTarget};
 use crate::device::Device;
 use crate::guard::{GuardEvent, ReleaseReason};
 use crate::heater::Heater;
-use crate::ids::DeviceId;
+use crate::ids::{DeviceId, GroupId};
 use crate::time::HourStart;
 use crate::units::{Kw, Kwh};
 
@@ -179,11 +179,20 @@ impl<'a> Lever<'a> {
         }
     }
 
-    /// Shed order: priority, then id.
-    pub fn order(self) -> (u8, &'a DeviceId) {
+    /// Its place in the shed order: lower sheds first.
+    pub fn priority(self) -> u8 {
         match self {
-            Self::Heater(h) => (h.config.priority, h.id()),
-            Self::Charger(c) => (c.config.priority, c.id()),
+            Self::Heater(h) => h.config.priority,
+            Self::Charger(c) => c.config.priority,
+        }
+    }
+
+    /// The fairness group it shares the shedding with. Only heaters join one: a charger
+    /// goes all the way down its own ladder in its own place.
+    pub fn group(self) -> Option<&'a GroupId> {
+        match self {
+            Self::Heater(h) => h.config.fair_group.as_ref(),
+            Self::Charger(_) => None,
         }
     }
 

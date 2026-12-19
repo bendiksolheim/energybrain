@@ -80,6 +80,9 @@ pub enum Kind {
     Heater {
         /// Shed order across all devices: lower sheds first, restored last.
         priority: u8,
+        /// The fairness group it shares the shedding with: the group sheds at its lowest
+        /// member's priority, and within it the heater held least lately goes first.
+        fair_group: Option<String>,
         /// Whether the guard may shed it (at startup; HomeKit can change it).
         shed_allowed: bool,
         /// How far below its base (the user's setpoint) it's set while shed.
@@ -204,6 +207,7 @@ fn kind(device: &DeviceConfig) -> Kind {
 fn heater(h: &HeaterConfig) -> Kind {
     Kind::Heater {
         priority: h.priority,
+        fair_group: h.fair_group.as_ref().map(|g| g.as_str().to_owned()),
         shed_allowed: h.shed_allowed,
         shed_delta_c: h.shed_delta.value(),
         min_setpoint_c: h.min_setpoint.map(energybrain_core::units::Celsius::value),

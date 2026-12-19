@@ -135,4 +135,5 @@ Other checks:
 - the charger: `phases` 1–3, `min_current` ≥ 6 A, `ttl_minutes` ≥ 2, `stale_after_secs`
   ≥ 1;
 - `position` needs a `room`;
+- a heater's `fair_group` follows the id rules (a charger has no such key);
 - `timezone` exists, `http.listen` is a socket address, `sample_retention_days` ≥ 1.

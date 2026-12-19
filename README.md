@@ -39,7 +39,9 @@ the data.
     off; one with a power reading only while it is heating;
   - the car's charging current is stepped down to 6 A, then paused if that is allowed.
 
-  A device goes all the way down before the next one is touched.
+  A device goes all the way down before the next one is touched. Heaters in one
+  `fair_group` take turns instead: the group has one place in the order, and within it the
+  heater held least lately is shed first.
 - **Restoring.** When there is room again, devices come back one step at a time, the last
   in the priority order first, at least `restore_stagger_minutes` apart. A step is
   taken only when the projection with that load back stays under the limit by a margin.

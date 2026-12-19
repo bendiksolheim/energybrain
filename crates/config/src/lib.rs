@@ -22,7 +22,7 @@ use energybrain_core::guard::GuardConfig;
 use energybrain_core::heater::{
     Access, HeaterConfig, HeaterSettings, ReadBackSettings, WriteOnlySettings,
 };
-use energybrain_core::ids::DeviceId;
+use energybrain_core::ids::{DeviceId, GroupId};
 use energybrain_core::monitor::MonitorConfig;
 use energybrain_core::tariff::{CapacityTariff, Step, TariffError};
 use energybrain_core::time::LocalCalendar;
@@ -245,6 +245,7 @@ struct RawHeater {
     room: Option<String>,
     position: Option<[f64; 2]>,
     priority: u8,
+    fair_group: Option<String>,
     min_setpoint: Option<f64>,
     nominal_kw: f64,
     #[serde(default = "default_min_shed")]
@@ -763,6 +764,12 @@ impl RawHeater {
             name: self.name.unwrap_or_else(|| self.id.clone()),
             id,
             priority: self.priority,
+            fair_group: self
+                .fair_group
+                .as_deref()
+                .map(GroupId::new)
+                .transpose()
+                .map_err(|e| invalid(key("fair_group"), e.to_string()))?,
             shed_delta: CelsiusDelta::new(non_negative(&key("shed_delta"), self.shed_delta)?),
             min_setpoint: min.map(Celsius::new),
             shed_allowed: self.shed_allowed,
@@ -1180,15 +1187,18 @@ mod tests {
         );
         let order: Vec<_> = heaters(e)
             .iter()
-            .map(|z| (z.id.as_str(), z.priority))
+            .map(|z| {
+                let group = z.fair_group.as_ref().map(GroupId::as_str);
+                (z.id.as_str(), z.priority, group)
+            })
             .collect();
         assert_eq!(
             order,
             [
-                ("bathroom", 1),
-                ("kitchen", 2),
-                ("hallway", 3),
-                ("heat_pump", 4)
+                ("bathroom", 1, None),
+                ("kitchen", 2, Some("floors")),
+                ("hallway", 3, Some("floors")),
+                ("heat_pump", 4, None)
             ]
         );
         let bathroom = heaters(e)[0];
@@ -1583,6 +1593,11 @@ mod tests {
             "guard.release_margin_kwh: ",
         ),
         (
+            "fair_group = \"floors\"",
+            "fair_group = \"Floors\"",
+            "device[1].fair_group: \"Floors\" may only contain",
+        ),
+        (
             "shed_debt_half_life_hours = 12",
             "shed_debt_half_life_hours = 0",
             "guard.shed_debt_half_life_hours: must be a finite number > 0",
@@ -1625,7 +1640,7 @@ mod tests {
         (
             "id = \"bathroom\"",
             "id = \"Bathroom\"",
-            "device[0].id: device id \"Bathroom\" may only contain",
+            "device[0].id: \"Bathroom\" may only contain",
         ),
         (
             "id = \"kitchen\"",
@@ -1996,6 +2011,7 @@ mod tests {
                     resend_interval: SignedDuration::from_mins(10),
                 }),
                 settings: HeaterSettings::default(),
+                fair_group: None,
             }
         );
         let (_, command) = c
@@ -2516,7 +2532,7 @@ mod tests {
         assert_eq!(ok(EXAMPLE).only_charger(), None, "no charger");
         assert!(
             err(&with_mapped("", LIMIT).replace("id = \"car\"", "id = \"Car\""))
-                .starts_with("device[4].id: device id")
+                .starts_with("device[4].id: \"Car\" may only contain")
         );
     }
 
@@ -2539,5 +2555,8 @@ mod tests {
             let e = err(&with_mapped(line, LIMIT));
             assert!(e.starts_with(expected), "{line}: got {e:?}");
         }
+        // Only heaters join a fairness group.
+        let e = err(&with_mapped("fair_group = \"floors\"", LIMIT));
+        assert!(e.contains("unknown field `fair_group`"), "{e}");
     }
 }

@@ -99,7 +99,8 @@ release_margin_kwh = 0.3
 # everything does not switch back on at once and cause a new spike.
 restore_stagger_minutes = 2
 # Each heater's shed debt counts the minutes it was held, and half of it fades per this many
-# hours. Long enough to carry a morning's shedding into the evening, so it spans a whole day.
+# hours. Within a fair_group the debt decides who is shed. Long enough to carry a morning's
+# shedding into the evening, so the turns even out over a whole day.
 shed_debt_half_life_hours = 12
 
 # ---------------------------------------------------------------------------------------------
@@ -110,11 +111,11 @@ shed_debt_half_life_hours = 12
 #             heating setpoint is written), "ev_charger", or "monitor" (a load that is only
 #             measured, never shed).
 #   priority  Shed order across ALL kinds (not on monitors): LOWER numbers are shed first and
-#             restored last;
-#             equal numbers go in id order. A device goes all the way down its own ladder
-#             (a heater to its shed setpoint; a charger amp by amp to min_current,
-#             then a pause if allowed) before the next priority is touched, and is fully restored before
-#             anything with a lower number comes back.
+#             restored last; equal numbers go in id order. A device goes all the way down its
+#             own ladder (a heater to its shed setpoint; a charger amp by amp to min_current,
+#             then a pause if allowed) before the next priority is touched, and is fully
+#             restored before anything with a lower number comes back. A fair_group (heaters
+#             only, below) takes one place in this order instead.
 #   name      Optional display name (default: the id).
 #   room      Optional: the id of the room the device is drawn in on the house plan (the plan
 #             itself is uploaded on the web page, see docs/house-plan.md).
@@ -189,6 +190,12 @@ shed_debt_half_life_hours = 12
 #                                seen) keeps it out of shedding this long; afterwards it may be
 #                                shed again from the new setpoint.
 #   deadband = 0.25              Setpoint differences up to this many °C are not worth a write.
+#   fair_group                   Unset. A name (like an id) shared by heaters that should take
+#                                turns being shed, so no room bears it all. The group takes
+#                                one place in the shed order, at its lowest member's priority
+#                                (after any device of its own at that priority). Within it,
+#                                the heater with the least shed debt is shed first and the one
+#                                with the most comes back first; priority no longer orders them.
 # Only with [device.power]:
 #   heating_threshold_kw = 0.05  A power report above this counts as "heating". Only heating
 #                                heaters are shed, and only such reports teach the heater power.
@@ -221,7 +228,7 @@ shed_debt_half_life_hours = 12
 # (plain numbers, no JSON), under zwave/<Room>/<Device>/ (crates/mqtt/README.md).
 # ---------------------------------------------------------------------------------------------
 
-# Shed first: a large heater in a room that cools slowly.
+# Shed first, on its own: a large heater in a room that cools slowly.
 [[device]]
 id = "bathroom"
 name = "Bathroom"
@@ -246,6 +253,8 @@ name = "Kitchen"
 kind = "heater"
 room = "kitchen"
 priority = 2
+# Kitchen and hallway take turns, after the bathroom and before the heat pump.
+fair_group = "floors"
 nominal_kw = 0.6
 [device.setpoint]
 get = "zwave/Kitchen/Floor/67/1/setpoint/1"
@@ -263,6 +272,7 @@ name = "Hallway"
 kind = "heater"
 room = "hallway"
 priority = 3
+fair_group = "floors"
 nominal_kw = 1.0
 [device.setpoint]
 get = "zwave/Hallway/Floor/67/1/setpoint/1"

@@ -20,7 +20,10 @@
 //!    the order comes back.
 //!
 //! Each evaluation first brings every heater's [`ShedDebt`] up to date: the minutes it was
-//! held, fading with [`GuardConfig::debt_half_life`].
+//! held, fading with [`GuardConfig::debt_half_life`]. Heaters in one **fairness group** take
+//! one place in the order, at their lowest priority (after any device of its own there), and
+//! within it go by debt: the lowest is shed first, the highest steps up first. A held
+//! heater offers nothing more, so the debt only picks among those still drawing.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +32,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::charger::ChargerTarget;
 use crate::device::Device;
 use crate::energy::{Freshness, MeterSnapshot};
-use crate::ids::DeviceId;
+use crate::ids::{DeviceId, GroupId};
 pub use crate::ladder::Shed;
 use crate::ladder::{Hold, Lever, Moment, Up};
 use crate::peaks::HourLimit;
@@ -236,12 +239,28 @@ impl<'a> GuardInput<'a> {
         self.devices.get(id).and_then(Lever::of)
     }
 
-    /// Every sheddable device, in shed order.
-    fn levers(&self) -> Vec<Lever<'a>> {
-        let mut all: Vec<Lever<'a>> = self.devices.values().filter_map(Lever::of).collect();
-        all.sort_by_key(|l| l.order());
-        all
+    /// Each fairness group's place in the shed order: its lowest member's priority.
+    fn group_priorities(&self) -> BTreeMap<&'a GroupId, u8> {
+        let mut lows = BTreeMap::new();
+        for l in self.devices.values().filter_map(Lever::of) {
+            if let Some(g) = l.group() {
+                let low = lows.entry(g).or_insert(l.priority());
+                *low = (*low).min(l.priority());
+            }
+        }
+        lows
     }
+}
+
+/// Where a device stands in the shed order: by priority (a group's is its lowest member's),
+/// then a device of its own before a group, then within a group by shed debt (lowest
+/// first), then by id. Without groups this is priority, then id.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ShedOrder<'a> {
+    priority: u8,
+    group: Option<&'a GroupId>,
+    debt: ShedDebt,
+    id: &'a DeviceId,
 }
 
 /// The guard's mutable state. Owned by the engine.
@@ -401,7 +420,7 @@ impl GuardState {
         let need = at.projected - at.limit;
         let mut excess = need;
         let mut available = Kwh::ZERO;
-        for lever in input.levers() {
+        for lever in self.levers(input) {
             let id = lever.id();
             let pauses = self
                 .pauses
@@ -501,13 +520,36 @@ impl GuardState {
             .is_none_or(|t| now.duration_since(t) >= cfg.restore_stagger)
     }
 
+    /// Where `lever` stands in the shed order; `groups` is
+    /// [`GuardInput::group_priorities`].
+    fn order<'a>(&self, groups: &BTreeMap<&'a GroupId, u8>, lever: Lever<'a>) -> ShedOrder<'a> {
+        let group = lever.group();
+        ShedOrder {
+            priority: group
+                .and_then(|g| groups.get(g).copied())
+                .unwrap_or(lever.priority()),
+            group,
+            debt: group.map_or(ShedDebt::ZERO, |_| self.debt(lever.id())),
+            id: lever.id(),
+        }
+    }
+
+    /// Every sheddable device, in shed order.
+    fn levers<'a>(&self, input: &GuardInput<'a>) -> Vec<Lever<'a>> {
+        let groups = input.group_priorities();
+        let mut all: Vec<Lever<'a>> = input.devices.values().filter_map(Lever::of).collect();
+        all.sort_by_key(|l| self.order(&groups, *l));
+        all
+    }
+
     /// The held device last in shed order, with its index into `self.shed`.
     fn last_held<'a>(&self, input: &GuardInput<'a>) -> Option<(usize, Lever<'a>)> {
+        let groups = input.group_priorities();
         self.shed
             .iter()
             .enumerate()
             .filter_map(|(i, s)| input.lever(&s.device).map(|l| (i, l)))
-            .max_by_key(|(_, l)| l.order())
+            .max_by_key(|(_, l)| self.order(&groups, *l))
     }
 
     /// Replaces the hold on a device, or adds it.
@@ -663,6 +705,19 @@ mod tests {
         fn stop_drawing(&mut self, id: &str) {
             self.zone_mut(id).power = Some((Kw::new(0.01), ts(HOUR)));
         }
+
+        /// Puts the heaters in the fairness group "floors".
+        fn group(&mut self, ids: &[&str]) {
+            for id in ids {
+                self.zone_mut(id).config.fair_group = Some(GroupId::new("floors").unwrap());
+            }
+        }
+
+        fn set_debt(&mut self, id: &str, minutes: f64) {
+            self.state
+                .debt
+                .insert(DeviceId::new(id).unwrap(), ShedDebt::from_minutes(minutes));
+        }
     }
 
     fn released(events: &[GuardEvent]) -> Vec<(&str, ReleaseReason)> {
@@ -724,6 +779,48 @@ mod tests {
         for d in debts(&r) {
             assert!((d - half / 2.0).abs() < 1e-9, "{d}");
         }
+    }
+
+    #[test]
+    fn a_group_sheds_the_heater_held_least_first() {
+        let mut r = Rig::new(&[("a", 1, 1.0), ("b", 2, 1.0), ("c", 3, 1.0)]);
+        r.group(&["a", "b", "c"]);
+        r.set_debt("a", 50.0);
+        r.set_debt("b", 10.0);
+        r.set_debt("c", 30.0);
+        // Two of the three are needed: the two with the least debt, least first.
+        r.step(at(30, 0), 5.5);
+        assert_eq!(r.shed_ids(), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_group_steps_the_heater_held_most_up_first() {
+        let mut r = Rig::new(&[("a", 1, 1.0), ("b", 2, 1.0), ("c", 3, 1.0)]);
+        r.group(&["a", "b", "c"]);
+        // Equal debts: id order, so a is shed first.
+        r.step(at(0, 0), 9.0);
+        assert_eq!(r.shed_ids(), ["a", "b", "c"]);
+        r.set_debt("a", 10.0);
+        r.set_debt("b", 40.0);
+        r.set_debt("c", 20.0);
+        let ev = r.step(at(45, 0), 2.0);
+        assert_eq!(released(&ev), [("b", ReleaseReason::BelowLimit)]);
+    }
+
+    #[test]
+    fn a_group_takes_its_lowest_members_place() {
+        let mut r = Rig::new(&[
+            ("x", 1, 1.0),
+            ("a", 5, 1.0),
+            ("b", 2, 1.0),
+            ("z", 2, 1.0),
+            ("y", 3, 1.0),
+        ]);
+        r.group(&["a", "b"]);
+        // At priority 2, z (a device of its own) goes before the group; in the group, a
+        // before b by id despite its own priority 5.
+        r.step(at(0, 0), 20.0);
+        assert_eq!(r.shed_ids(), ["x", "z", "a", "b", "y"]);
     }
 
     #[test]
