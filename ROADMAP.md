@@ -53,15 +53,19 @@ the next excess. The goal is a more even comfort loss across rooms, not less tot
 
 **Idea, step 1: choose by shed debt.** This is the part to build first.
 
-- Each heater carries a **shed debt**: +1 per minute held, decaying exponentially between
-  evaluations (half-life a config value, a few hours). Core is pure, so the decay uses the
-  time between `Tick`s, never the system clock.
-- **Devices with the same `priority` form a fairness group.** Within a group, shed the lowest
-  debt first and step the highest debt up first (ties by id). Across groups the order is
-  unchanged, so the configured cross-kind orders (the charger before or after the floors,
-  s16 and s23; a heat pump after them, s32) still hold, and the user opts in by giving the
-  floors one shared priority.
-- Distinct priorities behave exactly as today, so existing tests and snapshots stay green.
+- The guard keeps a **shed debt** per device: +1 per minute held, decaying exponentially
+  between evaluations (half-life a config value, a few hours). Core is pure, so the decay
+  uses the time between `Tick`s, never the system clock.
+- **A fairness group is named explicitly**, with an optional device key (say
+  `fair_group = "floors"`), so `priority` keeps meaning only the order. The group takes one
+  place in the ladder, at the lowest `priority` among its members; within it, shed the
+  lowest debt first and step the highest debt up first (ties by id).
+- Everything outside a group keeps its own place, so the cross-kind orders still hold: a
+  charger shed first, as the load that only tops usage up to the limit, and a heat pump
+  last, as a last resort (s16, s23, s32). A heat pump is a `heater` too, which is why the
+  group is opted into per device rather than implied by kind.
+- A config without groups behaves exactly as today, so existing tests and snapshots stay
+  green.
 - A metered heater is only offered while drawing (unchanged), so debt only ranks heaters
   that would actually free power. Different heater sizes need no special case: `shed_more`
   keeps going down the order until the excess is covered.
@@ -73,29 +77,42 @@ shed that one first and step the held one up at the next stagger. It needs hyste
 minimum debt gap) so heaters don't swap back and forth. Build it only after step 1 has run
 for a while.
 
-**Better signal, if it becomes available:** each room's measured temperature against its
-base setpoint (shed the warmest first). Core has no room temperature today; it would be a
-new `Input`.
+**Better signal, once room temperature exists:** rank a group by each room's measured
+temperature against its base setpoint (shed the warmest first) instead of by debt. See
+[Room temperature](#room-temperature).
 
 **Where.**
 
 - `guard.rs`: `GuardInput::levers` sorts by `Lever::order()` (`(priority, id)`, in
   `ladder.rs`) for shedding, and `last_held` takes the maximum of the same order for
   stepping up. Both become group-aware.
-- The debt state: in `Guard` (owned by the engine) or on each `Heater`.
-- Restarts: the debt should survive one, either persisted through a `Persist*` output and
-  handed back in `Engine::new`'s `persisted`, or rebuilt from the store's per-minute shed
-  samples (the ones the `shedding` MCP tool reads). To be decided.
-- Config: the half-life (and later the rotation thresholds) under `[guard]`, with the
-  default in `docs/config.example.toml` and the key in the config README.
+- The debt state: in `GuardState`, as a map by device next to `pauses`, with the time of
+  the last evaluation to decay from. Debt is the guard's memory of its own holds, and
+  fairness compares devices, so it belongs to the guard; the guard also only reads the
+  devices.
+- Restarts: the debt starts at zero, like the rest of `GuardState`. Keeping it across a
+  restart is a later step: persisted through a `Persist*` output and handed back in
+  `Engine::new`'s `persisted`, or rebuilt from the store's per-minute shed samples (the ones
+  the `shedding` MCP tool reads).
+- Config: the device key `fair_group`, and the half-life (and later the rotation
+  thresholds) under `[guard]`, with the defaults in `docs/config.example.toml` and the keys
+  in the config README. The `priority` description there changes with it.
 - Status: each heater's debt in the device status (status snapshot, `view`), so the effect
   can be seen. The `shedding` MCP tool's per-heater shares are the before/after measure.
 
-**Tests.** `guard.rs`: within one priority the lowest debt is shed first and the highest
-debt steps up first; distinct priorities keep today's order; debt decays with elapsed time;
-`never_sheds_a_protected_zone` still holds. A scenario: three floors on one priority through
-a long over-limit period end up with shed minutes close to each other, where the fixed
-order puts nearly all of them on the first.
+**Tests.** `guard.rs`: within a group the lowest debt is shed first and the highest debt
+steps up first; the group sits at its lowest member's priority; devices outside a group keep
+today's order; debt decays with elapsed time; `never_sheds_a_protected_zone` still holds. A
+scenario: three floors in one group, with a charger before them and a heat pump after,
+through a long over-limit period end up with shed minutes close to each other, where the
+fixed order puts nearly all of them on the first.
+
+### Room temperature
+
+Core knows a heater's setpoint and power, not the temperature in its room. A measured room
+temperature (from the thermostat or a separate sensor, as a mapped property) would be a new
+`Input`, shown in the device status, and a better signal than shed minutes wherever the
+guard ranks rooms: shed the room furthest above its base setpoint first.
 
 ## Web app
 
